@@ -318,9 +318,11 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
     font-size: calc(var(--cell) * 0.45);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -2px 0 rgba(0, 0, 0, 0.12);
 }
-/* 像素地块：一张图横排 4 或 16 格，--tile-w 为总宽，--tile-x 选格 */
-.has-tile { background-image: var(--tile); background-size: var(--tile-w) 100%; background-position: var(--tile-x) 0; background-repeat: no-repeat; image-rendering: pixelated; }
-.tsrpg-cell.has-tile { border-radius: 0; box-shadow: none; }
+/* 像素地块：一张图横排 4 或 16 格，由 --tile-size / --tile-pos 选格；可叠加多层（地形融合） */
+.has-tile { background-image: var(--tile); background-size: var(--tile-size); background-position: var(--tile-pos); background-repeat: no-repeat; image-rendering: pixelated; }
+/* 格子紧贴，用淡格线代替黑缝，地形才能连起来 */
+.tsrpg-board.pixel { gap: 0; }
+.tsrpg-cell.has-tile { border-radius: 0; box-shadow: inset 1px 1px 0 rgba(0, 0, 0, 0.16); }
 .tsrpg-tile-picker { margin: 8px 0; }
 .tsrpg-tile-picker > summary { cursor: pointer; }
 .tsrpg-tile-picker > summary .tsrpg-swatch { width: 32px; height: 32px; vertical-align: middle; }
@@ -347,7 +349,7 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 
 /* 战争迷雾 */
 .tsrpg-cell.m-fog { background-image: repeating-linear-gradient(135deg, rgba(8, 12, 20, 0.66) 0 5px, rgba(8, 12, 20, 0.54) 5px 10px); }
-.tsrpg-cell.m-fog.has-tile { background-image: repeating-linear-gradient(135deg, rgba(8, 12, 20, 0.66) 0 5px, rgba(8, 12, 20, 0.54) 5px 10px), var(--tile); background-size: auto, var(--tile-w) 100%; background-position: 0 0, var(--tile-x) 0; background-repeat: repeat, no-repeat; }
+.tsrpg-cell.m-fog.has-tile { background-image: repeating-linear-gradient(135deg, rgba(8, 12, 20, 0.66) 0 5px, rgba(8, 12, 20, 0.54) 5px 10px), var(--tile); background-size: auto, var(--tile-size); background-position: 0 0, var(--tile-pos); background-repeat: repeat, no-repeat; }
 .tsrpg-cell.m-fog .tsrpg-sym { opacity: 0.22; }
 
 /* 棋子：阵营决定形状，顶部高光增加立体感 */

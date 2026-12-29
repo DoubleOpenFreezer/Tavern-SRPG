@@ -1,6 +1,6 @@
 // DOM 小工具 + 棋盘渲染
 import { tempHp, terrainEffectSummary } from '../engine.js';
-import { TILES, isTile, tileFrame, tileUrl } from '../tiles.js';
+import { TILES, isTile, tileFrame, tileUrl, tileBlends, edgeUrl } from '../tiles.js';
 
 /**
  * h('div.cls#id', {onclick, style:{}, ...attrs}, ...children)
@@ -155,10 +155,11 @@ export function paintTerrain(el, t, x = 0, y = 0, at = () => undefined) {
     el.style.color = contrast(t.color);
     el.classList[pixel ? 'add' : 'remove']('has-tile');
     if (pixel) {
-        el.style.setProperty?.('--tile', `url("${tileUrl(t.tile)}")`);
-        const n = TILES[t.tile].frames;
-        el.style.setProperty?.('--tile-w', `${n * 100}%`);
-        el.style.setProperty?.('--tile-x', `${tileFrame(t, x, y, at) * 100 / (n - 1)}%`);
+        // 底图在最下层，上面叠邻格换过来的像素
+        const layers = [...tileBlends(t, x, y, at).map(b => [edgeUrl(b.ground), 4, b.side]), [tileUrl(t.tile), TILES[t.tile].frames, tileFrame(t, x, y, at)]];
+        el.style.setProperty?.('--tile', layers.map(([url]) => `url("${url}")`).join(', '));
+        el.style.setProperty?.('--tile-size', layers.map(([, n]) => `${n * 100}% 100%`).join(', '));
+        el.style.setProperty?.('--tile-pos', layers.map(([, n, i]) => `${i * 100 / (n - 1)}% 0`).join(', '));
     }
     el.querySelector?.('.tsrpg-sym')?.remove();
     if (!pixel && t.symbol) el.prepend(h('span.tsrpg-sym', t.symbol));
@@ -185,7 +186,7 @@ export const terrainSwatch = t => paintTerrain(h('span.tsrpg-swatch'), t, 0, 0, 
  * @param {Map<string,number>} [o.preview] 预计 HP（uid -> 结算后 HP），在棋子血条上闪烁显示损失
  */
 export function renderBoard(o) {
-    const grid = h('div.tsrpg-board', {
+    const grid = h(`div.tsrpg-board${tilesOn ? '.pixel' : ''}`, {
         style: { gridTemplateColumns: `repeat(${o.w}, ${o.cell}px)`, gridAutoRows: `${o.cell}px`, '--cell': `${o.cell}px` },
     });
     const byPos = new Map((o.units || []).map(u => [`${u.x},${u.y}`, u]));

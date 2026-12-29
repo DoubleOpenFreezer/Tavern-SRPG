@@ -81,12 +81,24 @@ const REGIONS = [
     }],
 ];
 
+/** 户外地块脚下的地面 → 站在这种地面上的地块；相邻两格的地面不同时，沿边界互换几个像素。没列出的（室内、墙、坑、桥）不融合 */
+const GROUNDS = {
+    grass: ['flowers', 'forest', 'mountain', 'fort', 'fence'], tallgrass: [], dirt: [], river: [], cobble: ['house'],
+    ash_ground: ['ember_crack', 'volcanic_rock', 'volcano'], lava: [], beach_sand: ['palm'], shallow: [], sea: ['reef'],
+    snow: ['snow_forest', 'snow_mountain'], ice: [], dune: ['cactus', 'oasis', 'quicksand', 'ruins'],
+    mud: ['dead_tree'], bog: ['reeds'], poison: [],
+};
+export const BLEND_GROUNDS = Object.keys(GROUNDS);
+const groundOf = Object.fromEntries(Object.entries(GROUNDS).flatMap(([g, list]) => [g, ...list].map(id => [id, g])));
+
 export const TILES = Object.fromEntries(REGIONS.flatMap(([region, , list]) => Object.entries(list).map(([id, [name, color, stats, desc, symbol, mode]]) =>
     [id, { id, region, name, color, stats, desc, symbol: symbol || '', mode: mode || 'rand', frames: mode === 'edge' || mode === 'link' ? 16 : 4 }])));
 export const TILE_REGIONS = Object.fromEntries(REGIONS.map(([id, name, list]) => [id, { name, tiles: Object.keys(list) }]));
 
 export const isTile = id => typeof id === 'string' && Object.hasOwn(TILES, id);
 export const tileUrl = id => new URL(`../assets/tiles/${id}.png`, import.meta.url).href;
+/** 融合用的边缘图：4 格依次是上、右、下、左边缘上换过来的像素，其余透明 */
+export const edgeUrl = ground => new URL(`../assets/tiles/edge/${ground}.png`, import.meta.url).href;
 
 /** 由地块预设生成一种地形 */
 export function terrainFromTile(id, terrainId) {
@@ -116,12 +128,21 @@ export const tileCatalog = () => Object.values(TILE_REGIONS).map(r => `${r.name}
 
 const RAND_FRAMES = [0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3]; // 第 4 格较少见，适合放装饰
 
+const SIDES = [[0, -1], [1, 0], [0, 1], [-1, 0]]; // 上右下左
+
+/** 格子 (x,y) 要叠加的融合边缘：[{ ground 邻格的地面, side 0–3 }] */
+export function tileBlends(t, x, y, at) {
+    const own = groundOf[t.tile];
+    if (!own) return [];
+    return SIDES.map(([dx, dy], side) => ({ ground: groundOf[at(x + dx, y + dy)?.tile], side })).filter(b => b.ground && b.ground !== own);
+}
+
 /** 格子 (x,y) 用第几格图；at(x,y) 返回该处的地形（越界时为 undefined） */
 export function tileFrame(t, x, y, at) {
     const mode = TILES[t.tile].mode;
     if (mode === 'edge' || mode === 'link') {
         const joined = n => n ? n.tile === t.tile : mode === 'edge';
-        return [[0, -1], [1, 0], [0, 1], [-1, 0]].reduce((mask, [dx, dy], i) => mask + (joined(at(x + dx, y + dy)) ? 0 : 1 << i), 0);
+        return SIDES.reduce((mask, [dx, dy], i) => mask + (joined(at(x + dx, y + dy)) ? 0 : 1 << i), 0);
     }
     let h = Math.imul(x + 1, 73856093) ^ Math.imul(y + 1, 19349663);
     h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); h = Math.imul(h ^ (h >>> 12), 0x297a2d39); h = (h ^ (h >>> 15)) >>> 0;

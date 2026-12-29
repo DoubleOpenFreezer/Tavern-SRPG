@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { TILES, TILE_REGIONS, tileUrl, tileFrame, terrainFromTile, addRegionTerrains } from '../src/tiles.js';
+import { TILES, TILE_REGIONS, tileUrl, tileFrame, terrainFromTile, addRegionTerrains, tileBlends, edgeUrl, BLEND_GROUNDS } from '../src/tiles.js';
 import { DEFAULT_TERRAINS, makeProfile } from '../src/defaults.js';
 import { TERRAIN_EFFECTS } from '../src/engine.js';
 import { normalizeDesign } from '../src/designer.js';
@@ -40,6 +40,17 @@ test('拼接：墙与同种地形相连，桥和门看两侧', () => {
     assert.equal(frame(['gwg', 'gww', 'ggg'], 1, 1), 4 + 8); // 上、右相连
     assert.equal(frame(['w'], 0, 0), 0); // 墙在地图边界外视为相连
     assert.equal(frame(['tt'], 0, 0), 1 + 4 + 8); // 桌子不会伸出地图
+});
+
+test('融合：只在两种不同的户外地面之间互换边缘像素', () => {
+    const T = Object.fromEntries(Object.entries({ g: 'grass', f: 'forest', s: 'beach_sand', p: 'palm', w: 'castle_wall', o: 'wood_floor' }).map(([k, id]) => [k, terrainFromTile(id, id)]));
+    const blends = (rows, x, y) => tileBlends(T[rows[y][x]], x, y, (i, j) => T[rows[j]?.[i]]).map(b => `${b.side}${b.ground}`);
+    assert.deepEqual(blends(['gfg'], 1, 0), []); // 森林脚下就是草地
+    assert.deepEqual(blends(['fp'], 0, 0), ['1beach_sand']);
+    assert.deepEqual(blends(['fp'], 1, 0), ['3grass']); // 双方互换
+    assert.deepEqual(blends(['wgo'], 1, 0), []); // 墙和室内不参与
+    assert.deepEqual(blends(['ggg', 'gsg', 'ggg'], 1, 1), ['0grass', '1grass', '2grass', '3grass']);
+    for (const id of BLEND_GROUNDS) assert.equal(readFileSync(fileURLToPath(edgeUrl(id))).readUInt32BE(16), 64, id);
 });
 
 test('旧资料卡：未改动的自带地形配图，改过或自定义的保持原样', () => {

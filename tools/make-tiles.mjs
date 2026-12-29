@@ -4,7 +4,7 @@
 // 想换成自己画的图，直接替换同名 PNG 即可（保持格数，任意整数倍分辨率）。
 import { deflateSync } from 'node:zlib';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { TILES } from '../src/tiles.js';
+import { TILES, BLEND_GROUNDS } from '../src/tiles.js';
 
 const N = 16;
 
@@ -18,13 +18,13 @@ function chunk(type, data) {
     return out;
 }
 function png(w, h, at) {
-    const raw = Buffer.alloc(h * (w * 3 + 1));
+    const raw = Buffer.alloc(h * (w * 4 + 1)); // 空像素为透明
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        const n = parseInt(at(x, y).slice(1), 16);
-        raw.writeUIntBE(n, y * (w * 3 + 1) + 1 + x * 3, 3);
+        const c = at(x, y);
+        if (c) raw.writeUInt32BE(parseInt(`${c.slice(1)}ff`, 16), y * (w * 4 + 1) + 1 + x * 4);
     }
     const head = Buffer.alloc(13);
-    head.writeUInt32BE(w); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 2;
+    head.writeUInt32BE(w); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 6;
     return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))]);
 }
 
@@ -375,12 +375,20 @@ const DRAW = {
 // ---------------------------------------------------------------- 输出
 
 const dir = new URL('../assets/tiles/', import.meta.url);
-mkdirSync(dir, { recursive: true });
+mkdirSync(new URL('edge/', dir), { recursive: true });
 const ids = Object.keys(TILES);
 const missing = [...ids.filter(id => !DRAW[id]), ...Object.keys(DRAW).filter(id => !TILES[id])];
 if (missing.length) throw new Error(`tiles.js 与画法不一致：${missing.join('、')}`);
 for (const id of ids) {
     const fr = Array.from({ length: TILES[id].frames }, (_, f) => DRAW[id](new Tile(id, f)));
     writeFileSync(new URL(`${id}.png`, dir), png(N * fr.length, N, (x, y) => fr[x >> 4].get(x & 15, y)));
+}
+// 融合边缘：两格沿边界在相同位置互换像素。邻格最靠近边界的那一排，搬到本格的边上
+const SWAP = [1, 3, 4, 7, 9, 12, 14];
+for (const id of BLEND_GROUNDS) {
+    const t = DRAW[id](new Tile(id, 0)), L = N - 1;
+    const edges = [(x, y) => y === 0 && SWAP.includes(x) && t.get(x, L), (x, y) => x === L && SWAP.includes(y) && t.get(0, y),
+        (x, y) => y === L && SWAP.includes(x) && t.get(x, 0), (x, y) => x === 0 && SWAP.includes(y) && t.get(L, y)];
+    writeFileSync(new URL(`edge/${id}.png`, dir), png(N * 4, N, (x, y) => edges[x >> 4](x & 15, y)));
 }
 console.log(`${ids.length} 个地块 → assets/tiles/`);
