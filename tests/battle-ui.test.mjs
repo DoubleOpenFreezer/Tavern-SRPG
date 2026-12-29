@@ -692,3 +692,71 @@ for (const layout of ['float', 'compact']) {
         assert.equal(b.paused, false, '中途不允许损坏尚未完成的回合');
     });
 }
+
+test('成长：升级可撤销，结束战斗时确认后写入资料卡，中途放弃默认不写入', async t => {
+    const { app, root, context, click } = setup(t);
+    app.data.rules.hitEnabled = false;
+    const hero = app.data.units.find(u => u.id === 'unit_sample_knight');
+    hero.squad = true;
+    hero.growth = { enabled: true, baseXp: 80, focus: 'power' };
+    const { performEngagement } = await import('../src/ui/battle.js');
+    const slay = async () => {
+        const b = context.chatMetadata[META_KEY];
+        const u = b.units.find(x => x.defId === hero.id), foes = b.units.filter(x => x.side === 'enemy');
+        foes.slice(1).forEach(f => { f.hp = 0; });
+        foes[0].hp = 1; foes[0].x = u.x + 1; foes[0].y = u.y;
+        app.bs.engagement = { unitId: u.uid, targetId: foes[0].uid };
+        await performEngagement(app, b);
+    };
+    const dialogClick = label => find(app.panel, n => n.tag === 'button' && n.textContent === label).listeners.click();
+    app.render(); click('开始战斗');
+    await slay();
+    let b = context.chatMetadata[META_KEY];
+    assert.equal(b.result, 'victory');
+    assert.equal(b.growth[hero.id].level, 2);
+    assert.ok(b.pending.some(e => e.type === 'levelup'));
+    assert.ok(root.textContent.includes('本场成长'));
+    click('撤销');
+    b = context.chatMetadata[META_KEY];
+    assert.equal(b.growth[hero.id].earned, 0);
+    assert.equal(b.units.find(x => x.defId === hero.id).atk, 12);
+    await slay();
+    // 分出胜负：默认勾选
+    click('结算成长并结束战斗');
+    dialogClick('确认结束战斗');
+    assert.equal(context.chatMetadata[META_KEY], undefined);
+    assert.deepEqual([hero.growth.level, hero.growth.xp, hero.atk, hero.hp], [2, 0, 13, 34]);
+    // 中途放弃：默认不写入
+    click('开始战斗');
+    const next = context.chatMetadata[META_KEY];
+    next.growth[hero.id].earned = 30; next.growth[hero.id].xp = 30;
+    app.render();
+    find(root, n => n.tag === 'button' && n.title === '结束 / 放弃战斗').listeners.click();
+    dialogClick('确认结束战斗');
+    assert.equal(hero.growth.xp, 0);
+});
+
+test('单位编辑器：成长开关、时机与自定义侧重点', async t => {
+    const { app, root } = setup(t);
+    const { renderUnitsTab, newEditorUi } = await import('../src/ui/editors.js');
+    app.ed = newEditorUi(); app.save = () => {};
+    app.render = () => renderUnitsTab(app, root);
+    const u = app.data.units.find(x => x.id === 'unit_sample_knight');
+    app.ed.unitId = u.id; app.render();
+    const input = label => find(find(root, n => n.tag === 'label' && n.children.some(c => c.textContent === label)), n => ['input', 'select'].includes(n.tag));
+    assert.ok(!root.textContent.includes('允许这个角色成长'), '未编入小队时不能开启成长');
+    find(root, n => n.tag === 'button' && n.textContent === '编入小队').listeners.click();
+    assert.equal(u.squad, true);
+    assert.ok(root.textContent.includes('小队（属于玩家的角色）'));
+    assert.ok(!root.textContent.includes('侧重点'), '关闭时只显示开关');
+    input('允许这个角色成长').listeners.change({ target: { checked: true } });
+    assert.ok(root.textContent.includes('侧重点'));
+    input('使用辅助技能').listeners.change({ target: { checked: true } });
+    input('侧重点').listeners.change({ target: { value: 'guard' } });
+    input('侧重点').listeners.change({ target: { value: 'custom' } });
+    assert.equal(u.growth.triggers.support.on, true);
+    assert.equal(u.growth.custom.hp, 3.2, '以原侧重点为起点');
+    app.ed.unitId = 'unit_sample_goblin'; app.render();
+    assert.ok(!root.textContent.includes('允许这个角色成长'));
+    assert.ok(!root.textContent.includes('编入小队'), '敌人不能编入小队');
+});

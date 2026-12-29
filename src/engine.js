@@ -1933,6 +1933,7 @@ export function makeBattleUnit(d, uidStr, name, x, y) {
         defId: d.id,
         name,
         side: d.side,
+        squad: !object && d.side !== 'enemy' && !!d.squad,
         icon: d.icon || d.name.slice(0, 1),
         color: d.color || '',
         x, y,

@@ -476,6 +476,16 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 .tsrpg-hp > div { height: 100%; background: linear-gradient(180deg, #81c784, #388e3c); }
 .tsrpg-card.side-enemy .tsrpg-hp > div { background: linear-gradient(180deg, #ef7d7a, #c62828); }
 .tsrpg-hp > span { position: absolute; inset: 0; text-align: center; font-size: 11.5px; font-weight: 600; line-height: 18px; color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000; }
+.tsrpg-xp { position: relative; height: 13px; background: rgba(0, 0, 0, 0.45); border-radius: 5px; overflow: hidden; }
+.tsrpg-xp > div { height: 100%; background: linear-gradient(180deg, #7fa8e8, #3f6fc0); }
+.tsrpg-xp > span { position: absolute; inset: 0; text-align: center; font-size: 10px; font-weight: 600; line-height: 13px; color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000; }
+.tsrpg-growth { display: flex; flex-direction: column; gap: 8px; }
+.tsrpg-xp-triggers { display: flex; flex-direction: column; gap: 4px; }
+.tsrpg-xp-trigger { display: grid; grid-template-columns: minmax(130px, auto) 130px 1fr; align-items: center; gap: 4px 10px; min-height: 34px; }
+.tsrpg-xp-trigger > small { grid-column: 3; }
+.tsrpg-panel.narrow .tsrpg-xp-trigger { grid-template-columns: 1fr 130px; }
+.tsrpg-panel.narrow .tsrpg-xp-trigger > small { grid-column: 1 / -1; }
+.tsrpg-growth-settle { max-height: 30vh; overflow: auto; }
 .tsrpg-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; text-align: center; }
 .tsrpg-stats > div { display: flex; flex-direction: column; background: var(--tsrpg-surface-2); border-radius: 6px; padding: 3px 0; }
 .tsrpg-stats small { font-size: 10.5px; color: var(--tsrpg-muted); letter-spacing: 0.02em; }

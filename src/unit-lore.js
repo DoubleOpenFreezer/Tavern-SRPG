@@ -2,6 +2,7 @@
 // 让聊天 AI 在战斗之外也能读到角色的能力、技能与特质。纯逻辑，不依赖 SillyTavern。
 import { traitSummary, SIDE_NAMES, DEFAULT_VISION } from './engine.js';
 import { skillSummary } from './narrator.js';
+import { isGrowing, inSquad, growthConfig } from './growth.js';
 
 export const UNIT_LORE_HEADER = '[Tavern-SRPG 单位资料：战棋资料卡中设定的角色能力。描写这些角色的能力、装备、技能时与之保持一致；战斗进行中的实时数值以战场状态为准。]';
 
@@ -11,6 +12,8 @@ export function unitLoreText(u, profile, { skills = true } = {}) {
     const aliases = String(u.aliases || '').split(/[,，、]/).map(x => x.trim()).filter(x => x && x !== u.name);
     const tags = [SIDE_NAMES[u.side] || u.side];
     if (u.kind === 'object') tags.push('建筑');
+    if (inSquad(u)) tags.push('小队成员');
+    if (isGrowing(u)) tags.push(`Lv.${growthConfig(u.growth).level}`);
     if (type) tags.push(`兵种：${type.name}${type.desc ? `（${type.desc}）` : ''}`);
     if (u.keyTarget) tags.push('关键目标');
     const lines = [`【${u.name}】${aliases.length ? `（又名：${aliases.join('、')}）` : ''}${tags.join('｜')}`];

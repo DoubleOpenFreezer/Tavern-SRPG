@@ -4,6 +4,7 @@ import {
     fogOn, visibleTo, knownFoes, lastSeen, blocksSight, visionRange, unitTypeName, matchupLabel, isNeutralMatchup, matchup,
 } from './engine.js';
 import { missionText, upcomingWaves, skillSummary } from './narrator.js';
+import { growthOf } from './growth.js';
 
 export const CONTEXT_SECTIONS = {
     map: '地图网格',
@@ -118,6 +119,8 @@ function unitBlock(b, u, labels, opts) {
     const aliases = unitAliases(u);
     const tags = [SIDE_NAMES[u.side]];
     if (unitTypeName(b, u)) tags.push(`兵种：${unitTypeName(b, u)}`);
+    if (u.squad) tags.push('小队成员');
+    if (growthOf(b, u)) tags.push(`Lv.${growthOf(b, u).level}`);
     if (u.object) tags.push('建筑');
     if (u.keyTarget) tags.push(u.side === 'enemy' ? '★关键目标（摧毁它）' : '★关键目标（保护它）');
     if (u.flying) tags.push(b.airRule ? '飞行（只能被对空攻击打到）' : '飞行');

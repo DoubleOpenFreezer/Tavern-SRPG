@@ -138,6 +138,14 @@ export function* actionFrames(before, after, events) {
                 }
                 yield frame('增援进入战场', e.units.map(ref => effect(unit(ref.uid), 'm-acting')));
                 break;
+            case 'levelup':
+                // 同一资料卡单位的所有棋子一起升级；数值以结算后的战场为准
+                for (const u of state.units.filter(x => x.defId === e.actor.defId && !x.object)) {
+                    u.maxHp += e.gain.hp;
+                    if (u.hp > 0) u.hp += e.gain.hp;
+                }
+                if (actor?.hp > 0) yield frame(`${actor.name} 升到 Lv.${e.to}`, [effect(actor, 'm-acting', `Lv.${e.to}`)], [], 2);
+                break;
             case 'result':
                 state.result = e.result; state.resultReason = e.reason;
                 yield frame(e.result === 'victory' ? '战斗胜利' : '战斗失败');

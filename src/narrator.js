@@ -1,4 +1,5 @@
 // 把战斗事件 / 战场状态翻译成给 LLM 的文本
+import { gainText } from './growth.js';
 import { SIDE_NAMES, MISSION_NAMES, missionOf, guardTargets, enemyKeyTargets, nextWaveTurn, effectLabel, defendLossLimit, matchupLabel } from './engine.js';
 
 const pos = p => `(${p.x + 1},${p.y + 1})`;
@@ -101,6 +102,10 @@ function formatEventBody(e) {
             return `【手动修改】${e.text}`;
         case 'growth':
             return `【剧情成长】${e.text}`;
+        case 'levelup': {
+            const gain = gainText(e.gain);
+            return `${who(e.actor)} 升级了：Lv.${e.from} → Lv.${e.to}${gain ? `，${gain}` : ''}。`;
+        }
         case 'rewind':
             return e.restore
                 ? `【战斗回溯】战场恢复到回溯前的进度（第 ${e.toTurn} 回合），之后的战况以当前战场为准。`

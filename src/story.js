@@ -3,6 +3,7 @@ import { uid } from './defaults.js';
 import { normalizeSkill, SIDE_NAMES } from './engine.js';
 import { SCHEMA, designRules, existingContent, normalizeDesign, applyDesign, skillFrom, traitFrom, int, str, bool, pick, arr } from './designer.js';
 import { skillSummary } from './narrator.js';
+import { battleGain, isGrowing, inSquad, growthConfig, keepGrowth } from './growth.js';
 
 export const STORY_KINDS = { grow: '角色成长', battle: '剧情关卡' };
 export const SYNC_TRIGGERS = { interval: '每隔几轮对话自动同步', manual: '只在我点击时同步' };
@@ -62,6 +63,8 @@ function unitSheet(u, types) {
     const type = types.find(t => t.id === u.typeId)?.name || '';
     return JSON.stringify({
         name: u.name, side: u.side, type: type || undefined, aliases: u.aliases || undefined,
+        squad: inSquad(u) || undefined,
+        level: isGrowing(u) ? growthConfig(u.growth).level : undefined,
         hp: u.hp, atk: u.atk, matk: u.matk, def: u.def, mdef: u.mdef, agi: u.agi, mov: u.mov, tough: u.tough, vision: u.vision,
         rangeMin: u.rangeMin, rangeMax: u.rangeMax, atkType: u.atkType, attackOrder: u.attackOrder, weaponName: u.weaponName || undefined,
         flying: u.flying || undefined, antiAir: u.antiAir || undefined,
@@ -309,8 +312,11 @@ export function applyGrowth(profile, growth, chosen, battle = null) {
         Object.assign(u, upd.patch);
         u.skills = patchSkills(u.skills || [], upd);
         u.traits = patchTraits(u.traits, upd);
+        // 本场战斗中升级提高的属性还没有写进资料卡，同步到棋子时要加上
+        const leveled = battleGain(battle, u.id);
         for (const bu of battle?.units?.filter(x => x.defId === u.id && !x.object) || []) {
-            for (const [k, v] of Object.entries(upd.patch)) {
+            for (const [k, base] of Object.entries(upd.patch)) {
+                const v = leveled[k] ? base + leveled[k] : base;
                 if (k === 'hp') { const d = v - bu.maxHp; bu.maxHp = v; if (bu.hp > 0) bu.hp = Math.max(1, Math.min(v, bu.hp + Math.max(0, d))); }
                 else if (k === 'tough') { bu.toughMax = v; bu.tough = Math.min(v, bu.tough ?? v); }
                 else bu[k] = v;
@@ -336,7 +342,7 @@ export function revertGrowth(profile, before, newIds = []) {
     profile.units = profile.units.filter(u => !newIds.includes(u.id) || used.has(u.id));
     for (const old of before || []) {
         const i = profile.units.findIndex(u => u.id === old.id);
-        if (i >= 0) { profile.units[i] = structuredClone(old); n++; }
+        if (i >= 0) { profile.units[i] = keepGrowth(old, profile.units[i]); n++; }
     }
     return n;
 }

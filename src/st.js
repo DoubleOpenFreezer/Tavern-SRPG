@@ -2,6 +2,7 @@
 import { MODULE_NAME, META_KEY, defaultSettings, makeProfile, uid, sampleProfile, SAMPLE_PROFILE_ID, PROFILE_KEYS, DEFAULT_TERRAINS } from './defaults.js';
 import { normalizeSkill } from './engine.js';
 import { profileFor } from './profiles.js';
+import { growthConfig } from './growth.js';
 
 export const ctx = () => SillyTavern.getContext();
 
@@ -84,6 +85,7 @@ export function normalizeProfile(p) {
             if (!Array.isArray(t.effects)) t.effects = [];
         }
         (u.skills || []).forEach(normalizeSkill); // 旧版技能（kind: 'heal'、无冷却 / 效果字段）
+        if (u.growth) u.growth = growthConfig(u.growth); // v0.28 新增数值成长
         if (u.agi == null) u.agi = u.kind === 'object' ? 0 : 5; // v3 新增敏捷
         if (u.tough == null) u.tough = 2; // v0.17 新增韧性
         if (u.typeId == null) u.typeId = ''; // v0.20 新增兵种与视野

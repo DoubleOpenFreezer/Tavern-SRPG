@@ -3,6 +3,7 @@ import * as E from '../engine.js';
 import * as ST from '../st.js';
 import { toast } from './dom.js';
 import { formatEvent } from '../narrator.js';
+import { awardGrowth } from '../growth.js';
 import { applyCommand, previewCommands, settle } from '../commands.js';
 import { designerGenerate } from '../ai-api.js';
 import { buildCommanderPrompt, parseCommanderReply } from '../commander.js';
@@ -50,6 +51,7 @@ export function applyCommands(app, b, cmds, mesId) {
     }
     const r = settle(b);
     if (r) events.push(r);
+    events.push(...awardGrowth(b, events, app.data.units));
     b.log.push(...events.map(formatEvent).filter(Boolean));
     const st = llmState(b);
     st.proposals = null;

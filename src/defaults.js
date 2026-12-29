@@ -45,6 +45,8 @@ export function makeUnit(over = {}) {
         wb: null,
         aliases: '', // 故事中的名字 / 别名，逗号分隔，可以写 {{user}} {{char}}
         notes: '',
+        squad: false, // 编入小队：属于玩家的角色，只有小队成员才能成长
+        growth: null, // 数值成长（等级、经验、倍率、侧重点），见 growth.js 的 growthConfig；null＝未设置
         ...over,
     };
 }

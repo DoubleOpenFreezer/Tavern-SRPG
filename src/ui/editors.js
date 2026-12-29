@@ -2,6 +2,7 @@
 import { h, clear, toast, button, select, field, numInput, textInput, textArea, checkbox, renderBoard, renderToken, contrast, groupSections } from './dom.js';
 import { makeUnit, makeTrait, makeSkill, makeMap, makeWave, makeUnitType, unitTypePreset, uid } from '../defaults.js';
 import { MISSION_NAMES, EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, traitSummary, normalizeSkill, matchup, matchupLabel, isNeutralMatchup, battleUnitTypes, blocksSight, DEFAULT_VISION } from '../engine.js';
+import { GROWTH_STATS, GROWTH_FOCUS, XP_TRIGGERS, growthConfig, canJoinSquad, inSquad, isGrowing, gainsPerLevel, projectStats, xpToNext, resetGrowth, gainText } from '../growth.js';
 import * as ST from '../st.js';
 
 const SIDES = [['player', '我方'], ['ally', '友军'], ['enemy', '敌方']];
@@ -41,11 +42,12 @@ export function renderUnitsTab(app, root) {
             button('我方', () => add('player'), { icon: 'fa-plus' }),
             button('敌方', () => add('enemy'), { icon: 'fa-plus' }),
             button('友军', () => add('ally'), { icon: 'fa-plus' })),
-        SIDES.map(([side, label]) => {
-            const us = app.data.units.filter(u => u.side === side);
+        // 小队成员单独列在最前面，其余按阵营分组
+        [['squad', '小队（属于玩家的角色）'], ...SIDES].map(([side, label]) => {
+            const us = app.data.units.filter(u => (inSquad(u) ? 'squad' : u.side) === side);
             if (!us.length) return null;
             return [h('div.tsrpg-list-group', label), us.map(u => listItem(u.id === ed.unitId, () => { ed.unitId = u.id; ed.wbBook = null; app.render(); },
-                renderToken({ ...u, maxHp: 0 }), h('span', u.name), typeBadge(typeOf(app, u.typeId)), u.wb ? h('i.fa-solid.fa-book.tsrpg-muted', { title: `${u.wb.book} › ${u.wb.label}` }) : null))];
+                renderToken({ ...u, maxHp: 0 }), h('span', u.name), isGrowing(u) ? h('small.tsrpg-muted', `Lv.${growthConfig(u.growth).level}`) : null, typeBadge(typeOf(app, u.typeId)), u.wb ? h('i.fa-solid.fa-book.tsrpg-muted', { title: `${u.wb.book} › ${u.wb.label}` }) : null))];
         }),
     );
     root.append(profileNote(app));
@@ -62,7 +64,7 @@ function unitForm(app, u) {
             h('b.tsrpg-form-title', u.name),
             h('div.tsrpg-spacer'),
             button('复制', () => {
-                const c = structuredClone(u); c.id = uid('unit'); c.name += '·副本';
+                const c = structuredClone(u); c.id = uid('unit'); c.name += '·副本'; c.squad = false;
                 c.skills.forEach(sk => { sk.id = uid('sk'); });
                 app.data.units.push(c); app.ed.unitId = c.id; app.save(); app.render();
             }, { icon: 'fa-copy' }),
@@ -93,6 +95,9 @@ function unitForm(app, u) {
             field('兵种', select([['', '— 无兵种 —'], ...(app.data.unitTypes || []).map(t => [t.id, t.name])], u.typeId || '', set('typeId', true)),
                 '兵种之间的克制关系（伤害、命中、韧性消耗）在「兵种」页设置'),
             h('div.tsrpg-row', button('编辑兵种', () => { if (u.typeId) app.ed.typeId = u.typeId; app.setTab('types'); }, { icon: 'fa-chess' }))),
+        canJoinSquad(u) ? h('div.tsrpg-row',
+            checkbox('编入小队', !!u.squad, set('squad', true), '小队成员才是属于玩家的角色；其他友军和可操作角色只是临时参战'),
+            h('small.tsrpg-muted', '小队成员是属于玩家的角色，只有他们能成长；其他我方 / 友军角色照常参战，但不获得经验')) : null,
         h('div.tsrpg-row',
             checkbox('★ 关键目标', u.keyTarget, set('keyTarget', true), '守城战：我方/友军的关键目标是敌人进攻的对象，被摧毁即失败；进攻战：敌方的关键目标全部被摧毁即胜利'),
             h('small.tsrpg-muted', u.side === 'enemy' ? '敌方关键目标：进攻战中需要破坏它' : '我方关键目标：守城战中敌人会直奔它，被摧毁即失败'),
@@ -126,12 +131,61 @@ function unitForm(app, u) {
                 ? checkbox('鲁莽使用MAP攻击', u.mapReckless !== false, set('mapReckless'), '开启：只要能打到敌人就发射，不顾误伤友军，可以引诱它轰击自己人；关闭：误伤友军的损失大于收益时不使用')
                 : null,
         ],
+        growthEditor(app, u),
         h('div.tsrpg-section-title', h('i.fa-solid.fa-book'), ' ', '世界书绑定'),
         wbBinder(app, u),
         traitEditor(app, u),
         u.kind === 'object' ? null : skillEditor(app, u),
         field('备注', textArea(u.notes, set('notes'), 2, '仅自己可见的备注')),
     ));
+}
+
+/** 数值成长：开关、等级经验、获得经验的时机、倍率与侧重点 */
+function growthEditor(app, u) {
+    if (!canJoinSquad(u)) return null;
+    const g = growthConfig(u.growth);
+    const save = patch => { u.growth = growthConfig({ ...g, ...patch }); app.save(); app.render(); };
+    const num = (k, label, opts, hint) => field(label, numInput(g[k], v => save({ [k]: v }), { min: 0, ...opts }), hint);
+    const title = h('div.tsrpg-section-title', h('i.fa-solid.fa-arrow-trend-up'), ' ', '数值成长');
+    if (!inSquad(u)) return h('div.tsrpg-growth', title, h('div.tsrpg-row',
+        button('编入小队', () => { u.squad = true; app.save(); app.render(); }, { icon: 'fa-user-plus' }),
+        h('small.tsrpg-muted', `只有小队成员可以成长。${g.enabled ? '这个角色已有的等级和成长设置会保留，编入小队后继续生效。' : ''}`)));
+    const toggle = h('div.tsrpg-row', checkbox('允许这个角色成长', g.enabled, enabled => save({ enabled })),
+        h('small.tsrpg-muted', '在战斗中获得经验并升级，提高属性；结束战斗时写入资料卡。'));
+    if (!g.enabled) return h('div.tsrpg-growth', title, toggle);
+    const per = gainsPerLevel(g);
+    const perText = Object.keys(GROWTH_STATS).filter(k => per[k]).map(k => `${GROWTH_STATS[k]} +${per[k]}`).join('　') || '没有提高';
+    const goal = Math.min(g.maxLevel, g.level + 10);
+    const at = projectStats(u, goal);
+    return h('div.tsrpg-growth', title, toggle,
+        h('div.tsrpg-grid3',
+            num('level', '当前等级', { min: 1 }), num('xp', '当前经验', {}), num('maxLevel', '等级上限', { min: 1 }),
+            num('baseXp', '首次升级所需经验', { min: 1 }), num('stepXp', '之后每级增加', {}), num('xpRate', '经验倍率 %', { step: 10 }, '获得的经验乘以此倍率')),
+        h('small.tsrpg-muted', `${g.level >= g.maxLevel ? '已达到等级上限。' : `升到 Lv.${g.level + 1} 需要 ${xpToNext(g, g.level)} 经验。`}直接修改等级不会改变属性。`),
+        h('div.tsrpg-label', '获得经验的时机（可多选）'),
+        h('div.tsrpg-xp-triggers', Object.entries(XP_TRIGGERS).map(([k, d]) => {
+            const t = g.triggers[k];
+            const set = patch => save({ triggers: { ...g.triggers, [k]: { ...t, ...patch } } });
+            return h('div.tsrpg-xp-trigger', checkbox(d.label, t.on, on => set({ on }), d.help),
+                t.on ? h('label.tsrpg-inline', numInput(t.xp, xp => set({ xp }), { min: 0, step: 5 }), h('small', '经验')) : null,
+                h('small.tsrpg-muted', d.help));
+        })),
+        h('div.tsrpg-grid2',
+            field('侧重点', select(Object.entries(GROWTH_FOCUS).map(([id, f]) => [id, f.label]), g.focus,
+                // 切到自定义时，以原来的侧重点为起点
+                focus => save({ focus, custom: focus === 'custom' ? { ...(GROWTH_FOCUS[g.focus].gains || g.custom) } : g.custom }))),
+            num('rate', '成长倍率 %', { step: 10 }, '每级提高的属性乘以此倍率')),
+        g.focus === 'custom' ? [h('div.tsrpg-label', '每级提高（可以填小数）'),
+            h('div.tsrpg-grid7', Object.entries(GROWTH_STATS).map(([k, label]) =>
+                field(label, numInput(g.custom[k], v => save({ custom: { ...g.custom, [k]: v } }), { min: 0, step: 0.1 }))))] : null,
+        h('div.tsrpg-muted', `每级：${perText}（小数会累积，满 1 才提高）`),
+        goal > g.level ? h('div.tsrpg-muted', `预计 Lv.${goal}：${Object.entries(GROWTH_STATS).map(([k, label]) => `${label} ${at[k]}`).join('　')}`) : null,
+        h('div.tsrpg-row',
+            button('重置成长', () => {
+                if (!confirm(`把「${u.name}」重置到 Lv.1？${gainText(g.gained) ? `将扣除升级提高的属性：${gainText(g.gained)}。` : ''}成长设置会保留。`)) return;
+                resetGrowth(u); app.save(); app.render();
+            }, { icon: 'fa-rotate-left' }),
+            gainText(g.gained) ? h('small.tsrpg-muted', `升级累计提高：${gainText(g.gained)}`) : null));
 }
 
 /** 选择一个特质编辑；同一特质可组合任意多个效果。 */

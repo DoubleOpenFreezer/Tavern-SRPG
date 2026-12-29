@@ -8,6 +8,7 @@ import { COMMANDS } from '../commands.js';
 import { applyManualChange } from '../manual.js';
 import { playBattleEvents } from './action-process.js';
 import { exchangePreview } from '../exchange.js';
+import { inSquad, syncGrowth, awardGrowth, growthOf, growthReport, reportLine, commitGrowth } from '../growth.js';
 import { recordCheckpoint, rewindBattle, checkpointTitle } from '../history.js';
 
 const PHASE = { player: '我方阶段', enemy: '敌方阶段', ally: '友军阶段' };
@@ -121,6 +122,7 @@ export function startBattle(app, map) {
     b.airRule = app.data.rules.airTarget === 'antiAir';
     b.profileId = app.data.id;
     b.profileName = app.data.name;
+    syncGrowth(b, app.data.units);
     b.pending.push({ type: 'mission', turn: 1, text: missionText(b) });
     b.pending.push({ type: 'phase', turn: 1, phase: 'player' });
     recordCheckpoint(b, { chat: ST.chatLength(), kind: 'start' });
@@ -249,21 +251,30 @@ function undo(app) {
     app.render();
 }
 
+/** 结算这批事件带来的经验与升级，升级事件加入待发送行动；提示由返回的 notify 发出（等动画播完） */
+function settleGrowth(app, b, events) {
+    const ups = awardGrowth(b, events, app.data.units);
+    b.pending.push(...ups);
+    return { ups, notify: () => ups.forEach(e => toast('success', formatEvent(e))) };
+}
+
 function afterAction(app, b, events, before) {
     for (const ev of events) if (ev) b.pending.push(ev);
     const results = E.commit(b, null);
     b.pending.push(...results);
+    const growth = settleGrowth(app, b, [...events, ...results].filter(Boolean));
     app.bs.sel = null; app.bs.mode = 'idle'; app.bs.skillId = null;
     app.bs.engagement = null;
     ST.saveBattle();
     app.updateInjection();
     const notify = () => {
         if (ST.getBattle() !== b || b.paused) return;
+        growth.notify();
         if (b.result) toast(b.result === 'victory' ? 'success' : 'error', b.result === 'victory' ? '战斗胜利！' : '战斗失败……');
         else if (!E.alive(b).some(u => u.side === 'player' && !u.acted)) toast('info', '我方单位均已行动，可以结束回合。');
     };
     app.render();
-    const completed = [...events, ...results].filter(Boolean);
+    const completed = [...events, ...results, ...growth.ups].filter(Boolean);
     if (app.settings.ui.animate !== false) return playBattleEvents(app, b, before, completed).then(() => { notify(); return completed; });
     notify();
     return completed;
@@ -328,12 +339,14 @@ function onCell(app, b, x, y) {
             }
             const results = E.commit(b, null);
             b.pending.push(...results);
+            const growth = settleGrowth(app, b, results); // 移动本身没有经验，但落脚地形可能分出胜负
+            growth.notify();
             ui.mode = u.hp > 0 && !b.result ? 'action' : 'idle';
             if (u.hp <= 0) ui.sel = null;
             ST.saveBattle();
             app.updateInjection();
             app.render();
-            if (app.settings.ui.animate !== false) return playBattleEvents(app, b, snapshot, [ev, ...results].filter(Boolean));
+            if (app.settings.ui.animate !== false) return playBattleEvents(app, b, snapshot, [ev, ...results, ...growth.ups].filter(Boolean));
             return;
         }
     }
@@ -453,6 +466,8 @@ function unitCard(b, u, compact = false, rules = null) {
     const pct = Math.round((u.hp / u.maxHp) * 100);
     return h(`div.tsrpg-card.side-${u.side}`,
         h('div.tsrpg-card-title', renderToken(u), h('b', u.name), h('span.tsrpg-tag', E.SIDE_NAMES[u.side]),
+            u.squad ? h('span.tsrpg-tag', { title: '小队成员：属于玩家的角色，可以成长' }, '小队') : null,
+            growthOf(b, u) ? h('span.tsrpg-tag', `Lv.${growthOf(b, u).level}`) : null,
             E.unitTypeName(b, u) ? h('span.tsrpg-tag', { title: b.unitTypes[u.typeId].desc || '' }, E.unitTypeName(b, u)) : null,
             u.object ? h('span.tsrpg-tag', '建筑') : null,
             u.keyTarget ? h('span.tsrpg-tag.key', '★ 关键目标') : null,
@@ -465,6 +480,7 @@ function unitCard(b, u, compact = false, rules = null) {
             u.hp <= 0 ? h('span.tsrpg-tag.dead', u.object ? '已摧毁' : '已击败') : null),
         h('div.tsrpg-hp', h('div', { style: { width: `${pct}%` } }), ...tempSegments(u),
             h('span', `HP ${u.hp}/${u.maxHp}${E.tempHp(u) && u.hp > 0 ? ` + 临时 ${E.tempHp(u)}` : ''}`)),
+        xpBar(growthOf(b, u)),
         statGrid(u, rules, b),
         (u.traits || []).length ? h('div.tsrpg-statuses', u.traits.map(t =>
             h('span.tsrpg-chip', { title: `${t.desc || ''}\n${E.traitSummary(t)}` }, `特质：${t.name}`))) : null,
@@ -479,6 +495,26 @@ function unitCard(b, u, compact = false, rules = null) {
             h('div.tsrpg-muted', `【${sk.name}】${skillSummary(sk)}${sk.cdLeft > 0 ? `（冷却中，第 ${E.readyTurn(b, u, sk)} 回合可用）` : ''}`))) : null,
         u.wb ? h('div.tsrpg-muted', h('i.fa-solid.fa-book'), ` ${u.wb.book} › ${u.wb.label}`) : null,
     );
+}
+
+/** 经验条 */
+function xpBar(st) {
+    if (!st) return null;
+    const max = st.level >= st.max;
+    return h('div.tsrpg-xp', { title: `本场获得 ${st.earned} 经验；结束战斗时写入资料卡` },
+        h('div', { style: { width: `${max ? 100 : Math.min(100, Math.round(st.xp / st.need * 100))}%` } }),
+        h('span', max ? `Lv.${st.level} 已满级` : `经验 ${st.xp}/${st.need}`));
+}
+
+/** 战斗分出胜负后的成长结算：点击后确认并写入资料卡 */
+function growthPanel(app, b) {
+    const report = b.result ? growthReport(b, app.data.units) : [];
+    if (!report.length) return null;
+    return h('div.tsrpg-side-card',
+        h('div.tsrpg-section-title', h('i.fa-solid.fa-arrow-trend-up'), ' 本场成长'),
+        h('ul.tsrpg-growth-lines', report.map(r => h('li', reportLine(r)))),
+        h('div.tsrpg-row', button('结算成长并结束战斗', () => endBattle(app), { icon: 'fa-flag-checkered', cls: 'primary', disabled: !!app.bs.busy })),
+        h('small.tsrpg-muted', '结束战斗时才写入资料卡；在那之前撤销或回溯，经验也会一并恢复。'));
 }
 
 function statGrid(u, rules, b = null) {
@@ -555,8 +591,11 @@ function syncBindings(app, b) {
         if (u.antiAir == null && !u.object) { u.antiAir = !!d.antiAir; changed = true; }
         // AI 倾向随资料卡更新，已在场的单位也立即生效
         const reckless = d.mapReckless !== false;
+        if (!!u.squad !== inSquad(d)) { u.squad = inSquad(d); changed = true; }
         if (u.mapReckless !== reckless) { u.mapReckless = reckless; changed = true; }
     }
+    // 成长开关与等级：本场还没有获得经验的单位随资料卡更新
+    if (syncGrowth(b, app.data.units)) changed = true;
     if (!b.unitTypes) { b.unitTypes = E.battleUnitTypes(app.data.unitTypes); changed = true; }
     if (!b.fog) { b.fog = { enabled: false, ai: true }; changed = true; }
     // 对空规则属于资料卡的战斗规则，修改后对进行中的战斗立即生效
@@ -611,6 +650,7 @@ function renderActive(app, root, b) {
                 h('div.tsrpg-btn-group.tools', pauseButton(app, b))),
             h('div.tsrpg-board-wrap', refs.board),
             processStatus(app),
+            growthPanel(app, b),
             u ? h('div.tsrpg-mini-unit', renderToken(u), h('b', u.name), hpForecast(u, u.hp),
                 h('small.tsrpg-muted', `${E.toughApplies(u, app.data.rules) ? `韧性 ${E.toughLeft(u)}/${E.toughMax(u)}` : ''}${u.acted ? ' · 已行动' : ''}`)) : null,
             ui.busy ? null : ui.cheat ? manualPanel(app, b) : ui.engagement ? engagementPanel(app, b) : actionPanel(app, b, u),
@@ -663,6 +703,7 @@ function renderActive(app, root, b) {
             h('div.tsrpg-board-wrap', refs.board),
             h('div.tsrpg-side',
                 processStatus(app),
+                growthPanel(app, b),
                 ui.busy ? null : proposalPanel(app, b),
                 u ? unitCard(b, u, false, app.data.rules) : h('div.tsrpg-side-hint', h('i.fa-solid.fa-hand-pointer'), ' 点击我方单位选择，右键取消。悬停查看地形与敌人。'),
                 ui.busy ? null : ui.cheat ? manualPanel(app, b) : ui.engagement ? engagementPanel(app, b) : actionPanel(app, b, u),
@@ -944,6 +985,7 @@ function manualChange(app, b, change) {
     try {
         const events = applyManualChange(b, change, app.data);
         b.pending.push(...events);
+        settleGrowth(app, b, events).notify();
         ST.saveBattle(); app.updateInjection(); app.render();
     } catch (err) {
         app.bs.undo.pop();
@@ -1018,6 +1060,7 @@ async function endTurn(app, b, quiet = false) {
     if (app.bs !== ui || ST.getBattle() !== b) return;
     ui.busy = null;
     b.pending.push(...hideFogEvents(b, events));
+    const growth = settleGrowth(app, b, events);
     recordCheckpoint(b, { chat: ST.chatLength() });
     app.bs.undo = [];
     app.bs.sel = null; app.bs.mode = 'idle';
@@ -1025,6 +1068,7 @@ async function endTurn(app, b, quiet = false) {
     app.updateInjection();
     app.render();
     if (ST.getBattle() !== b || b.paused) return;
+    growth.notify();
     if (b.result) toast(b.result === 'victory' ? 'success' : 'error', b.result === 'victory' ? '战斗胜利！' : '战斗失败……');
     if (narratedActors.size) {
         sendEngagementNarration(app, b, events.filter(e => narratedActors.has(e.actor?.uid) && ['attack', 'skill', 'move'].includes(e.type)));
@@ -1077,12 +1121,20 @@ function endBattle(app) {
         overlay.remove();
         app.endBattleDialog = null;
     };
+    // 已分出胜负时默认保留成长，中途放弃时默认不保留
+    const report = growthReport(battle, app.data.units);
+    let keepGrowth = report.length > 0 && !!battle.result;
+    const keepBox = report.length ? h('input', { type: 'checkbox', checked: keepGrowth, onchange: e => { keepGrowth = e.target.checked; } }) : null;
     const cancel = button('继续战斗', dismiss, { cls: 'primary' });
     const confirmEnd = button('确认结束战斗', () => {
         dismiss();
         // 聊天切换或异步结算后，旧确认框不能清除新战斗。
         if (ST.getBattle() !== battle || battle.paused || app.bs.busy) return;
         ST.setBattle(null);
+        if (keepGrowth && commitGrowth(app.data, battle)) {
+            app.save?.();
+            toast('success', `成长已写入资料卡：${report.map(reportLine).join('；')}`);
+        }
         app.bs = newBattleUi();
         app.updateInjection();
         app.render();
@@ -1093,12 +1145,16 @@ function endBattle(app) {
             if (e.key === 'Escape') { e.preventDefault(); dismiss(); }
             if (e.key === 'Tab') {
                 e.preventDefault();
-                (document.activeElement === cancel ? confirmEnd : cancel).focus();
+                const stops = [cancel, confirmEnd, keepBox].filter(Boolean);
+                stops[(stops.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
             }
         },
     }, h('div.tsrpg-dialog', { role: 'dialog', 'aria-modal': 'true', 'aria-label': '确认结束战斗' },
         h('div.tsrpg-section-title', '结束当前战斗？'),
         h('p', `「${battle.mapName}」第 ${battle.turn} 回合的棋盘进度和未发送行动将被清除，聊天记录会保留。`),
+        keepBox ? h('div.tsrpg-growth-settle',
+            h('label.tsrpg-check', keepBox, h('span', '把本场获得的经验与升级写入资料卡')),
+            h('ul.tsrpg-growth-lines', report.map(r => h('li', reportLine(r))))) : null,
         h('div.tsrpg-row.tsrpg-end-battle-buttons', cancel, confirmEnd)));
     app.endBattleDialog = overlay;
     app.panel.append(overlay);

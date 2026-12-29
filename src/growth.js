@@ -1,0 +1,299 @@
+// 数值成长（纯逻辑）：战斗中按时机获得经验、升级；结束战斗时写回资料卡。
+// 战斗中的经验与升级全部记在战场对象上（b.growth），所以撤销、回溯、取消回合都会一并恢复；资料卡只在结束战斗时修改一次。
+import { alive, getUnit, isFoe, team } from './engine.js';
+
+/** 会成长的属性 */
+export const GROWTH_STATS = { hp: 'HP', atk: 'ATK', matk: 'MATK', def: 'DEF', mdef: 'MDEF', agi: 'AGI' };
+
+/** 获得经验的时机：默认经验值、是否默认开启 */
+export const XP_TRIGGERS = {
+    kill: { label: '击败敌人', xp: 30, on: true, help: '每击败一个敌方单位（含反击、范围技能，也包括敌方建筑）；中毒和地形造成的击败不计' },
+    hit: { label: '攻击命中', xp: 10, on: false, help: '普通攻击、反击或伤害技能对敌人造成伤害；范围技能每次释放只计一次' },
+    support: { label: '使用辅助技能', xp: 10, on: false, help: '释放治疗、增益、减益等辅助技能并生效，适合治疗者' },
+    guard: { label: '承受攻击并存活', xp: 5, on: false, help: '被敌人攻击（含被闪避的攻击）后仍然存活，适合前排' },
+    turn: { label: '每经过一回合', xp: 5, on: false, help: '每个新回合开始时仍在场' },
+    victory: { label: '战斗胜利', xp: 50, on: true, help: '胜利时仍在场的角色获得' },
+    defeat: { label: '战斗失败', xp: 20, on: false, help: '参战的角色获得，已倒下的也算' },
+};
+
+/** 侧重点：成长倍率 100% 时每级提高的属性（小数会累积，满 1 才提高） */
+export const GROWTH_FOCUS = {
+    balanced: { label: '均衡', gains: { hp: 2, atk: 0.7, matk: 0.7, def: 0.5, mdef: 0.5, agi: 0.3 } },
+    power: { label: '力量（物理攻击）', gains: { hp: 2, atk: 1.2, matk: 0.1, def: 0.5, mdef: 0.2, agi: 0.3 } },
+    magic: { label: '魔力（魔法攻击）', gains: { hp: 1.2, atk: 0.1, matk: 1.2, def: 0.2, mdef: 0.7, agi: 0.3 } },
+    guard: { label: '坚守（生命与防御）', gains: { hp: 3.2, atk: 0.5, matk: 0.1, def: 1, mdef: 0.6, agi: 0.1 } },
+    speed: { label: '敏捷（命中与闪避）', gains: { hp: 1.4, atk: 0.8, matk: 0.2, def: 0.3, mdef: 0.3, agi: 0.8 } },
+    custom: { label: '自定义', gains: null },
+};
+
+const KEYS = Object.keys(GROWTH_STATS);
+const num = (v, d, min, max) => { const n = Number(v); return v == null || v === '' || !Number.isFinite(n) ? d : Math.max(min, Math.min(max, n)); };
+const int = (...a) => Math.floor(num(...a));
+const round3 = n => Math.round(n * 1000) / 1000;
+const statMap = (src, d = 0, min = 0) => Object.fromEntries(KEYS.map(k => [k, round3(num(src?.[k], typeof d === 'object' ? d[k] : d, min, 99999))]));
+
+/** 补齐并校正一个单位的成长设置（u.growth 可以为空） */
+export function growthConfig(g) {
+    g = g && typeof g === 'object' ? g : {};
+    return {
+        enabled: !!g.enabled,
+        level: int(g.level, 1, 1, 999),
+        xp: int(g.xp, 0, 0, 9999999),
+        maxLevel: int(g.maxLevel, 20, 1, 999),
+        baseXp: int(g.baseXp, 100, 1, 999999), // Lv.1 → Lv.2 所需经验
+        stepXp: int(g.stepXp, 20, 0, 999999), // 之后每级多需要多少
+        xpRate: num(g.xpRate, 100, 0, 10000), // 经验倍率 %
+        rate: num(g.rate, 100, 0, 10000), // 成长倍率 %：每级提高的属性
+        focus: Object.hasOwn(GROWTH_FOCUS, g.focus) ? g.focus : 'balanced',
+        custom: statMap(g.custom, GROWTH_FOCUS.balanced.gains),
+        triggers: Object.fromEntries(Object.entries(XP_TRIGGERS).map(([k, d]) => {
+            const t = g.triggers?.[k];
+            return [k, { on: t?.on == null ? d.on : !!t.on, xp: int(t?.xp, d.xp, 0, 99999) }];
+        })),
+        carry: statMap(g.carry), // 尚未满 1 的小数部分
+        gained: statMap(g.gained), // 升级累计提高的属性，用于重置
+    };
+}
+
+/** 能否编入小队：我方 / 友军的角色 */
+export function canJoinSquad(def) {
+    return !!def && def.kind !== 'object' && def.side !== 'enemy';
+}
+
+/** 小队成员：属于玩家的角色。只有小队成员能成长，其他友军和可操作角色不能 */
+export const inSquad = def => canJoinSquad(def) && !!def.squad;
+
+export const isGrowing = def => inSquad(def) && !!def.growth?.enabled;
+
+export function xpToNext(cfg, level) {
+    return cfg.baseXp + cfg.stepXp * (level - 1);
+}
+
+/** 每级提高的属性（已计入成长倍率） */
+export function gainsPerLevel(cfg) {
+    const base = GROWTH_FOCUS[cfg.focus].gains || cfg.custom;
+    return Object.fromEntries(KEYS.map(k => [k, round3(base[k] * cfg.rate / 100)]));
+}
+
+/** 升一级：返回整数的属性提升与新的小数累积 */
+function levelGain(cfg, carry) {
+    const per = gainsPerLevel(cfg), gain = {}, next = {};
+    for (const k of KEYS) {
+        const total = round3((carry[k] || 0) + per[k]);
+        gain[k] = Math.floor(total);
+        next[k] = round3(total - gain[k]);
+    }
+    return { gain, carry: next };
+}
+
+function addInto(target, gain) {
+    for (const k of KEYS) target[k] = (Number(target[k]) || 0) + (gain[k] || 0);
+    return target;
+}
+
+/** 预计升到某级时的属性（编辑器预览） */
+export function projectStats(def, toLevel) {
+    const cfg = growthConfig(def.growth);
+    const stats = addInto({}, def);
+    let carry = cfg.carry;
+    for (let lv = cfg.level; lv < toLevel; lv++) {
+        const r = levelGain(cfg, carry);
+        carry = r.carry; addInto(stats, r.gain);
+    }
+    return stats;
+}
+
+/** 「HP+2 ATK+1」 */
+export function gainText(gain) {
+    return KEYS.filter(k => gain?.[k]).map(k => `${GROWTH_STATS[k]}+${gain[k]}`).join(' ');
+}
+
+// ---------------------------------------------------------------- 战斗中
+
+function freshState(cfg) {
+    return {
+        level: cfg.level, xp: cfg.xp, carry: { ...cfg.carry }, max: cfg.maxLevel, need: xpToNext(cfg, cfg.level),
+        earned: 0, levels: [], // levels：本场每次升级的属性提升
+        start: { level: cfg.level, xp: cfg.xp, carry: { ...cfg.carry } },
+    };
+}
+
+/**
+ * 为场上开启成长的单位建立战斗内的成长记录；还没获得经验的记录随资料卡更新。
+ * @returns {boolean} 是否有变化
+ */
+export function syncGrowth(b, defs) {
+    let changed = false;
+    const seen = new Set((b.units || []).map(u => u.defId));
+    for (const def of defs || []) {
+        if (!seen.has(def.id)) continue;
+        const old = b.growth?.[def.id];
+        if (old?.earned) continue;
+        const next = isGrowing(def) ? freshState(growthConfig(def.growth)) : null;
+        if (JSON.stringify(old ?? null) === JSON.stringify(next)) continue;
+        b.growth ||= {};
+        if (next) b.growth[def.id] = next; else delete b.growth[def.id];
+        changed = true;
+    }
+    return changed;
+}
+
+/** 场上单位的成长记录（没有开启时为 null） */
+export function growthOf(b, u) {
+    return (u && !u.object && team(u) === 'P' && b.growth?.[u.defId]) || null;
+}
+
+/** 本场升级累计提高的属性 */
+export function battleGain(b, defId) {
+    return (b?.growth?.[defId]?.levels || []).reduce(addInto, addInto({}, {}));
+}
+
+/** 把尚未生效的升级加到场上的棋子（包括升级之后才登场的） */
+function applyLevels(b) {
+    for (const u of b.units) {
+        const st = growthOf(b, u);
+        if (!st) continue;
+        for (let i = u.grown || 0; i < st.levels.length; i++) {
+            const g = st.levels[i];
+            u.maxHp += g.hp;
+            if (u.hp > 0) u.hp += g.hp; // 倒下的单位不会因升级复活
+            for (const k of KEYS) if (k !== 'hp') u[k] += g[k];
+        }
+        if (st.levels.length) u.grown = st.levels.length;
+    }
+}
+
+/** 从战斗事件中找出获得经验的时机：add(uid, 时机) */
+function scanEvents(b, events, add) {
+    // 一次出手：attacker → defender；技能的命中由调用方统一计算
+    const blow = (attacker, defender, r, countHit = true) => {
+        if (!r || !isFoe(attacker, defender)) return false;
+        const landed = r.hit !== false && !r.missed && r.damage > 0;
+        if (landed && countHit) add(attacker.uid, 'hit');
+        if (r.killed) add(attacker.uid, 'kill');
+        else if (r.hpAfter > 0) add(defender.uid, 'guard');
+        return landed;
+    };
+    for (const e of events) {
+        if (e?.type === 'attack') {
+            blow(e.target, e.actor, e.firstStrike);
+            if (!e.cancelled) blow(e.actor, e.target, e);
+            blow(e.target, e.actor, e.counter);
+        } else if (e?.type === 'skill') {
+            if (e.skill.kind === 'support') {
+                if (e.teleport || e.results.some(r => !r.missed)) add(e.actor.uid, 'support');
+                continue;
+            }
+            const landed = e.results.map(r => blow(e.actor, r.target, r, false));
+            if (landed.some(Boolean)) add(e.actor.uid, 'hit');
+            for (const r of e.results) blow(r.target, e.actor, r.counter);
+        } else if (e?.type === 'phase' && e.phase === 'player') {
+            for (const u of alive(b)) add(u.uid, 'turn');
+        }
+    }
+    // 胜负各只结算一次：手动修改会重新判定胜负，不能重复获得
+    if (b.result && !b.growthResult?.includes(b.result)) {
+        b.growthResult = [...(b.growthResult || []), b.result];
+        for (const u of b.result === 'victory' ? alive(b) : b.units.filter(x => !x.retreated)) add(u.uid, b.result);
+    }
+}
+
+/**
+ * 结算一批战斗事件带来的经验与升级，直接修改战场。
+ * 多个棋子来自同一个资料卡单位时共享经验；回合与胜负的经验每个单位只算一次。
+ * @param {object[]} defs 资料卡单位（读取最新的成长设置）
+ * @returns {object[]} 升级事件 { type:'levelup', actor, from, to, gain }
+ */
+export function awardGrowth(b, events, defs) {
+    syncGrowth(b, defs);
+    const byId = new Map((defs || []).filter(isGrowing).map(d => [d.id, d]));
+    const earned = new Map(), once = new Set();
+    scanEvents(b, events, (uid, key) => {
+        const u = getUnit(b, uid);
+        const def = u && byId.get(u.defId);
+        if (!def || !growthOf(b, u)) return;
+        if (['turn', 'victory', 'defeat'].includes(key)) {
+            if (once.has(`${key}:${def.id}`)) return;
+            once.add(`${key}:${def.id}`);
+        }
+        const t = growthConfig(def.growth).triggers[key];
+        if (!t.on) return;
+        const cur = earned.get(def.id) || { unit: u, xp: 0 };
+        cur.xp += t.xp;
+        earned.set(def.id, cur);
+    });
+    const out = [];
+    for (const [id, { unit: u, xp }] of earned) {
+        const cfg = growthConfig(byId.get(id).growth), st = b.growth[id];
+        const got = Math.round(xp * cfg.xpRate / 100);
+        st.max = cfg.maxLevel;
+        if (got <= 0 || st.level >= st.max) continue;
+        st.xp += got; st.earned += got;
+        const from = st.level, gain = addInto({}, {});
+        while (st.level < st.max && st.xp >= xpToNext(cfg, st.level)) {
+            st.xp -= xpToNext(cfg, st.level);
+            st.level += 1;
+            const r = levelGain(cfg, st.carry);
+            st.carry = r.carry; st.levels.push(r.gain); addInto(gain, r.gain);
+        }
+        if (st.level >= st.max) st.xp = 0;
+        st.need = xpToNext(cfg, st.level);
+        if (st.level > from) out.push({ type: 'levelup', turn: b.turn, actor: { uid: u.uid, name: u.name, side: u.side, defId: id }, from, to: st.level, gain });
+    }
+    applyLevels(b);
+    return out;
+}
+
+// ---------------------------------------------------------------- 写回资料卡
+
+/** 本场的成长结果（用于结束战斗时的确认） */
+export function growthReport(b, defs) {
+    return Object.entries(b?.growth || {}).filter(([, st]) => st.earned > 0).map(([id, st]) => ({
+        id, name: (defs || []).find(d => d.id === id)?.name || '（已删除的单位）', from: st.start.level, to: st.level, earned: st.earned,
+        xp: st.xp, need: st.need, max: st.level >= st.max, gain: battleGain(b, id),
+    }));
+}
+
+export function reportLine(r) {
+    const gain = gainText(r.gain);
+    return `${r.name}：获得 ${r.earned} 经验，${r.to > r.from ? `Lv.${r.from} → Lv.${r.to}${gain ? `（${gain}）` : ''}` : `Lv.${r.to}`}${r.max ? '（已满级）' : `，经验 ${r.xp}/${r.need}`}`;
+}
+
+/** 把战斗中获得的经验与升级写入资料卡；按增量写入，战斗期间对资料卡的其他修改会保留 */
+export function commitGrowth(profile, b) {
+    let n = 0;
+    for (const [id, st] of Object.entries(b?.growth || {})) {
+        const def = profile.units.find(u => u.id === id);
+        if (!def || !st.earned) continue;
+        const cfg = growthConfig(def.growth), gain = battleGain(b, id);
+        addInto(def, gain);
+        cfg.level += st.level - st.start.level;
+        cfg.xp = Math.max(0, cfg.xp + st.xp - st.start.xp);
+        for (const k of KEYS) cfg.carry[k] = Math.max(0, round3(cfg.carry[k] + st.carry[k] - st.start.carry[k]));
+        addInto(cfg.gained, gain);
+        def.growth = cfg;
+        n++;
+    }
+    return n;
+}
+
+/** 重置成长：扣除升级提高的属性，回到 Lv.1（成长设置保留） */
+export function resetGrowth(def) {
+    const cfg = growthConfig(def.growth);
+    for (const k of KEYS) def[k] = Math.max(k === 'hp' ? 1 : 0, (Number(def[k]) || 0) - cfg.gained[k]);
+    def.growth = { ...cfg, level: 1, xp: 0, carry: statMap(), gained: statMap() };
+}
+
+/** 把单位恢复成较早的资料，但保留之后升级得到的等级与属性（撤销剧情成长时使用） */
+export function keepGrowth(old, current) {
+    const out = structuredClone(old);
+    if (current) out.squad = !!current.squad;
+    if (!current?.growth) return out;
+    const now = growthConfig(current.growth), then = growthConfig(old.growth);
+    for (const k of KEYS) {
+        const d = now.gained[k] - then.gained[k];
+        if (d) out[k] = Math.max(k === 'hp' ? 1 : 0, (Number(out[k]) || 0) + d);
+    }
+    out.growth = structuredClone(current.growth);
+    return out;
+}
