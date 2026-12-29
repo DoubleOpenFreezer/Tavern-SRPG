@@ -4,6 +4,7 @@ import { makeProfile, sampleProfile, PROFILE_KEYS } from '../defaults.js';
 import {
     PROFILE_FORMAT, profilePayload, profilesFromPayload, addProfiles, getProfile, boundOwners, removeProfile, profileStats,
 } from '../profiles.js';
+import { isDesign, buildFromDesign } from '../creator.js';
 import * as ST from '../st.js';
 import { downloadJson, pickJson, today } from './files.js';
 
@@ -118,7 +119,11 @@ function listSection(app) {
             button('示例', () => create({ ...sampleProfile(), id: undefined, name: '示例：哥布林战役（副本）' }), { icon: 'fa-dragon', title: '新建一张内置示例资料卡' }),
             button('导入', async () => {
                 try {
-                    const added = addProfiles(s, profilesFromPayload(await pickJson()), { normalize: ST.normalizeProfile });
+                    const data = await pickJson();
+                    // 创作者工具的设计 JSON 也可以直接导入
+                    const design = isDesign(data) ? buildFromDesign(data) : null;
+                    if (design?.errors.length && !confirm(`这份设计有 ${design.errors.length} 处问题，出错的部分会被忽略或修正，仍要导入吗？\n\n${design.errors.slice(0, 12).join('\n')}${design.errors.length > 12 ? '\n…' : ''}`)) return;
+                    const added = addProfiles(s, design ? [design.profile] : profilesFromPayload(data), { normalize: ST.normalizeProfile });
                     app.save();
                     toast('success', `已导入 ${added.map(p => `「${p.name}」`).join('')}`);
                     app.render();

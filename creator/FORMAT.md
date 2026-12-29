@@ -1,0 +1,83 @@
+# Tavern-SRPG 战棋设计格式
+
+一个 JSON 对象，描述角色卡附带的全部战棋内容。单位、地形、兵种之间用**名字**互相引用，不需要写 id。
+除 `format`、`name` 和每一项的 `name` 外，字段都可以省略；写错字段名、取值或坐标会在检查时报错。
+
+```json
+{
+  "format": "tavern-srpg-design",
+  "name": "资料卡名", "desc": "一句话简介",
+  "rules": {},
+  "unitTypes": [{ "name": "兵种名", "desc": "说明", "color": "#rrggbb",
+    "vs": [{ "target": "被攻击的兵种名", "dmg": 150, "hit": 10, "tough": 2 }] }],
+  "terrains": [{ "name": "地形名", "symbol": "一个字符", "color": "#rrggbb", "tile": "地块图 id 或省略", "moveCost": 1, "passable": true, "flyable": true,
+    "avoid": 0, "defBonus": 0, "healPct": 0, "enterDamage": 0, "enterDamagePct": 0, "turnDamage": 0, "turnDamagePct": 0, "damageFlying": false,
+    "visionBonus": 0, "conceal": 0, "blockSight": false, "effects": [{ "type": "效果 id", "value": 30, "turns": 1 }], "desc": "给叙事用的描述" }],
+  "units": [{ "name": "单位名", "side": "player|enemy|ally", "kind": "unit|object", "type": "兵种名或省略", "icon": "棋子上的一个字", "color": "#rrggbb",
+    "aliases": "故事中的称呼，逗号分隔", "keyTarget": false, "wbEntry": "对应的世界书条目名（可省略）",
+    "hp": 20, "atk": 8, "matk": 4, "def": 4, "mdef": 3, "agi": 5, "mov": 5, "tough": 2, "vision": 4,
+    "rangeMin": 1, "rangeMax": 1, "atkType": "physical|magical", "attackOrder": "normal|last", "weaponName": "", "flying": false, "antiAir": false,
+    "ai": "aggressive|defensive|stationary|ranged|flee",
+    "traits": [{ "name": "特质名", "desc": "说明", "effects": [{ "type": "特质效果 id", "value": 10, "flat": false }] }],
+    "skills": [{ "name": "技能名", "kind": "physical|magical|support", "target": "enemy|ally|self|tile", "power": 150,
+      "rangeMin": 1, "rangeMax": 1, "radius": 0, "attackMode": "normal|mapLine|mapArea", "lineLength": 3, "mapTargets": "all|enemy",
+      "cooldown": 0, "uses": 0, "hitMod": 0, "sureHit": false, "quick": false, "antiAir": false,
+      "effects": [{ "type": "效果 id", "value": 30, "turns": 2 }], "desc": "技能描述" }],
+    "notes": "" }],
+  "maps": [{ "name": "地图名", "desc": "战场概况", "w": 12, "h": 8,
+    "legend": { "字符": "地形名" }, "rows": ["每行正好 w 个字符，共 h 行"],
+    "placements": [{ "unit": "单位名", "x": 1, "y": 1 }],
+    "mission": { "type": "annihilate|defend|assault", "turns": 0, "lossLimit": 1 },
+    "fog": { "enabled": false, "ai": true },
+    "reinforcements": [{ "unit": "单位名", "x": 12, "y": 4, "count": 1, "startTurn": 2, "every": 0, "times": 0 }] }]
+}
+```
+
+## 内容规则
+
+- 伤害：攻击 × 威力% × 12 ÷ (12 + 防御)，物理用 ATK/DEF，魔法用 MATK/MDEF。命中率＝90% + (攻方AGI − 守方AGI) × 3% − 地形闪避。
+- 韧性 tough：每次防御或反击消耗 1 点；视野 vision：战争迷雾中能看到几格（默认 4，侦察兵 6–8，建筑 0）。
+- 建筑（kind=object，如城门、水晶）只有 hp / def / mdef，不会行动；keyTarget=true 的是关键目标（守城战要保护的我方目标、进攻战要摧毁的敌方目标）。
+- 任务 mission.type：annihilate 歼灭（turns 为回合限制，0 不限）；defend 守城（需要我方关键目标，turns 为坚守回合）；assault 进攻（需要敌方关键目标）。
+- AI 行为 ai：aggressive 主动出击、defensive 原地迎击、stationary 固守不动、ranged 远程游击、flee 逃跑。
+- 技能 kind=support 为辅助，target 决定作用对象（tile＝传送到空地）；伤害技能的 power 为威力百分比。cooldown 为冷却回合。
+- 技能效果 type 只能从以下预设中选：heal（恢复HP，数值单位：% MATK，立即生效）；heal_pct（恢复HP（按比例），数值单位：% 最大HP，立即生效）；cleanse（驱散减益，立即生效）；refresh（额外行动，立即生效）；recall（召回到身边，立即生效）；atk_up（攻击力上升，数值单位：%）；matk_up（魔攻上升，数值单位：%）；def_up（防御力上升，数值单位：%）；mdef_up（魔防上升，数值单位：%）；agi_up（敏捷上升，数值单位：%）；mov_up（移动力上升，数值单位：格）；vision_up（视野上升，数值单位：格）；regen（持续恢复，数值单位：% 最大HP / 回合）；temp_hp（临时HP，数值单位：% 最大HP）；taunt（嘲讽，数值单位：格（0＝全图））；cover（援护）；cover_area（范围援护，数值单位：格）；atk_down（攻击力下降，数值单位：%）；matk_down（魔攻下降，数值单位：%）；def_down（防御力下降，数值单位：%）；mdef_down（魔防下降，数值单位：%）；agi_down（敏捷下降，数值单位：%）；mov_down（移动力下降，数值单位：格）；vision_down（视野下降，数值单位：格）；reveal（暴露行踪）；poison（中毒，数值单位：% 最大HP / 回合）；stun（眩晕）；seal_defend（封印防御）；seal_counter（封印反击）。
+- 特质效果 type 只能从以下预设中选：atk_up（攻击力上升，数值单位：%）；matk_up（魔攻上升，数值单位：%）；def_up（防御力上升，数值单位：%）；mdef_up（魔防上升，数值单位：%）；agi_up（敏捷上升，数值单位：%）；mov_up（移动力上升，数值单位：格）；vision_up（视野上升，数值单位：格）；atk_down（攻击力下降，数值单位：%）；matk_down（魔攻下降，数值单位：%）；def_down（防御力下降，数值单位：%）；mdef_down（魔防下降，数值单位：%）；agi_down（敏捷下降，数值单位：%）；mov_down（移动力下降，数值单位：格）；vision_down（视野下降，数值单位：格）；regen（回合开始恢复HP（比例），数值单位：% 最大HP）；regen_flat（回合开始恢复HP（固定），数值单位：HP）；attract（吸引敌人优先攻击，数值单位：格（0＝全图））；属性类效果 flat=true 时为固定值，否则为百分比。
+- 地形 effects 是单位落脚（移动终点、传送、召回）时获得的效果，type 只能从以下预设中选：heal_pct（恢复HP（按比例），数值单位：% 最大HP，立即生效）；cleanse（驱散减益，立即生效）；atk_up（攻击力上升，数值单位：%）；matk_up（魔攻上升，数值单位：%）；def_up（防御力上升，数值单位：%）；mdef_up（魔防上升，数值单位：%）；agi_up（敏捷上升，数值单位：%）；mov_up（移动力上升，数值单位：格）；vision_up（视野上升，数值单位：格）；regen（持续恢复，数值单位：% 最大HP / 回合）；temp_hp（临时HP，数值单位：% 最大HP）；taunt（嘲讽，数值单位：格（0＝全图））；atk_down（攻击力下降，数值单位：%）；matk_down（魔攻下降，数值单位：%）；def_down（防御力下降，数值单位：%）；mdef_down（魔防下降，数值单位：%）；agi_down（敏捷下降，数值单位：%）；mov_down（移动力下降，数值单位：格）；vision_down（视野下降，数值单位：格）；reveal（暴露行踪）；poison（中毒，数值单位：% 最大HP / 回合）；stun（眩晕）；seal_defend（封印防御）；seal_counter（封印反击）；例如沼泽「封印防御」、圣泉「临时HP」。没有就省略。
+- 对空：单位的 antiAir＝普通攻击可以打到飞行单位（弓箭手等），技能的 antiAir＝该技能可以打到飞行单位（火球、箭雨等）。当前规则下任何攻击都能打到飞行单位，antiAir 只在以后开启对空规则时生效。
+- 兵种克制 vs：dmg 伤害倍率%（100 不变），hit 命中修正%，tough 被攻击方招架时消耗的韧性倍数（默认 1）。
+- 地图坐标 x、y 从 1 开始（x 列从左到右，y 行从上到下）。rows 的每个字符都必须出现在 legend 里，legend 的值是地形名（已有或本次新建的）。
+- 地形属性：moveCost 移动消耗；passable 步行可通过；flyable 飞行可通过；avoid 闪避加成%；defBonus 减伤%；healPct 回合回复%；visionBonus 视野加成；conceal 隐蔽距离（单位只能被这么近的敌人发现）；blockSight 遮挡视线。
+- 地形 tile 是格子的像素图，按外观选最接近的 id，没有合适的就省略（只显示颜色和符号）；数值仍要自己写。可选：草原：grass（平原）、flowers（花田）、tallgrass（草丛）、dirt（土路）、forest（森林）、mountain（山地）、river（河流）、bridge（桥梁）、canyon（峡谷）；城镇：cobble（石板路）、castle_wall（城墙）、fort（堡垒）、house（民居）、fence（木栅栏）；室内：wood_floor（木地板）、tile_floor（石砖地）、carpet（地毯）、indoor_wall（室内墙壁）、door（门）、table（桌子）、bookshelf（书架）；地下城：dungeon_floor（地牢地面）、dungeon_wall（地牢墙壁）、rubble（碎石堆）、spikes（尖刺陷阱）、pit（深坑）；火山：ash_ground（火山岩地）、ember_crack（灼热裂隙）、lava（熔岩）、volcanic_rock（黑曜岩丘）、volcano（火山口）；海滩：beach_sand（沙滩）、shallow（浅水）、sea（海面）、palm（椰树）、reef（礁石）；雪原：snow（雪地）、ice（冰面）、snow_forest（雪松林）、snow_mountain（雪山）、crevasse（冰裂隙）；沙漠：dune（沙地）、cactus（仙人掌）、oasis（绿洲）、quicksand（流沙）、ruins（沙岩遗迹）；沼泽：mud（泥地）、bog（泥沼）、reeds（芦苇）、dead_tree（枯树）、poison（毒沼）。
+- 单位放在能站立的格子上，不要两个单位放在同一格；我方通常在一侧，敌方在另一侧，留出接敌的空间。
+- wbEntry：如果单位对应世界书里的某个角色或种族条目，写上条目名（与下方世界书标题一致），插件会自动绑定。
+
+## 创作者专用字段
+
+- 单位的 `squad: true`：编入小队，表示这是属于玩家的角色。只有小队成员能成长；敌人和建筑不能编入。
+- 单位的 `growth`（需要同时写 `squad: true`）：战斗中获得经验并升级。全部可省略，默认值：
+  `{"enabled":true,"level":1,"maxLevel":20,"baseXp":100,"stepXp":20,"xpRate":100,"rate":100,"focus":"balanced|power|magic|guard|speed|custom","custom":{"hp":2,"atk":0.7,"matk":0.7,"def":0.5,"mdef":0.5,"agi":0.3},"triggers":{…}}`
+  - `focus` 侧重点：balanced（均衡）、power（力量（物理攻击））、magic（魔力（魔法攻击））、guard（坚守（生命与防御））、speed（敏捷（命中与闪避））、custom（自定义）；只有 custom 会读取 `custom`（每级提高的属性）。
+  - `rate` 是每级提高属性的倍率 %，`xpRate` 是经验倍率 %；升到下一级需要 `baseXp + stepXp × (等级 − 1)`。
+  - `triggers` 写经验值表示开启，写 false 表示关闭：kill（击败敌人，默认 30）、hit（攻击命中，默认关闭）、support（使用辅助技能，默认关闭）、guard（承受攻击并存活，默认关闭）、turn（每经过一回合，默认关闭）、victory（战斗胜利，默认 50）、defeat（战斗失败，默认关闭）。
+- 单位的 `mapReckless: false`：AI 使用 MAP 攻击时会避免误伤同伴。
+- `rules` 战斗规则，只写要改的：`{"formula":"diminishing","defenseScale":12,"defenseReduction":50,"variance":10,"counter":true,"minDamage":1,"hitEnabled":true,"baseHit":90,"agiFactor":3,"toughness":"all","airTarget":"all"}`。可选值：formula = diminishing|subtract|ratio；toughness = all|player|off；airTarget = all|antiAir。
+- `aliases` 可以写 `{{user}}` 和 `{{char}}`，会替换成真实名字。
+
+## 可以直接在 legend 里使用的地形
+
+自带地形（定义同名地形可以取代它）：
+
+- 平原（移动消耗1）：开阔的草地，视野良好
+- 森林（移动消耗2，减伤20%，闪避15%，隐蔽1）：茂密的树林，便于隐蔽，提高闪避并减少受到的伤害
+- 山地（移动消耗3，减伤30%，闪避20%，视野+2）：崎岖的山岭，难以行进但易守难攻，登高望远
+- 河流（移动消耗1，仅飞行可过）：湍急的河水，步行无法通过，飞行单位可越过
+- 峡谷（移动消耗1，仅飞行可过）：深不见底的裂谷，只有飞行单位能跨越
+- 桥梁（移动消耗1）：横跨河流的木桥，兵家必争之地
+- 沙地（移动消耗2，闪避-10%）：松软的沙地，拖慢行军，难以闪避
+- 堡垒（移动消耗1，减伤30%，闪避10%，回复10%，视野+1）：坚固的据点，回合开始时恢复10%生命
+- 城墙（移动消耗1，不可通过，遮挡视线）：高耸的石墙，任何单位都无法通过
+- 熔岩（移动消耗2，有地形伤害）：落脚时受到5点伤害；阵营回合开始时损失最大HP的10%，飞行单位免疫
+
+预设地形（自带数值和像素图，不必在 terrains 里定义）：花田、草丛、土路、石板路、民居、木栅栏、木地板、石砖地、地毯、室内墙壁、门、桌子、书架、地牢地面、地牢墙壁、碎石堆、尖刺陷阱、深坑、火山岩地、灼热裂隙、黑曜岩丘、火山口、沙滩、浅水、海面、椰树、礁石、雪地、冰面、雪松林、雪山、冰裂隙、仙人掌、绿洲、流沙、沙岩遗迹、泥地、泥沼、芦苇、枯树、毒沼。
+

@@ -1,0 +1,348 @@
+// 创作者工具（纯逻辑，浏览器与 Node 共用）：把按名字引用的「战棋设计」JSON 转成资料卡，或反向导出。
+// 校验与转换复用 AI 设计助手（designer.js）；这里额外检查拼写错误的字段、无效取值和被修正的数值，因为写卡的 agent 需要明确的反馈，而不是默默兜底。
+import { makeProfile, defaultRules, DEFAULT_TERRAINS } from './defaults.js';
+import { SCHEMA, designRules, existingContent, normalizeDesign, applyDesign, designItems, arr, str } from './designer.js';
+import { enterCost } from './engine.js';
+import { growthConfig, XP_TRIGGERS, GROWTH_FOCUS, GROWTH_STATS } from './growth.js';
+import { TILES, terrainFromTile } from './tiles.js';
+
+export const DESIGN_FORMAT = 'tavern-srpg-design';
+
+const RULE_ENUMS = { formula: 'diminishing|subtract|ratio', toughness: 'all|player|off', airTarget: 'all|antiAir' };
+const RULE_SCHEMA = { ...defaultRules(), ...RULE_ENUMS };
+
+/** 字段模板：AI 设计助手的格式 + 只有创作者能写的字段。值的类型即字段类型，a|b|c 为可选值 */
+export const CREATOR_SCHEMA = (() => {
+    const s = JSON.parse(SCHEMA);
+    Object.assign(s.units[0], {
+        mapReckless: true,
+        squad: false,
+        growth: {
+            enabled: true, level: 1, maxLevel: 20, baseXp: 100, stepXp: 20, xpRate: 100, rate: 100,
+            focus: Object.keys(GROWTH_FOCUS).join('|'), custom: { ...GROWTH_FOCUS.balanced.gains },
+            triggers: Object.fromEntries(Object.entries(XP_TRIGGERS).map(([k, d]) => [k, d.xp])),
+        },
+    });
+    return { format: DESIGN_FORMAT, name: '资料卡名', desc: '一句话简介', rules: RULE_SCHEMA, ...s };
+})();
+
+export const isDesign = data => !!data && typeof data === 'object' && data.format === DESIGN_FORMAT;
+
+// ---------------------------------------------------------------- 格式检查
+
+const isEnum = s => typeof s === 'string' && /^[a-z]\w*(\|\w+)+$/i.test(s);
+const typeName = v => v === null ? 'null' : Array.isArray(v) ? '数组' : { object: '对象', string: '字符串', number: '数字', boolean: '布尔值' }[typeof v] || typeof v;
+const labelOf = (v, i) => `[${typeof v?.name === 'string' && v.name ? v.name : i + 1}]`;
+
+function lint(v, schema, path, errors) {
+    const bad = want => errors.push(`${path || '根'} 应为${want}，实际是${typeName(v)}`);
+    if (Array.isArray(schema)) {
+        if (!Array.isArray(v)) return bad('数组');
+        return v.forEach((x, i) => lint(x, schema[0], `${path}${labelOf(x, i)}`, errors));
+    }
+    if (schema && typeof schema === 'object') {
+        if (!v || typeof v !== 'object' || Array.isArray(v)) return bad('对象');
+        if (path.endsWith('.legend')) return;
+        for (const [k, x] of Object.entries(v)) {
+            const at = path ? `${path}.${k}` : k;
+            if (!Object.hasOwn(schema, k)) { errors.push(`${at} 不是可用字段（可用：${Object.keys(schema).join('、')}）`); continue; }
+            if (path.endsWith('.growth') && k === 'triggers') lintTriggers(x, at, errors);
+            else lint(x, schema[k], at, errors);
+        }
+        return;
+    }
+    if (typeof v !== typeof schema || (typeof v === 'number' && !Number.isFinite(v))) return bad(typeName(schema));
+    if (isEnum(schema) && !schema.split('|').includes(v)) errors.push(`${path} 的值「${v}」无效（可用：${schema.replaceAll('|', '、')}）`);
+    if (schema === '#rrggbb' && v && !/^#[0-9a-f]{6}$/i.test(v)) errors.push(`${path} 的颜色「${v}」应写成 #rrggbb`);
+}
+
+function lintTriggers(v, path, errors) {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return errors.push(`${path} 应为对象，例如 { "kill": 30, "victory": 50 }`);
+    for (const [k, x] of Object.entries(v)) {
+        if (!Object.hasOwn(XP_TRIGGERS, k)) errors.push(`${path}.${k} 不是可用的经验时机（可用：${Object.keys(XP_TRIGGERS).join('、')}）`);
+        else if (x !== false && !(typeof x === 'number' && x >= 0)) errors.push(`${path}.${k} 应为经验值（数字）或 false`);
+    }
+}
+
+function lintNames(raw, errors) {
+    for (const k of ['unitTypes', 'terrains', 'units', 'maps']) {
+        const seen = new Set();
+        arr(raw[k]).forEach((x, i) => {
+            const name = str(x?.name);
+            if (!name) errors.push(`${k}[${i + 1}] 缺少 name`);
+            else if (seen.has(name)) errors.push(`${k} 中有两个「${name}」，名字不能重复`);
+            seen.add(name);
+        });
+    }
+}
+
+function lintMaps(raw, errors) {
+    for (const m of arr(raw.maps)) {
+        const at = `maps[${str(m?.name)}]`;
+        const rows = Array.isArray(m?.rows) ? m.rows : [];
+        if (!rows.length) { errors.push(`${at} 缺少 rows（地图网格）`); continue; }
+        const h = rows.length, w = Array.from(String(rows[0])).length;
+        if (w < 3 || h < 3 || w > 40 || h > 40) errors.push(`${at} 的尺寸 ${w}×${h} 超出范围（3–40）`);
+        rows.forEach((r, i) => {
+            const n = Array.from(String(r)).length;
+            if (n !== w) errors.push(`${at}.rows 第 ${i + 1} 行有 ${n} 个字符，第 1 行有 ${w} 个，每行必须一样长`);
+            if (/\s/.test(r)) errors.push(`${at}.rows 第 ${i + 1} 行含有空格，请换成别的字符`);
+        });
+        if (m.w != null && m.w !== w) errors.push(`${at}.w 是 ${m.w}，但 rows 每行有 ${w} 个字符`);
+        if (m.h != null && m.h !== h) errors.push(`${at}.h 是 ${m.h}，但 rows 有 ${h} 行`);
+        const legend = m.legend && typeof m.legend === 'object' ? m.legend : {};
+        for (const [k, v] of Object.entries(legend)) {
+            if (Array.from(k).length !== 1) errors.push(`${at}.legend 的键「${k}」必须是单个字符`);
+            if (typeof v !== 'string') errors.push(`${at}.legend「${k}」应为地形名`);
+        }
+        const missing = new Set(rows.flatMap(r => Array.from(String(r))).filter(c => !/\s/.test(c) && !Object.hasOwn(legend, c)));
+        if (missing.size) errors.push(`${at}.rows 用到的字符「${[...missing].join('、')}」没有写在 legend 里`);
+        for (const [k, list] of [['placements', m.placements], ['reinforcements', m.reinforcements]]) arr(list).forEach((p, i) => {
+            const { x, y } = p || {};
+            if (!Number.isInteger(x) || !Number.isInteger(y) || x < 1 || y < 1 || x > w || y > h) errors.push(`${at}.${k}[${str(p?.unit) || i + 1}] 的坐标 (${x},${y}) 不在地图内（x 1–${w}，y 1–${h}）`);
+        });
+    }
+}
+
+/** 数字、布尔和枚举写进去之后变了，说明超出范围或与其他字段冲突 */
+function lintChanged(rawItem, item, path, errors, skip = []) {
+    for (const [k, v] of Object.entries(rawItem || {})) {
+        if (skip.includes(k) || !Object.hasOwn(item, k) || !['number', 'boolean'].includes(typeof v) || typeof item[k] !== typeof v || item[k] === v) continue;
+        errors.push(`${path}.${k} 的值 ${v} 超出范围或与其他字段冲突，会变成 ${item[k]}`);
+    }
+}
+
+// ---------------------------------------------------------------- 设计 → 资料卡
+
+/** 由内容决定的 id：同一份设计反复生成得到相同的 id，更新角色卡时不会打乱已有的绑定和存档 */
+function hashId(prefix, text) {
+    let a = 0x811c9dc5, b = 0x9e3779b9;
+    for (const c of text) { const n = c.codePointAt(0); a = Math.imul(a ^ n, 0x01000193); b = Math.imul(b ^ n, 0x5bd1e995) ^ (b >>> 13); }
+    return `${prefix}_${(a >>> 0).toString(36)}${(b >>> 0).toString(36)}`;
+}
+
+function stableIds(profile) {
+    const ids = new Map();
+    const name = (item, prefix, text) => ids.set(item.id, hashId(prefix, text));
+    const builtin = new Set(DEFAULT_TERRAINS.map(t => t.id));
+    profile.unitTypes.forEach(t => name(t, 'type', t.name));
+    profile.terrains.forEach(t => { if (!builtin.has(t.id)) name(t, 'ter', t.name); });
+    profile.units.forEach(u => {
+        name(u, 'unit', u.name);
+        u.traits.forEach((t, i) => name(t, 'trait', `${u.name}/${i}/${t.name}`));
+        u.skills.forEach((s, i) => name(s, 'sk', `${u.name}/${i}/${s.name}`));
+    });
+    profile.maps.forEach(m => { name(m, 'map', m.name); m.reinforcements.forEach((w, i) => name(w, 'wave', `${m.name}/${i}`)); });
+    return JSON.parse(JSON.stringify(profile).replace(/"([a-z]+_[a-z0-9]+)"/g, (all, id) => ids.has(id) ? `"${ids.get(id)}"` : all));
+}
+
+function growthFrom(g) {
+    const triggers = Object.fromEntries(Object.entries(g.triggers || {}).map(([k, v]) => [k, v === false ? { on: false } : { on: true, xp: v }]));
+    return growthConfig({ enabled: true, ...g, triggers });
+}
+
+/**
+ * @param {object} raw 设计 JSON
+ * @param {{id?:string, entries?:{book:string,uid:number,label:string,keys:string[]}[]|null}} [opt]
+ *   id：沿用角色卡里已有资料卡的 id；entries：角色卡内嵌世界书的条目，null 表示没有提供角色卡
+ * @returns {{profile:object, errors:string[], hints:string[]}} errors 应当改正；hints 供参考
+ */
+export function buildFromDesign(raw, { id, entries = null } = {}) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('设计文件应为一个 JSON 对象');
+    const errors = [], hints = [];
+    if (raw.format !== DESIGN_FORMAT) errors.push(`format 应为 "${DESIGN_FORMAT}"`);
+    if (!str(raw.name)) errors.push('缺少 name（资料卡名）');
+    lint(raw, CREATOR_SCHEMA, '', errors);
+    lintNames(raw, errors);
+    lintMaps(raw, errors);
+
+    // 与自带地形同名的设计地形会取代自带的；没定义但有同名预设（沙滩、地牢墙壁…）的地形直接用预设
+    const own = new Set(arr(raw.terrains).map(t => str(t?.name)));
+    const base = makeProfile({ terrains: structuredClone(DEFAULT_TERRAINS).filter(t => !own.has(t.name)) });
+    const wanted = new Set(arr(raw.maps).flatMap(m => Object.values(m?.legend || {}).map(v => str(v))));
+    for (const t of Object.values(TILES)) {
+        if (wanted.has(t.name) && !own.has(t.name) && !base.terrains.some(x => x.name === t.name)) base.terrains.push(terrainFromTile(t.id, `ter_${t.id}`));
+    }
+
+    const design = normalizeDesign(raw, base, { entries: entries || [] });
+    for (const w of design.warnings) if (entries || !w.includes('的世界书条目「')) errors.push(w);
+    if (!entries && arr(raw.units).some(u => str(u?.wbEntry))) hints.push('没有提供角色卡，无法检查 wbEntry 对应的世界书条目');
+
+    const named = k => arr(raw[k]).filter(x => str(x?.name));
+    named('terrains').forEach((r, i) => lintChanged(r, design.terrains[i], `terrains[${r.name}]`, errors));
+    named('units').forEach((r, i) => {
+        const u = design.units[i], at = `units[${r.name}]`;
+        lintChanged(r, u, at, errors, ['squad', 'mapReckless', ...(u.kind === 'object' ? ['atk', 'matk', 'agi', 'mov', 'tough', 'flying', 'antiAir'] : [])]);
+        if (u.kind !== 'object') for (const sk of arr(r.skills)) { const got = u.skills.find(x => x.name === str(sk?.name)); if (got) lintChanged(sk, got, `${at}.skills[${sk.name}]`, errors); }
+        if (r.mapReckless === false) u.mapReckless = false;
+        if (r.squad === true) {
+            if (u.kind === 'object' || u.side === 'enemy') errors.push(`${at}.squad：只有我方 / 友军的角色能编入小队`);
+            else u.squad = true;
+        }
+        if (r.growth && typeof r.growth === 'object') {
+            u.growth = growthFrom(r.growth);
+            lintChanged(r.growth, u.growth, `${at}.growth`, errors);
+            if (u.growth.enabled && !u.squad) errors.push(`${at}.growth 需要同时设置 "squad": true 才会生效`);
+        }
+    });
+
+    applyDesign(base, design, new Set(designItems(design).map(d => d.item.id)));
+    const rules = raw.rules && typeof raw.rules === 'object' ? raw.rules : {};
+    Object.assign(base, {
+        name: str(raw.name) || '未命名资料卡', desc: str(raw.desc),
+        rules: Object.fromEntries(Object.entries(defaultRules()).map(([k, d]) => [k, typeof rules[k] === typeof d ? rules[k] : d])),
+    });
+    const profile = stableIds(base);
+    profile.id = id || hashId('profile', profile.name);
+    hints.push(...adviceFor(profile));
+    return { profile, errors: [...new Set(errors)], hints };
+}
+
+/** 不算错误、但很可能不是本意的地方 */
+function adviceFor(p) {
+    const out = [];
+    const terrains = Object.fromEntries(p.terrains.map(t => [t.id, t])), defs = new Map(p.units.map(u => [u.id, u]));
+    const used = new Set();
+    for (const m of p.maps) {
+        const at = `地图「${m.name}」`;
+        const all = [...m.placements, ...m.reinforcements].map(q => ({ ...q, def: defs.get(q.unitId) }));
+        all.forEach(q => used.add(q.unitId));
+        const mine = all.filter(q => q.def.side === 'player' && q.def.kind !== 'object');
+        // 我方能走到（或走到旁边）的格子；敌我都不当作障碍
+        const reach = new Set();
+        for (const s of mine) {
+            const queue = [[s.x, s.y]], seen = new Set([`${s.x},${s.y}`]);
+            for (let i = 0; i < queue.length; i++) {
+                const [x, y] = queue[i];
+                reach.add(`${x},${y}`);
+                for (const [dx, dy] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) {
+                    const nx = x + dx, ny = y + dy, key = `${nx},${ny}`;
+                    if (nx < 0 || ny < 0 || nx >= m.w || ny >= m.h || seen.has(key)) continue;
+                    seen.add(key); reach.add(key);
+                    if (Number.isFinite(enterCost({ ...m, terrains }, s.def, nx, ny))) queue.push([nx, ny]);
+                }
+            }
+        }
+        const cut = all.filter(q => q.def.side === 'enemy' && !q.def.flying && !reach.has(`${q.x},${q.y}`));
+        if (mine.length && cut.length) out.push(`${at}：我方走不到「${[...new Set(cut.map(q => q.def.name))].join('、')}」旁边，请确认有路可走，或这是有意的（例如只能远程攻击）`);
+        if (p.rules.airTarget === 'antiAir' && all.some(q => q.def.side === 'enemy' && q.def.flying) && !mine.some(q => q.def.flying || q.def.antiAir || q.def.skills.some(s => s.antiAir))) out.push(`${at}：有飞行敌人，但我方没有对空手段`);
+    }
+    if (!p.maps.length) out.push('还没有地图，玩家需要自己新建地图才能开战');
+    const idle = p.units.filter(u => !used.has(u.id));
+    if (p.maps.length && idle.length) out.push(`没有出现在任何地图上的单位：${idle.map(u => u.name).join('、')}`);
+    if (p.units.some(u => u.side === 'player' && u.kind !== 'object') && !p.units.some(u => /\{\{(user|char)\}\}/.test(`${u.name}${u.aliases}`))) out.push('没有单位的 aliases 写了 {{user}} 或 {{char}}；给玩家和角色本人的单位写上，AI 才能把棋子和故事里的人对上');
+    return out;
+}
+
+// ---------------------------------------------------------------- 预览
+
+const glyphs = '123456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+/** 文字版地图：地形用设计里的字符，棋子换成编号，方便 agent 自查 */
+export function previewMap(raw, name) {
+    const m = arr(raw.maps).find(x => str(x?.name) === name);
+    if (!m) return '';
+    const grid = arr(m.rows).map(r => Array.from(String(r)));
+    const taken = new Set(grid.flat()), marks = [...glyphs].filter(c => !taken.has(c));
+    const units = new Map(), lines = [];
+    for (const p of arr(m.placements)) {
+        if (!units.has(p.unit)) units.set(p.unit, { mark: marks[units.size] || '?', at: [] });
+        const u = units.get(p.unit);
+        u.at.push(`(${p.x},${p.y})`);
+        if (grid[p.y - 1]?.[p.x - 1] != null) grid[p.y - 1][p.x - 1] = u.mark;
+    }
+    lines.push(`【${name}】${grid[0]?.length || 0}×${grid.length}`, ...grid.map((r, y) => `${String(y + 1).padStart(3)} ${r.join('')}`));
+    lines.push(`    地形：${Object.entries(m.legend || {}).map(([k, v]) => `${k}=${v}`).join(' ')}`);
+    lines.push(`    单位：${[...units].map(([n, u]) => `${u.mark}=${n}${u.at.join('')}`).join(' ') || '无'}`);
+    if (arr(m.reinforcements).length) lines.push(`    增援：${arr(m.reinforcements).map(r => `${r.unit}×${r.count ?? 1}(${r.x},${r.y}) 第 ${r.startTurn ?? 2} 回合起`).join('；')}`);
+    return lines.join('\n');
+}
+
+// ---------------------------------------------------------------- 资料卡 → 设计
+
+const pickKeys = (item, schema, defaults = {}) => Object.fromEntries(Object.keys(schema)
+    .filter(k => item[k] != null && item[k] !== '' && typeof item[k] !== 'object' && item[k] !== defaults[k]).map(k => [k, item[k]]));
+const effectsOut = list => (list || []).map(({ type, value, turns, flat }) => ({ type, ...(value != null ? { value } : {}), ...(turns ? { turns } : {}), ...(flat ? { flat } : {}) }));
+
+/** 把资料卡（例如创作者在界面里调整过的）还原成设计 JSON */
+export function designFromProfile(p) {
+    const S = CREATOR_SCHEMA, name = (list, id) => list.find(x => x.id === id)?.name;
+    const same = (a, b) => JSON.stringify(pickKeys(a, S.terrains[0])) === JSON.stringify(pickKeys(b, S.terrains[0])) && !(a.effects || []).length;
+    const mapChars = '.#~^=*+%&@oxabcdefghijklmnpqrstuvwyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    const out = { format: DESIGN_FORMAT, name: p.name, desc: p.desc || '' };
+    const rules = Object.fromEntries(Object.entries(defaultRules()).filter(([k, d]) => p.rules?.[k] != null && p.rules[k] !== d).map(([k]) => [k, p.rules[k]]));
+    if (Object.keys(rules).length) out.rules = rules;
+    out.unitTypes = (p.unitTypes || []).map(t => ({ ...pickKeys(t, S.unitTypes[0]), vs: Object.entries(t.vs || {}).filter(([id]) => name(p.unitTypes, id)).map(([id, v]) => ({ target: name(p.unitTypes, id), ...v })) }));
+    out.terrains = (p.terrains || []).filter(t => !DEFAULT_TERRAINS.some(d => d.name === t.name && same(t, d))).map(t => ({ ...pickKeys(t, S.terrains[0]), ...(t.effects?.length ? { effects: effectsOut(t.effects) } : {}) }));
+    out.units = (p.units || []).map(u => {
+        const r = pickKeys(u, S.units[0], { mapReckless: true, squad: false });
+        if (u.kind === 'object') for (const k of ['atk', 'matk', 'agi', 'mov', 'tough', 'flying', 'antiAir', 'ai']) delete r[k];
+        if (u.typeId && name(p.unitTypes || [], u.typeId)) r.type = name(p.unitTypes, u.typeId);
+        if (u.wb?.label) r.wbEntry = u.wb.label;
+        if (u.traits?.length) r.traits = u.traits.map(t => ({ name: t.name, desc: t.desc || '', effects: effectsOut(t.effects) }));
+        if (u.skills?.length) r.skills = u.skills.map(s => ({ ...pickKeys(s, S.units[0].skills[0]), effects: effectsOut(s.effects) }));
+        if (u.growth?.enabled) {
+            const g = growthConfig(u.growth);
+            r.growth = { ...pickKeys(g, S.units[0].growth), triggers: Object.fromEntries(Object.entries(g.triggers).map(([k, t]) => [k, t.on ? t.xp : false])) };
+            if (g.focus === 'custom') r.growth.custom = Object.fromEntries(Object.keys(GROWTH_STATS).map(k => [k, g.custom[k]]));
+        }
+        return r;
+    });
+    out.maps = (p.maps || []).map(m => {
+        const ids = [...new Set(m.tiles)], char = new Map(ids.map((id, i) => [id, mapChars[i] || String.fromCodePoint(0x3400 + i)]));
+        const spot = q => ({ unit: name(p.units, q.unitId), x: q.x + 1, y: q.y + 1 });
+        const alive = q => name(p.units, q.unitId);
+        return {
+            name: m.name, desc: m.desc || '',
+            legend: Object.fromEntries(ids.map(id => [char.get(id), name(p.terrains, id) || '平原'])),
+            rows: Array.from({ length: m.h }, (_, y) => m.tiles.slice(y * m.w, (y + 1) * m.w).map(id => char.get(id)).join('')),
+            placements: m.placements.filter(alive).map(spot),
+            mission: pickKeys(m.mission || {}, S.maps[0].mission),
+            fog: { enabled: !!m.fog?.enabled, ai: m.fog?.ai !== false },
+            reinforcements: (m.reinforcements || []).filter(alive).map(q => ({ ...spot(q), count: q.count, startTurn: q.startTurn, every: q.every, times: q.times })),
+        };
+    });
+    return out;
+}
+
+// ---------------------------------------------------------------- 给 agent 的格式说明
+
+export function formatGuide() {
+    const base = makeProfile();
+    const presets = Object.values(TILES).filter(t => !base.terrains.some(d => d.name === t.name)).map(t => t.name);
+    return [
+        '# Tavern-SRPG 战棋设计格式',
+        '',
+        '一个 JSON 对象，描述角色卡附带的全部战棋内容。单位、地形、兵种之间用**名字**互相引用，不需要写 id。',
+        '除 `format`、`name` 和每一项的 `name` 外，字段都可以省略；写错字段名、取值或坐标会在检查时报错。',
+        '',
+        '```json',
+        `{\n  "format": "${DESIGN_FORMAT}",\n  "name": "资料卡名", "desc": "一句话简介",\n  "rules": {},\n${SCHEMA.slice(2)}`,
+        '```',
+        '',
+        '## 内容规则',
+        '',
+        ...designRules(base.rules),
+        '',
+        '## 创作者专用字段',
+        '',
+        '- 单位的 `squad: true`：编入小队，表示这是属于玩家的角色。只有小队成员能成长；敌人和建筑不能编入。',
+        '- 单位的 `growth`（需要同时写 `squad: true`）：战斗中获得经验并升级。全部可省略，默认值：',
+        `  \`${JSON.stringify(CREATOR_SCHEMA.units[0].growth).replace(/"triggers":.*$/, '"triggers":{…}}')}\``,
+        `  - \`focus\` 侧重点：${Object.entries(GROWTH_FOCUS).map(([k, f]) => `${k}（${f.label}）`).join('、')}；只有 custom 会读取 \`custom\`（每级提高的属性）。`,
+        '  - `rate` 是每级提高属性的倍率 %，`xpRate` 是经验倍率 %；升到下一级需要 `baseXp + stepXp × (等级 − 1)`。',
+        `  - \`triggers\` 写经验值表示开启，写 false 表示关闭：${Object.entries(XP_TRIGGERS).map(([k, t]) => `${k}（${t.label}，默认${t.on ? ` ${t.xp}` : '关闭'}）`).join('、')}。`,
+        '- 单位的 `mapReckless: false`：AI 使用 MAP 攻击时会避免误伤同伴。',
+        `- \`rules\` 战斗规则，只写要改的：\`${JSON.stringify(defaultRules())}\`。可选值：${Object.entries(RULE_ENUMS).map(([k, v]) => `${k} = ${v}`).join('；')}。`,
+        '- `aliases` 可以写 `{{user}}` 和 `{{char}}`，会替换成真实名字。',
+        '',
+        '## 可以直接在 legend 里使用的地形',
+        '',
+        '自带地形（定义同名地形可以取代它）：',
+        '',
+        ...existingContent(base).filter(l => l.startsWith('- ')),
+        '',
+        `预设地形（自带数值和像素图，不必在 terrains 里定义）：${presets.join('、')}。`,
+        '',
+    ].join('\n');
+}

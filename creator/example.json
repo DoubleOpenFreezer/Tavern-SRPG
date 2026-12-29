@@ -1,0 +1,45 @@
+{
+  "format": "tavern-srpg-design",
+  "name": "雾港之夜",
+  "desc": "走私者袭击雾港，{{user}} 与女骑士 {{char}} 守护灯塔。",
+  "rules": { "airTarget": "antiAir" },
+  "unitTypes": [
+    { "name": "剑士", "desc": "近战步兵", "color": "#5c6bc0" },
+    { "name": "枪兵", "desc": "长枪步兵，克制剑士", "color": "#8d6e63", "vs": [{ "target": "剑士", "dmg": 125, "hit": 10 }] }
+  ],
+  "terrains": [
+    { "name": "栈桥", "tile": "wood_floor", "color": "#a8713e", "symbol": "=", "desc": "被海水浸得发黑的木栈桥" }
+  ],
+  "units": [
+    { "name": "旅人", "side": "player", "icon": "旅", "aliases": "{{user}}", "squad": true, "growth": { "focus": "speed" },
+      "hp": 22, "atk": 9, "matk": 5, "def": 4, "mdef": 4, "agi": 8, "mov": 5, "vision": 5, "weaponName": "短弓", "rangeMin": 2, "rangeMax": 3, "antiAir": true,
+      "skills": [{ "name": "照明箭", "kind": "support", "target": "enemy", "rangeMin": 1, "rangeMax": 5, "radius": 1, "cooldown": 3, "effects": [{ "type": "reveal", "turns": 2 }], "desc": "一箭划破浓雾，照出藏在暗处的敌人" }] },
+    { "name": "艾琳", "side": "player", "type": "剑士", "icon": "琳", "aliases": "{{char}}，灯塔骑士", "squad": true,
+      "growth": { "focus": "guard", "triggers": { "kill": 30, "guard": 8, "victory": 50 } },
+      "hp": 30, "atk": 10, "matk": 2, "def": 8, "mdef": 4, "agi": 5, "mov": 4, "tough": 3, "weaponName": "长剑",
+      "traits": [{ "name": "灯塔誓约", "desc": "守护之心让她更加坚韧", "effects": [{ "type": "def_up", "value": 10 }] }],
+      "skills": [{ "name": "盾击", "kind": "physical", "power": 120, "cooldown": 2, "effects": [{ "type": "stun", "turns": 1 }], "desc": "用盾牌猛撞，令敌人眩晕" }] },
+    { "name": "灯塔", "side": "ally", "kind": "object", "keyTarget": true, "icon": "塔", "hp": 40, "def": 6, "mdef": 6 },
+    { "name": "走私者", "side": "enemy", "type": "枪兵", "icon": "私", "hp": 16, "atk": 8, "def": 3, "agi": 5, "weaponName": "鱼叉" },
+    { "name": "海鸥使魔", "side": "enemy", "icon": "鸥", "flying": true, "hp": 9, "atk": 6, "def": 1, "agi": 9, "mov": 6 }
+  ],
+  "maps": [
+    { "name": "灯塔攻防", "desc": "浓雾笼罩的海岸，走私者的小船靠上了栈桥。",
+      "legend": { "~": "海面", ",": "浅水", ".": "沙滩", "=": "栈桥", "g": "平原", "p": "椰树", "r": "礁石" },
+      "rows": [
+        "ggg...,~~~~~",
+        "gg..p.,,~~r~",
+        "gg....=====~",
+        "gg.p..,,~~~~",
+        "ggg....,,~~~",
+        "gggg..p.,,~~"
+      ],
+      "placements": [
+        { "unit": "灯塔", "x": 1, "y": 3 }, { "unit": "艾琳", "x": 3, "y": 3 }, { "unit": "旅人", "x": 2, "y": 4 },
+        { "unit": "走私者", "x": 8, "y": 3 }, { "unit": "走私者", "x": 7, "y": 5 }, { "unit": "海鸥使魔", "x": 9, "y": 1 }
+      ],
+      "mission": { "type": "defend", "turns": 6 },
+      "fog": { "enabled": true },
+      "reinforcements": [{ "unit": "走私者", "x": 11, "y": 3, "startTurn": 3, "every": 2, "times": 1 }] }
+  ]
+}
