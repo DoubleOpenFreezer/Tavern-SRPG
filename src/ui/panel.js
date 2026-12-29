@@ -1,5 +1,5 @@
 // 浮动主面板：标签页切换、拖动、尺寸记忆
-import { h, clear, button } from './dom.js';
+import { h, clear, button, useTiles } from './dom.js';
 import { renderBattleTab, newBattleUi } from './battle.js';
 import { renderUnitsTab, renderTypesTab, renderTerrainsTab, renderMapsTab, newEditorUi } from './editors.js';
 import { renderSettingsTab } from './settings.js';
@@ -340,6 +340,7 @@ export class App {
         this.panel.classList.toggle('narrow', this.panel.getBoundingClientRect().width < 640);
         this.updateSqueeze();
         const s = this.settings;
+        useTiles(s.ui.tiles !== false);
         if (!TABS.some(t => t[0] === s.ui.tab)) s.ui.tab = 'battle';
         clear(this.tabBar).append(...TABS.map(([id, label, icon]) =>
             h(`div.tsrpg-tab${id === s.ui.tab ? '.active' : ''}`, { onclick: () => this.setTab(id), title: label },

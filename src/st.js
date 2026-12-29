@@ -97,6 +97,8 @@ export function normalizeProfile(p) {
         // 内置地形补上视野相关字段（森林隐蔽、山地 / 堡垒视野加成、城墙遮挡视线）
         const base = DEFAULT_TERRAINS.find(d => d.id === t.id);
         for (const k of ['conceal', 'visionBonus', 'blockSight']) if (t[k] == null && base?.[k] != null) t[k] = base[k];
+        // v0.29 新增像素地块：没改过名称和颜色的内置地形自动配图，其余保持原来的颜色＋符号
+        if (t.tile == null) t.tile = base && t.name === base.name && (t.color == null || t.color === base.color) ? base.tile : '';
     }
     return p;
 }

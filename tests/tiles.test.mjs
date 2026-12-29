@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { TILES, TILE_REGIONS, tileUrl, tileFrame, terrainFromTile, addRegionTerrains } from '../src/tiles.js';
+import { DEFAULT_TERRAINS, makeProfile } from '../src/defaults.js';
+import { TERRAIN_EFFECTS } from '../src/engine.js';
+import { normalizeDesign } from '../src/designer.js';
+import { normalizeProfile } from '../src/st.js';
+
+test('每个地块的 PNG 格数与 mode 一致，自带地形都配了图', () => {
+    for (const id of Object.keys(TILES)) {
+        const png = readFileSync(fileURLToPath(tileUrl(id)));
+        assert.equal(png.toString('latin1', 1, 4), 'PNG', id);
+        assert.equal(png.readUInt32BE(16), png.readUInt32BE(20) * TILES[id].frames, id);
+    }
+    for (const t of DEFAULT_TERRAINS) assert.ok(TILES[t.tile], t.name);
+});
+
+test('区域地形：数值完整、效果可用，重复添加会跳过已有的', () => {
+    let n = 0;
+    const list = structuredClone(DEFAULT_TERRAINS);
+    const added = addRegionTerrains(list, 'volcano', () => `t${n++}`);
+    assert.deepEqual(added.map(t => t.name), ['火山岩地', '灼热裂隙', '黑曜岩丘', '火山口']); // 熔岩自带
+    assert.equal(addRegionTerrains(list, 'volcano', () => 'x').length, 0);
+    for (const region of Object.keys(TILE_REGIONS)) addRegionTerrains(list, region, () => `t${n++}`);
+    assert.equal(new Set(list.map(t => t.name)).size, list.length);
+    for (const id of Object.keys(TILES)) for (const e of terrainFromTile(id, 'x').effects || []) assert.ok(TERRAIN_EFFECTS[e.type], id);
+    terrainFromTile('poison', 'a').effects[0].value = 99; // 不共享引用
+    assert.equal(terrainFromTile('poison', 'b').effects[0].value, 10);
+});
+
+test('拼接：墙与同种地形相连，桥和门看两侧', () => {
+    const T = Object.fromEntries(Object.entries({ g: 'grass', r: 'river', b: 'bridge', w: 'castle_wall', d: 'door', t: 'table' }).map(([k, id]) => [k, terrainFromTile(id, id)]));
+    const frame = (rows, x, y) => tileFrame(T[rows[y][x]], x, y, (i, j) => T[rows[j]?.[i]]);
+    assert.equal(frame(['grg', 'gbg', 'grg'], 1, 1) % 2, 0); // 河上下流，桥横跨
+    assert.equal(frame(['ggg', 'rbr', 'ggg'], 1, 1) % 2, 1); // 河左右流，桥纵跨
+    assert.equal(frame(['ggg', 'wdw', 'ggg'], 1, 1) % 2, 1); // 门顺着左右的墙
+    assert.equal(frame(['ggg', 'gwg', 'ggg'], 1, 1), 15); // 四面都露出
+    assert.equal(frame(['gwg', 'gww', 'ggg'], 1, 1), 4 + 8); // 上、右相连
+    assert.equal(frame(['w'], 0, 0), 0); // 墙在地图边界外视为相连
+    assert.equal(frame(['tt'], 0, 0), 1 + 4 + 8); // 桌子不会伸出地图
+});
+
+test('旧资料卡：未改动的自带地形配图，改过或自定义的保持原样', () => {
+    const old = makeProfile();
+    for (const t of old.terrains) delete t.tile;
+    old.terrains.find(t => t.id === 'forest').name = '魔法森林';
+    old.terrains.find(t => t.id === 'river').color = '#ff0000';
+    old.terrains.push({ id: 'ter_x', name: '自定义', color: '#123456' });
+    normalizeProfile(old);
+    const tile = id => old.terrains.find(t => t.id === id).tile;
+    assert.deepEqual(['plain', 'wall', 'forest', 'river', 'ter_x'].map(tile), ['grass', 'castle_wall', '', '', '']);
+    old.terrains[0].tile = '';
+    assert.equal(normalizeProfile(old).terrains[0].tile, ''); // 手动取消后不再自动配图
+});
+
+test('AI 设计的地形：接受 id 或中文名，按地形名兜底，未知的留空', () => {
+    const d = normalizeDesign({ terrains: [{ name: '焦土', tile: 'ash_ground' }, { name: '潮间带', tile: '浅水' }, { name: '沙滩' }, { name: '虚空', tile: 'constructor' }] }, makeProfile());
+    assert.deepEqual(d.terrains.map(t => t.tile), ['ash_ground', 'shallow', 'beach_sand', '']);
+});

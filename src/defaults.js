@@ -7,16 +7,16 @@ export function uid(prefix = 'id') {
 }
 
 export const DEFAULT_TERRAINS = [
-    { id: 'plain', name: '平原', symbol: '', color: '#9ccc65', moveCost: 1, passable: true, flyable: true, avoid: 0, defBonus: 0, healPct: 0, desc: '开阔的草地，视野良好' },
-    { id: 'forest', name: '森林', symbol: '♣', color: '#2e7d32', moveCost: 2, passable: true, flyable: true, avoid: 15, defBonus: 20, healPct: 0, conceal: 1, desc: '茂密的树林，便于隐蔽，提高闪避并减少受到的伤害' },
-    { id: 'mountain', name: '山地', symbol: '▲', color: '#8d6e63', moveCost: 3, passable: true, flyable: true, avoid: 20, defBonus: 30, healPct: 0, visionBonus: 2, desc: '崎岖的山岭，难以行进但易守难攻，登高望远' },
-    { id: 'river', name: '河流', symbol: '≈', color: '#42a5f5', moveCost: 1, passable: false, flyable: true, avoid: 0, defBonus: 0, healPct: 0, desc: '湍急的河水，步行无法通过，飞行单位可越过' },
-    { id: 'canyon', name: '峡谷', symbol: '▼', color: '#5d4037', moveCost: 1, passable: false, flyable: true, avoid: 0, defBonus: 0, healPct: 0, desc: '深不见底的裂谷，只有飞行单位能跨越' },
-    { id: 'bridge', name: '桥梁', symbol: '=', color: '#bcaaa4', moveCost: 1, passable: true, flyable: true, avoid: 0, defBonus: 0, healPct: 0, desc: '横跨河流的木桥，兵家必争之地' },
-    { id: 'desert', name: '沙地', symbol: '∴', color: '#ffe082', moveCost: 2, passable: true, flyable: true, avoid: -10, defBonus: 0, healPct: 0, desc: '松软的沙地，拖慢行军，难以闪避' },
-    { id: 'fort', name: '堡垒', symbol: '⌂', color: '#b0bec5', moveCost: 1, passable: true, flyable: true, avoid: 10, defBonus: 30, healPct: 10, visionBonus: 1, desc: '坚固的据点，回合开始时恢复10%生命' },
-    { id: 'wall', name: '城墙', symbol: '█', color: '#455a64', moveCost: 1, passable: false, flyable: false, avoid: 0, defBonus: 0, healPct: 0, blockSight: true, desc: '高耸的石墙，任何单位都无法通过' },
-    { id: 'lava', name: '熔岩', symbol: '♨', color: '#e64a19', moveCost: 2, passable: true, flyable: true, avoid: 0, defBonus: 0, healPct: 0, enterDamage: 5, enterDamagePct: 0, turnDamage: 0, turnDamagePct: 10, damageFlying: false, desc: '落脚时受到5点伤害；阵营回合开始时损失最大HP的10%，飞行单位免疫' },
+    { id: 'plain', tile: 'grass', name: '平原', symbol: '', color: '#9ccc65', moveCost: 1, passable: true, flyable: true, avoid: 0, defBonus: 0, healPct: 0, desc: '开阔的草地，视野良好' },
+    { id: 'forest', tile: 'forest', name: '森林', symbol: '♣', color: '#2e7d32', moveCost: 2, passable: true, flyable: true, avoid: 15, defBonus: 20, healPct: 0, conceal: 1, desc: '茂密的树林，便于隐蔽，提高闪避并减少受到的伤害' },
+    { id: 'mountain', tile: 'mountain', name: '山地', symbol: '▲', color: '#8d6e63', moveCost: 3, passable: true, flyable: true, avoid: 20, defBonus: 30, healPct: 0, visionBonus: 2, desc: '崎岖的山岭，难以行进但易守难攻，登高望远' },
+    { id: 'river', tile: 'river', name: '河流', symbol: '≈', color: '#42a5f5', moveCost: 1, passable: false, flyable: true, avoid: 0, defBonus: 0, healPct: 0, desc: '湍急的河水，步行无法通过，飞行单位可越过' },
+    { id: 'canyon', tile: 'canyon', name: '峡谷', symbol: '▼', color: '#5d4037', moveCost: 1, passable: false, flyable: true, avoid: 0, defBonus: 0, healPct: 0, desc: '深不见底的裂谷，只有飞行单位能跨越' },
+    { id: 'bridge', tile: 'bridge', name: '桥梁', symbol: '=', color: '#bcaaa4', moveCost: 1, passable: true, flyable: true, avoid: 0, defBonus: 0, healPct: 0, desc: '横跨河流的木桥，兵家必争之地' },
+    { id: 'desert', tile: 'dune', name: '沙地', symbol: '∴', color: '#ffe082', moveCost: 2, passable: true, flyable: true, avoid: -10, defBonus: 0, healPct: 0, desc: '松软的沙地，拖慢行军，难以闪避' },
+    { id: 'fort', tile: 'fort', name: '堡垒', symbol: '⌂', color: '#b0bec5', moveCost: 1, passable: true, flyable: true, avoid: 10, defBonus: 30, healPct: 10, visionBonus: 1, desc: '坚固的据点，回合开始时恢复10%生命' },
+    { id: 'wall', tile: 'castle_wall', name: '城墙', symbol: '█', color: '#455a64', moveCost: 1, passable: false, flyable: false, avoid: 0, defBonus: 0, healPct: 0, blockSight: true, desc: '高耸的石墙，任何单位都无法通过' },
+    { id: 'lava', tile: 'lava', name: '熔岩', symbol: '♨', color: '#e64a19', moveCost: 2, passable: true, flyable: true, avoid: 0, defBonus: 0, healPct: 0, enterDamage: 5, enterDamagePct: 0, turnDamage: 0, turnDamagePct: 10, damageFlying: false, desc: '落脚时受到5点伤害；阵营回合开始时损失最大HP的10%，飞行单位免疫' },
 ];
 
 export function makeUnit(over = {}) {
@@ -363,6 +363,7 @@ export function defaultSettings() {
             fab: true, // 显示悬浮按钮
             fabPos: { right: 20, bottom: 140 },
             cell: 48, // 格子大小上限（会根据面板大小自动缩小）
+            tiles: true, // 棋盘使用像素地块
             animate: true,
             actionDelay: 260,
             confirmDefense: true,

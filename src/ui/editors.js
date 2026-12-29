@@ -1,8 +1,9 @@
 // 单位 / 地形 / 地图 编辑器
-import { h, clear, toast, button, select, field, numInput, textInput, textArea, checkbox, renderBoard, renderToken, contrast, groupSections } from './dom.js';
+import { h, clear, toast, button, select, field, numInput, textInput, textArea, checkbox, renderBoard, renderToken, paintTerrain, terrainAt, terrainSwatch, contrast, groupSections } from './dom.js';
 import { makeUnit, makeTrait, makeSkill, makeMap, makeWave, makeUnitType, unitTypePreset, uid } from '../defaults.js';
 import { MISSION_NAMES, EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, traitSummary, normalizeSkill, matchup, matchupLabel, isNeutralMatchup, battleUnitTypes, blocksSight, DEFAULT_VISION } from '../engine.js';
 import { GROWTH_STATS, GROWTH_FOCUS, XP_TRIGGERS, growthConfig, canJoinSquad, inSquad, isGrowing, gainsPerLevel, projectStats, xpToNext, resetGrowth, gainText } from '../growth.js';
+import { TILES, TILE_REGIONS, addRegionTerrains } from '../tiles.js';
 import * as ST from '../st.js';
 
 const SIDES = [['player', '我方'], ['ally', '友军'], ['enemy', '敌方']];
@@ -514,12 +515,29 @@ export function renderTerrainsTab(app, root) {
             const t = { id: uid('ter'), name: '新地形', symbol: '', color: '#a1887f', moveCost: 1, passable: true, flyable: true, defBonus: 0, healPct: 0, desc: '' };
             app.data.terrains.push(t); ed.terrainId = t.id; app.save(); app.render();
         }, { icon: 'fa-plus' }),
+        select([['', '＋ 按区域添加…'], ...Object.entries(TILE_REGIONS).map(([id, r]) => [id, `${r.name}（${r.tiles.length} 种）`])], '', region => {
+            if (!region) return;
+            const added = addRegionTerrains(app.data.terrains, region, () => uid('ter'));
+            if (added.length) { ed.terrainId = added[0].id; app.save(); }
+            toast(added.length ? 'success' : 'info', added.length ? `已添加${TILE_REGIONS[region].name}地形：${added.map(t => t.name).join('、')}` : `${TILE_REGIONS[region].name}的地形都已经有了`);
+            app.render();
+        }),
         app.data.terrains.map(t => listItem(t.id === ed.terrainId, () => { ed.terrainId = t.id; app.render(); },
-            h('span.tsrpg-swatch', { style: { background: t.color, color: contrast(t.color) } }, t.symbol || ''), h('span', t.name))),
+            terrainSwatch(t), h('span', t.name))),
     );
     root.append(profileNote(app));
     list.setAttribute('data-scroll', 'terrains-list');
     root.append(h('div.tsrpg-editor', list, h('div.tsrpg-form', { 'data-scroll': `terrains-form-${cur?.id || ''}` }, cur ? terrainForm(app, cur) : null)));
+}
+
+function tilePicker(app, t) {
+    const pick = id => { t.tile = id; app.save(); app.render(); };
+    const item = (id, look, name) => h(`div.tsrpg-tile-option${(t.tile || '') === id ? '.active' : ''}`, { onclick: () => pick(id), title: name }, terrainSwatch(look), h('small', name));
+    return h('details.tsrpg-tile-picker', { open: !!app.ed.tilesOpen, ontoggle: e => { app.ed.tilesOpen = e.target.open; } },
+        h('summary', '地块图：', terrainSwatch(t), ` ${TILES[t.tile] ? `${TILE_REGIONS[TILES[t.tile].region].name} · ${TILES[t.tile].name}` : '无（颜色＋符号）'}`, h('small.tsrpg-muted', ' 点击更换；只改变外观，不影响数值')),
+        h('div.tsrpg-tile-options', item('', { ...t, tile: '' }, '无')),
+        Object.values(TILE_REGIONS).map(r => [h('small.tsrpg-muted', r.name),
+            h('div.tsrpg-tile-options', r.tiles.map(id => item(id, { color: TILES[id].color, symbol: TILES[id].symbol, tile: id }, TILES[id].name)))]));
 }
 
 function terrainForm(app, t) {
@@ -538,9 +556,10 @@ function terrainForm(app, t) {
         h('div.tsrpg-section-title', h('i.fa-solid.fa-mountain-sun'), ' 基本属性'),
         h('div.tsrpg-grid3',
             field('名称', textInput(t.name, set('name', true))),
-            field('符号', textInput(t.symbol, set('symbol', true), '如 ♣ ≈ ▲')),
+            field('符号', textInput(t.symbol, set('symbol', true), '如 ♣ ≈ ▲'), '没有地块图时显示在格子上'),
             field('颜色', h('input', { type: 'color', value: t.color, onchange: e => set('color', true)(e.target.value) })),
         ),
+        tilePicker(app, t),
         h('div.tsrpg-grid4',
             field('移动消耗', numInput(t.moveCost, set('moveCost'), { min: 0.1, step: 0.1 }), '进入此格消耗的移动力；可以是小数，0.5＝在此地形上移动距离翻倍'),
             field('减伤 %', numInput(t.defBonus, set('defBonus'), { min: -100, max: 100 }), '站在此格时受到伤害的减免（可为负）'),
@@ -690,9 +709,13 @@ function mapForm(app, m) {
             m.tiles[y * m.w + x] = ed.brush;
             const t = terr(ed.brush);
             if (cell) {
-                cell.style.background = t.color; cell.style.color = contrast(t.color); cell.title = `(${x + 1},${y + 1}) ${t.name}`;
-                const sym = cell.querySelector('.tsrpg-sym');
-                if (sym) sym.textContent = t.symbol || ''; else if (t.symbol) cell.prepend(h('span.tsrpg-sym', t.symbol));
+                cell.title = `(${x + 1},${y + 1}) ${t.name}`;
+                // 墙、悬崖、桥的样子取决于相邻格，一并重画
+                const at = terrainAt({ w: m.w, h: m.h, tiles: m.tiles, terrain: terr });
+                for (const [px, py] of [[x, y], [x, y - 1], [x, y + 1], [x - 1, y], [x + 1, y]]) {
+                    const el = at(px, py) && board.querySelector(`[data-x="${px}"][data-y="${py}"]`);
+                    if (el) paintTerrain(el, at(px, py), px, py, at);
+                }
             }
             app.save();
             return false;
@@ -771,7 +794,7 @@ function mapForm(app, m) {
         ),
         ed.tool === 'paint' ? h('div.tsrpg-palette', app.data.terrains.map(t =>
             h(`div.tsrpg-palette-item${t.id === ed.brush ? '.active' : ''}`, { onclick: () => { ed.brush = t.id; app.render(); }, title: t.desc },
-                h('span.tsrpg-swatch', { style: { background: t.color, color: contrast(t.color) } }, t.symbol || ''), t.name))) : null,
+                terrainSwatch(t), t.name))) : null,
         ['place', 'spawn'].includes(ed.tool) ? h('div.tsrpg-palette', app.data.units.map(u =>
             h(`div.tsrpg-palette-item${u.id === ed.placeUnit ? '.active' : ''}`, { onclick: () => { ed.placeUnit = u.id; app.render(); } },
                 renderToken({ ...u, maxHp: 0 }), u.name))) : null,

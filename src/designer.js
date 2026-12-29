@@ -1,6 +1,7 @@
 // AI 设计助手（纯逻辑）：生成提示词、解析回复、校验并转换成资料卡数据、导入资料卡
 import { makeUnit, makeSkill, makeMap, makeWave, makeUnitType, makeTrait, uid } from './defaults.js';
 import { EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, terrainEffectSummary, MISSION_NAMES, normalizeSkill, enterCost, validateMission, DEFAULT_VISION } from './engine.js';
+import { TILES, findTile, tileCatalog } from './tiles.js';
 
 export const DESIGN_TASKS = {
     story: '根据剧情创建关卡',
@@ -61,6 +62,7 @@ export function designRules(rules = {}) {
         '- 兵种克制 vs：dmg 伤害倍率%（100 不变），hit 命中修正%，tough 被攻击方招架时消耗的韧性倍数（默认 1）。',
         '- 地图坐标 x、y 从 1 开始（x 列从左到右，y 行从上到下）。rows 的每个字符都必须出现在 legend 里，legend 的值是地形名（已有或本次新建的）。',
         '- 地形属性：moveCost 移动消耗；passable 步行可通过；flyable 飞行可通过；avoid 闪避加成%；defBonus 减伤%；healPct 回合回复%；visionBonus 视野加成；conceal 隐蔽距离（单位只能被这么近的敌人发现）；blockSight 遮挡视线。',
+        `- 地形 tile 是格子的像素图，按外观选最接近的 id，没有合适的就省略（只显示颜色和符号）；数值仍要自己写。可选：${tileCatalog().join('；')}。`,
         '- 单位放在能站立的格子上，不要两个单位放在同一格；我方通常在一侧，敌方在另一侧，留出接敌的空间。',
         '- wbEntry：如果单位对应世界书里的某个角色或种族条目，写上条目名（与下方世界书标题一致），插件会自动绑定。',
     ];
@@ -69,7 +71,7 @@ export function designRules(rules = {}) {
 export const SCHEMA = `{
   "unitTypes": [{ "name": "兵种名", "desc": "说明", "color": "#rrggbb",
     "vs": [{ "target": "被攻击的兵种名", "dmg": 150, "hit": 10, "tough": 2 }] }],
-  "terrains": [{ "name": "地形名", "symbol": "一个字符", "color": "#rrggbb", "moveCost": 1, "passable": true, "flyable": true,
+  "terrains": [{ "name": "地形名", "symbol": "一个字符", "color": "#rrggbb", "tile": "地块图 id 或省略", "moveCost": 1, "passable": true, "flyable": true,
     "avoid": 0, "defBonus": 0, "healPct": 0, "enterDamage": 0, "enterDamagePct": 0, "turnDamage": 0, "turnDamagePct": 0, "damageFlying": false,
     "visionBonus": 0, "conceal": 0, "blockSight": false, "effects": [{ "type": "效果 id", "value": 30, "turns": 1 }], "desc": "给叙事用的描述" }],
   "units": [{ "name": "单位名", "side": "player|enemy|ally", "kind": "unit|object", "type": "兵种名或省略", "icon": "棋子上的一个字", "color": "#rrggbb",
@@ -255,9 +257,10 @@ export function normalizeDesign(raw, profile, { entries = [] } = {}) {
     for (const r of arr(raw.terrains)) {
         const name = str(r?.name);
         if (!name) { warnings.push('忽略了一个没有名称的地形'); continue; }
+        const tile = findTile(str(r.tile)) || findTile(name);
         original.set(out.terrains[out.terrains.push({}) - 1], name);
         Object.assign(out.terrains.at(-1), {
-            id: uid('ter'), name: uniqueName(name, terrainNames), symbol: Array.from(str(r.symbol))[0] || '', color: color(r.color, '#a1887f'),
+            id: uid('ter'), name: uniqueName(name, terrainNames), symbol: Array.from(str(r.symbol))[0] || '', color: color(r.color, TILES[tile]?.color || '#a1887f'), tile,
             moveCost: num(r.moveCost, 1, 0.1, 99), passable: bool(r.passable, true), flyable: bool(r.flyable, true),
             avoid: int(r.avoid, 0, -100, 100), defBonus: int(r.defBonus, 0, -100, 100), healPct: int(r.healPct, 0, 0, 100),
             enterDamage: int(r.enterDamage, 0, 0, 999), enterDamagePct: int(r.enterDamagePct, 0, 0, 100),

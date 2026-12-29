@@ -164,6 +164,7 @@ export function renderSettingsTab(app, root) {
             field('面板位置', select([['float', '完整窗口'], ['compact', '战斗小窗（地图和操作）']], s.ui.layout, v => app.setLayout(v))),
             field('格子大小上限（像素）', numInput(s.ui.cell, on(s.ui, 'cell', () => app.render()), { min: 18, max: 80 }), '棋盘会按面板的宽度和高度自动缩放，最大不超过此值'),
             h('div', checkbox('显示悬浮按钮', s.ui.fab, on(s.ui, 'fab', () => app.placeFab())), h('small.tsrpg-muted', '可拖动；关闭后从魔杖菜单或 /srpg 打开')),
+            checkbox('使用像素地块图', s.ui.tiles !== false, on(s.ui, 'tiles', () => app.render()), '关闭后格子只显示颜色和符号'),
             checkbox('显示移动和攻击过程', s.ui.animate !== false, on(s.ui, 'animate')),
             checkbox('受攻击时手动选择反击 / 防御', s.ui.confirmDefense !== false, on(s.ui, 'confirmDefense'), '关闭时自动选择可用的反击，否则防御'),
             field('过程速度（毫秒）', numInput(s.ui.actionDelay ?? 260, on(s.ui, 'actionDelay'), { min: 80, max: 1000, step: 20 }), '越小越快；战斗中也可以跳过过程'),

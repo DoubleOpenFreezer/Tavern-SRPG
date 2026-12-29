@@ -1,5 +1,6 @@
 // DOM 小工具 + 棋盘渲染
 import { tempHp, terrainEffectSummary } from '../engine.js';
+import { TILES, isTile, tileFrame, tileUrl } from '../tiles.js';
 
 /**
  * h('div.cls#id', {onclick, style:{}, ...attrs}, ...children)
@@ -138,6 +139,35 @@ export function contrast(hex) {
 
 const SIDE_COLORS = { player: '#2f6fd6', enemy: '#c62828', ally: '#2e9d4a' };
 
+let tilesOn = true;
+/** 是否用像素地块（关闭时用颜色＋符号） */
+export function useTiles(on) { tilesOn = on; }
+
+/** 按坐标取地形；越界为 undefined（供地块拼接判断相邻格） */
+export function terrainAt({ w, h: rows, tiles, terrain }) {
+    return (x, y) => x >= 0 && y >= 0 && x < w && y < rows ? terrain(tiles[y * w + x]) : undefined;
+}
+
+/** 给格子或色块涂上地形：有地块图用图，否则用颜色＋符号。可以重复调用 */
+export function paintTerrain(el, t, x = 0, y = 0, at = () => undefined) {
+    const pixel = tilesOn && isTile(t.tile);
+    el.style.backgroundColor = t.color;
+    el.style.color = contrast(t.color);
+    el.classList[pixel ? 'add' : 'remove']('has-tile');
+    if (pixel) {
+        el.style.setProperty?.('--tile', `url("${tileUrl(t.tile)}")`);
+        const n = TILES[t.tile].frames;
+        el.style.setProperty?.('--tile-w', `${n * 100}%`);
+        el.style.setProperty?.('--tile-x', `${tileFrame(t, x, y, at) * 100 / (n - 1)}%`);
+    }
+    el.querySelector?.('.tsrpg-sym')?.remove();
+    if (!pixel && t.symbol) el.prepend(h('span.tsrpg-sym', t.symbol));
+    return el;
+}
+
+/** 列表里的地形小图 */
+export const terrainSwatch = t => paintTerrain(h('span.tsrpg-swatch'), t, 0, 0, () => ({}));
+
 /**
  * 渲染棋盘
  * @param {object} o
@@ -164,6 +194,7 @@ export function renderBoard(o) {
         const actor = (o.units || []).find(u => u.uid === effect.uid);
         if (actor) byPos.set(`${actor.x},${actor.y}`, actor);
     }
+    const at = terrainAt(o);
     for (let y = 0; y < o.h; y++) {
         for (let x = 0; x < o.w; x++) {
             const t = o.terrain(o.tiles[y * o.w + x]);
@@ -171,8 +202,8 @@ export function renderBoard(o) {
             const cell = h('div.tsrpg-cell', {
                 'data-x': x, 'data-y': y,
                 title: `(${x + 1},${y + 1}) ${t.name}${Number(t.enterDamage) || Number(t.enterDamagePct) ? ` · 落脚伤害 ${Number(t.enterDamage) || 0} + ${Number(t.enterDamagePct) || 0}%最大HP` : ''}${Number(t.turnDamage) || Number(t.turnDamagePct) ? ` · 回合伤害 ${Number(t.turnDamage) || 0} + ${Number(t.turnDamagePct) || 0}%最大HP` : ''}${terrainEffectSummary(t) ? ` · 落脚效果 ${terrainEffectSummary(t)}` : ''}`,
-                style: { background: t.color, color: contrast(t.color) },
-            }, t.symbol ? h('span.tsrpg-sym', t.symbol) : null);
+            });
+            paintTerrain(cell, t, x, y, at);
             for (const m of o.marks?.get(key) || []) cell.classList.add(m);
             if (o.area?.some(([ax, ay]) => ax === x && ay === y)) cell.classList.add('m-area');
             let drainFrom = null;

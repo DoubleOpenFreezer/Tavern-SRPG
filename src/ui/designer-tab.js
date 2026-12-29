@@ -1,5 +1,5 @@
 // AI 设计页：选择 API、世界书，描述需求，预览 AI 设计的地图 / 单位 / 地形 / 兵种并导入资料卡
-import { h, clear, toast, button, select, field, numInput, textInput, textArea, checkbox, renderBoard, renderToken, contrast, textDialog } from './dom.js';
+import { h, clear, toast, button, select, field, numInput, textInput, textArea, checkbox, renderBoard, renderToken, terrainSwatch, contrast, textDialog } from './dom.js';
 import { DESIGN_TASKS, DESIGN_LABELS, buildDesignPrompt, parseDesignReply, normalizeDesign, applyDesign, designSummary } from '../designer.js';
 import { DESIGN_SOURCES, designerGenerate, fetchModels } from '../ai-api.js';
 import { MISSION_NAMES, matchupLabel, matchup, battleUnitTypes, SIDE_NAMES } from '../engine.js';
@@ -446,7 +446,7 @@ function itemBody(app, key, item, d, types) {
         const bits = [`移动${item.moveCost}`, item.passable ? '' : item.flyable ? '仅飞行' : '不可通过', item.defBonus && `减伤${item.defBonus}%`, item.avoid && `闪避${item.avoid}%`,
             item.healPct && `回复${item.healPct}%`, (item.enterDamage || item.turnDamagePct) && '地形伤害', item.visionBonus && `视野${item.visionBonus > 0 ? '+' : ''}${item.visionBonus}`,
             item.conceal && `隐蔽${item.conceal}`, item.blockSight && '遮挡视线'].filter(Boolean);
-        return [h('div.tsrpg-row', h('span.tsrpg-swatch', { style: { background: item.color, color: contrast(item.color) } }, item.symbol), h('b', item.name), h('small.tsrpg-muted', bits.join(' · '))),
+        return [h('div.tsrpg-row', terrainSwatch(item), h('b', item.name), h('small.tsrpg-muted', bits.join(' · '))),
             item.desc ? h('small.tsrpg-muted', item.desc) : null];
     }
     if (key === 'units') {

@@ -11,6 +11,14 @@ import { exchangePreview } from '../exchange.js';
 import { inSquad, syncGrowth, awardGrowth, growthOf, growthReport, reportLine, commitGrowth } from '../growth.js';
 import { recordCheckpoint, rewindBattle, checkpointTitle } from '../history.js';
 
+/** 战场上的地形；旧版本开始的战斗没有地块图，从资料卡里的同一地形借用 */
+function battleTerrain(app, b) {
+    return id => {
+        const t = b.terrains[id] || { name: id, color: '#999' };
+        return t.tile == null ? { ...t, tile: app.data.terrains.find(d => d.id === id && d.name === t.name)?.tile } : t;
+    };
+}
+
 const PHASE = { player: '我方阶段', enemy: '敌方阶段', ally: '友军阶段' };
 const AI_NAMES = { aggressive: '主动出击', defensive: '原地迎击', stationary: '固守不动', ranged: '远程游击', flee: '逃跑' };
 const KIND = { physical: '物理', magical: '魔法', support: '辅助' };
@@ -57,7 +65,7 @@ function renderPaused(app, root, b) {
     add(root, h('div.tsrpg-mission', `战斗已暂停：${b.mapName} · 第 ${b.turn} 回合 · ${PHASE[b.phase] || b.phase}`),
         h('div.tsrpg-muted', '棋盘、HP、技能冷却及待发送行动已保留。暂停期间不注入战场信息、不同步战场变化；关闭窗口或刷新后仍可继续。'),
         h('div.tsrpg-row', button('继续战斗', () => setBattlePaused(app, b, false), { icon: 'fa-play', cls: 'primary' })),
-        h('div.tsrpg-board-wrap', renderBoard({ w: b.w, h: b.h, tiles: b.tiles, cell: app.cellFor(b.w, 312, b.h), terrain: id => b.terrains[id] || { color: '#999' }, units: E.alive(b).filter(u => E.visibleTo(b, 'P', u)), marks: fogMarks(b) })));
+        h('div.tsrpg-board-wrap', renderBoard({ w: b.w, h: b.h, tiles: b.tiles, cell: app.cellFor(b.w, 312, b.h), terrain: battleTerrain(app, b), units: E.alive(b).filter(u => E.visibleTo(b, 'P', u)), marks: fogMarks(b) })));
 }
 
 // ---------------------------------------------------------------- 开战准备
@@ -627,7 +635,7 @@ function renderActive(app, root, b) {
         .filter(x => !fogView(b, ui) || E.visibleTo(b, 'P', x) || ui.playback?.effects?.some(e => e.uid === x.uid && e.ko));
     refs.board = renderBoard({
         w: b.w, h: b.h, tiles: b.tiles, cell: app.cellFor(b.w, 312, b.h),
-        terrain: id => b.terrains[id] || { name: id, color: '#999' },
+        terrain: battleTerrain(app, b),
         units: [...shown, ...ghostTokens(b, ui, shown)],
         marks: computeMarks(b, ui),
         effects: ui.playback?.effects,
