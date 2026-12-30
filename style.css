@@ -783,6 +783,7 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 .tsrpg-chip.skill.off { opacity: 0.5; }
 .tsrpg-terrain-line { min-height: 18px; margin-top: 4px; font-size: 12px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tsrpg-camp { margin: 6px 0; }
+.tsrpg-cleared { color: var(--tsrpg-ok); }
 .tsrpg-item-icon { flex: none; width: 1.5em; text-align: center; }
 .tsrpg-terrain-line * { display: inline; margin: 0; padding: 0; border: none; background: none; }
 

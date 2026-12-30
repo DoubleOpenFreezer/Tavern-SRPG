@@ -85,6 +85,8 @@
     `"specials": [{ "who": "enemy", "at": "empty", "skill": { "name": "破魔重击", "kind": "physical", "power": 250, "noCounter": true, "gauges": [{ "gauge": "MP", "value": 30 }], "cooldown": 2, "desc": "趁屏障消失全力劈下" } }]`
   - who：self＝自己、enemy＝敌人、ally＝友军（ally 包括其他我方角色）；at：full＝满了、empty＝归零、gte＝不低于、lte＝不高于（gte / lte 要写 value）；after 只用于 self，是使用后变量的增减，例如怒气杀招写 -100；units 限定哪些敌人或友军能用，省略＝全部；skill 写法同单位的技能，不能写 cost。
   - 道具或技能（包括 specials 里的）写 `"gauges": [{ "gauge": "MP", "value": 50 }]` 就会增减目标的变量，技能要命中才生效；负数为减少；只对启用了它的角色有效。
+- 顶层 `ordered: true`：按 maps 的先后顺序逐关挑战，通过前一关才解锁下一关；省略时可以任意选择。地图写 `free: true` 则不受限制（支线、练习关）。
+- 地图的 `reward` 通过奖励：`"reward": { "xp": 200, "items": [{ "item": "道具名", "count": 1 }], "text": "王国的信任" }`。xp 给小队里开启成长的每个角色；items 引用道具名（包括自带道具）；text 是没有数值效果的奖励，获胜时告诉 LLM 写进剧情。默认只在首次通过时发放，`"repeat": true` 则每次都发放。
 - 单位的 `portrait` 立绘：`http(s)://` 或 `data:image/…;base64,` 图片地址，或相对于设计文件的本地图片路径（如 `images/艾琳.png`，由命令行工具内嵌进角色卡），`char`＝当前角色卡头像，`user`＝用户头像，`none`＝不显示；省略时按 `{{char}}` / `{{user}}` 别名自动使用头像。没有现成图片就省略，不要编造地址。用在状态卡、交战确认和技能特写。
 - 单位的 `avatar` 头像：写法同 `portrait`，用在棋子上；省略时从立绘自动截取头部，通常不用写。
 - 单位的 `face` 头像取景：`x` / `y` 是横向 / 纵向位置（0–100，y 越小越靠上），`zoom` 是放大倍数（1–5）。`pose` 是立绘的取景，写法相同。两者省略时会按图片内容自动取景，通常不用写。

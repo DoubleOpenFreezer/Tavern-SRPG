@@ -1,4 +1,5 @@
 // SillyTavern 适配层：设置、聊天元数据、世界书、发送消息、提示词注入
+import { normalizeCampaign } from './campaign.js';
 import { MODULE_NAME, META_KEY, defaultSettings, makeProfile, uid, sampleProfile, SAMPLE_PROFILE_ID, PROFILE_KEYS, DEFAULT_TERRAINS } from './defaults.js';
 import { normalizeSkill } from './engine.js';
 import { profileFor } from './profiles.js';
@@ -103,6 +104,7 @@ export function normalizeProfile(p) {
         if (u.typeId == null) u.typeId = ''; // v0.20 新增兵种与视野
         if (u.vision == null) u.vision = u.kind === 'object' ? 0 : 4;
     }
+    normalizeCampaign(p);
     for (const m of p.maps) if (!m.fog || typeof m.fog !== 'object') m.fog = { enabled: false, ai: true };
     for (const t of p.terrains) {
         if (t.avoid == null) t.avoid = 0;

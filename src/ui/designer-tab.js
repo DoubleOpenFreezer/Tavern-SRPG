@@ -8,6 +8,7 @@ import * as ST from '../st.js';
 import { buildGrowthPrompt, normalizeGrowth, applyGrowth, growthLines, growthIds, growthSummary, STORY_KINDS, SYNC_TRIGGERS } from '../story.js';
 import { designContext, applyStoryGrowth, undoStoryGrowth, retryStory, dismissStory, syncStory, syncInfo } from './story-flow.js';
 import { startBattle } from './battle.js';
+import { lockedBy } from '../campaign.js';
 import { EXPERIENCE, FOCUS, experienceSummary } from '../experience.js';
 import { buildTunePrompt, normalizeTune, applyTune, revertTune, tuneIds, tuneSummary, ruleLines } from '../tune.js';
 import { playtest, playtestText, difficultyAdvice } from '../playtest.js';
@@ -571,6 +572,7 @@ function resultSection(app, ds) {
                 if (pending.length) doImport();
                 const map = app.data.maps.find(m => m.id === mapToStart.id);
                 if (!map) return app.render();
+                if (lockedBy(app.data, map)) { map.free = true; app.save(); } // 剧情关卡不用等前面的关卡通过
                 startBattle(app, map);
                 if (ST.getBattle()?.mapId === map.id) app.setTab('battle'); else app.render();
             }, { icon: 'fa-flag', disabled: !!ds.busy }) : null),

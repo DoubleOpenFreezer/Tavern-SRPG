@@ -7,6 +7,7 @@ import { MAX_ACTIONS, actionsOf, GAUGE_EFFECTS, enterCost } from './engine.js';
 import { growthConfig, XP_TRIGGERS, GROWTH_FOCUS, GROWTH_STATS, canSetLevel } from './growth.js';
 import { ITEM_EFFECTS, ITEM_WHEN, ITEM_TARGETS, ITEM_AFFECTS, DROP_FROM, normalizeItem } from './items.js';
 import { BUFF_MODES, GAUGE_START, GAUGE_TRIGGERS, GAUGE_LEVELS, normalizeGauge, canUseGauge, SPECIAL_WHO, SPECIAL_AT } from './gauges.js';
+import { setReward } from './campaign.js';
 import { TILES, terrainFromTile } from './tiles.js';
 import { isImageUrl, isLocalImage, faceOf, cleanFrame, DEFAULT_FACE } from './portraits.js';
 
@@ -43,8 +44,9 @@ export const CREATOR_SCHEMA = (() => {
     });
     const special = { who: Object.keys(SPECIAL_WHO).join('|'), at: Object.keys(SPECIAL_AT).join('|'), value: 50, after: 0, units: ['单位名'], skill: structuredClone(s.units[0].skills[0]) };
     s.units[0].skills[0].gauges = special.skill.gauges = [{ gauge: '变量名', value: 30 }];
+    Object.assign(s.maps[0], { free: false, reward: { xp: 200, items: [{ item: '道具名', count: 1 }], text: '', repeat: false } });
     s.units[0].skills[0].cost = { gauge: '变量名', amount: 100 };
-    return { format: DESIGN_FORMAT, name: '资料卡名', desc: '一句话简介', rules: RULE_SCHEMA, ...s, items: [ITEM_SCHEMA], gauges: [{ ...GAUGE_SCHEMA, buffs: [{ type: '效果id', value: 30, mode: Object.keys(BUFF_MODES).join('|'), at: 50, flat: false }], specials: [special] }] };
+    return { format: DESIGN_FORMAT, name: '资料卡名', desc: '一句话简介', ordered: true, rules: RULE_SCHEMA, ...s, items: [ITEM_SCHEMA], gauges: [{ ...GAUGE_SCHEMA, buffs: [{ type: '效果id', value: 30, mode: Object.keys(BUFF_MODES).join('|'), at: 50, flat: false }], specials: [special] }] };
 })();
 
 export const isDesign = data => !!data && typeof data === 'object' && data.format === DESIGN_FORMAT;
@@ -150,6 +152,25 @@ function changesFrom(r, gauges, at, errors) {
         else return { gauge: g.id, value: c.value };
         return null;
     }).filter(Boolean);
+}
+
+/** 挑战顺序与通过奖励；奖励里的道具按名字引用，可以是自带道具 */
+function buildCampaign(raw, errors, profile) {
+    if (raw.ordered === true) profile.ordered = true;
+    for (const r of arr(raw.maps)) {
+        const m = profile.maps.find(x => x.name === str(r?.name)), at = `maps[${str(r?.name)}].reward`, w = r?.reward;
+        if (!m) continue;
+        if (r.free === true) m.free = true;
+        if (!w || typeof w !== 'object') continue;
+        const items = arr(w.items).flatMap((x, i) => {
+            const item = profile.items.find(q => q.name === str(x?.item)), count = x?.count ?? 1;
+            if (!item) errors.push(`${at}.items 的道具「${str(x?.item)}」不存在（可用：${profile.items.map(q => q.name).join('、') || '无'}）`);
+            if (!(Number.isInteger(count) && count >= 1 && count <= 99)) errors.push(`${at}.items[${i + 1}].count 应为 1–99 的整数`);
+            return item ? [{ item: item.id, count }] : [];
+        });
+        if (typeof w.xp === 'number' && !(Number.isInteger(w.xp) && w.xp >= 0 && w.xp <= 99999)) errors.push(`${at}.xp 应为 0–99999 的整数`);
+        setReward(m, { ...w, items });
+    }
 }
 
 /** 省略 items 时使用自带道具；写了就只有写的这些（空数组＝没有道具） */
@@ -325,6 +346,7 @@ export function buildFromDesign(raw, { id, entries = null } = {}) {
     const profile = stableIds(base);
     profile.gauges = buildGauges(raw, errors, profile);
     profile.items = buildItems(raw, errors, profile);
+    buildCampaign(raw, errors, profile);
     profile.id = id || hashId('profile', profile.name);
     hints.push(...adviceFor(profile));
     return { profile, errors: [...new Set(errors)], hints };
@@ -407,6 +429,7 @@ export function designFromProfile(p) {
     const out = { format: DESIGN_FORMAT, name: p.name, desc: p.desc || '' };
     const rules = Object.fromEntries(Object.entries(defaultRules()).filter(([k, d]) => p.rules?.[k] != null && p.rules[k] !== d).map(([k]) => [k, p.rules[k]]));
     if (Object.keys(rules).length) out.rules = rules;
+    if (p.ordered) out.ordered = true;
     out.unitTypes = (p.unitTypes || []).map(t => ({ ...pickKeys(t, S.unitTypes[0]), vs: Object.entries(t.vs || {}).filter(([id]) => name(p.unitTypes, id)).map(([id, v]) => ({ target: name(p.unitTypes, id), ...v })) }));
     out.terrains = (p.terrains || []).filter(t => !DEFAULT_TERRAINS.some(d => d.name === t.name && same(t, d))).map(t => ({ ...pickKeys(t, S.terrains[0]), ...(t.effects?.length ? { effects: effectsOut(t.effects) } : {}) }));
     out.units = (p.units || []).map(u => {
@@ -441,6 +464,8 @@ export function designFromProfile(p) {
             mission: pickKeys(m.mission || {}, S.maps[0].mission),
             fog: { enabled: !!m.fog?.enabled, ai: m.fog?.ai !== false },
             ...(m.levels ? { levels: { ...m.levels } } : {}),
+            ...(m.free ? { free: true } : {}),
+            ...(m.reward ? { reward: { ...m.reward, items: m.reward.items.map(x => ({ item: name(p.items || [], x.item), count: x.count })).filter(x => x.item) } } : {}),
             reinforcements: (m.reinforcements || []).filter(alive).map(q => ({ ...spot(q), count: q.count, startTurn: q.startTurn, every: q.every, times: q.times })),
         };
     });
@@ -499,6 +524,8 @@ export function formatGuide() {
         '    `"specials": [{ "who": "enemy", "at": "empty", "skill": { "name": "破魔重击", "kind": "physical", "power": 250, "noCounter": true, "gauges": [{ "gauge": "MP", "value": 30 }], "cooldown": 2, "desc": "趁屏障消失全力劈下" } }]`',
         `  - who：${Object.entries(SPECIAL_WHO).map(([k, v]) => `${k}＝${v}`).join('、')}（ally 包括其他我方角色）；at：${Object.entries(SPECIAL_AT).map(([k, v]) => `${k}＝${v}`).join('、')}（gte / lte 要写 value）；after 只用于 self，是使用后变量的增减，例如怒气杀招写 -100；units 限定哪些敌人或友军能用，省略＝全部；skill 写法同单位的技能，不能写 cost。`,
         '  - 道具或技能（包括 specials 里的）写 `"gauges": [{ "gauge": "MP", "value": 50 }]` 就会增减目标的变量，技能要命中才生效；负数为减少；只对启用了它的角色有效。',
+        '- 顶层 `ordered: true`：按 maps 的先后顺序逐关挑战，通过前一关才解锁下一关；省略时可以任意选择。地图写 `free: true` 则不受限制（支线、练习关）。',
+        '- 地图的 `reward` 通过奖励：`"reward": { "xp": 200, "items": [{ "item": "道具名", "count": 1 }], "text": "王国的信任" }`。xp 给小队里开启成长的每个角色；items 引用道具名（包括自带道具）；text 是没有数值效果的奖励，获胜时告诉 LLM 写进剧情。默认只在首次通过时发放，`"repeat": true` 则每次都发放。',
         '- 单位的 `portrait` 立绘：`http(s)://` 或 `data:image/…;base64,` 图片地址，或相对于设计文件的本地图片路径（如 `images/艾琳.png`，由命令行工具内嵌进角色卡），`char`＝当前角色卡头像，`user`＝用户头像，`none`＝不显示；省略时按 `{{char}}` / `{{user}}` 别名自动使用头像。没有现成图片就省略，不要编造地址。用在状态卡、交战确认和技能特写。',
         '- 单位的 `avatar` 头像：写法同 `portrait`，用在棋子上；省略时从立绘自动截取头部，通常不用写。',
         '- 单位的 `face` 头像取景：`x` / `y` 是横向 / 纵向位置（0–100，y 越小越靠上），`zoom` 是放大倍数（1–5）。`pose` 是立绘的取景，写法相同。两者省略时会按图片内容自动取景，通常不用写。',

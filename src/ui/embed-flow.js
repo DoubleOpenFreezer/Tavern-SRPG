@@ -25,7 +25,7 @@ async function askConflict(app, owner, emb, local) {
     const lines = [
         `角色卡：${profileStats({ units: emb.units, maps: emb.maps, terrains: emb.terrains })}`,
         `本地：${profileStats(local)}`,
-        '覆盖后，本地版本里的修改和角色成长（等级、经验）会被角色卡的内容取代，无法撤销。',
+        '覆盖后，本地版本里的修改和角色成长（等级、经验）和通过记录会被角色卡的内容取代，无法撤销。',
         others.length ? `这张资料卡也绑定了：${others.join('、')}，覆盖会同时影响他们。` : '',
         battle ? '进行中的战斗保留原来的单位数值。' : '',
     ].filter(Boolean);

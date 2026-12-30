@@ -278,6 +278,9 @@ export function composeMessage(battle, events, settings, note = '', { force, bac
     if (view) lines.push('', '【叙述聚焦】', view);
     const duel = duelNote(battle, events, n, { force, background });
     if (duel) lines.push('', '【交战写法】', duel);
+    if (battle.rewardNote && events.some(e => e.type === 'result' && e.result === 'victory')) {
+        lines.push('', '【通过奖励（战后自然地写出如何得到，不要写成系统提示）】', battle.rewardNote);
+    }
     const gauges = gaugeNotes(battle);
     if (gauges.length) lines.push('', '【角色状态（上述行动结束后的情况，已经发生的技能照常成立；描写须与此相符，不要写出数值）】', ...gauges.map(s => `· ${s}`));
     if (note && note.trim()) {

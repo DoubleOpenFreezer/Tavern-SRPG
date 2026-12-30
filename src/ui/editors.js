@@ -6,6 +6,7 @@ import { GROWTH_STATS, GROWTH_FOCUS, XP_TRIGGERS, growthConfig, canJoinSquad, in
 import { TILES, TILE_REGIONS, addRegionTerrains } from '../tiles.js';
 import { gaugesFor } from '../gauges.js';
 import { portraitSection } from './portrait-editor.js';
+import { stageLabel, stageNo, lockedBy, clearOf, clearedCount, markCleared, resetCleared, setReward, rewardLines } from '../campaign.js';
 import * as ST from '../st.js';
 
 const SIDES = [['player', '我方'], ['ally', '友军'], ['enemy', '敌方']];
@@ -659,7 +660,7 @@ export function renderMapsTab(app, root) {
             m.tiles = new Array(m.w * m.h).fill(app.data.terrains[0]?.id || 'plain');
             app.data.maps.push(m); ed.mapId = m.id; app.save(); app.render();
         }, { icon: 'fa-plus' }),
-        app.data.maps.map(m => listItem(m.id === ed.mapId, () => { ed.mapId = m.id; app.render(); }, h('span', m.name), h('small.tsrpg-muted', ` ${m.w}×${m.h}`))),
+        app.data.maps.map(m => listItem(m.id === ed.mapId, () => { ed.mapId = m.id; app.render(); }, h('span', stageLabel(app.data, m)), h('small.tsrpg-muted', ` ${m.w}×${m.h}`))),
     );
     root.append(profileNote(app));
     list.setAttribute('data-scroll', 'maps-list');
@@ -780,6 +781,42 @@ function missionEditor(app, m) {
     ];
 }
 
+/** 挑战顺序、通过记录与通过奖励 */
+function campaignEditor(app, m) {
+    const p = app.data, done = () => { app.save(); app.render(); };
+    const i = p.maps.indexOf(m), lock = lockedBy(p, m), clear = clearOf(p, m), no = stageNo(p, m);
+    const move = d => () => { p.maps.splice(i, 1); p.maps.splice(i + d, 0, m); done(); };
+    const r = m.reward || { xp: 0, items: [], text: '', repeat: false };
+    const reward = change => { setReward(m, { ...r, ...change }); done(); };
+    const names = p.items.map(x => [x.id, `${x.icon} ${x.name}`]);
+    const swap = (x, next) => reward({ items: r.items.flatMap(y => y === x ? next ? [next] : [] : [y]) });
+    return [
+        h('div.tsrpg-section-title', h('i.fa-solid.fa-list-ol'), ' 挑战顺序'),
+        h('div.tsrpg-row',
+            checkbox('按顺序挑战（整张资料卡）', p.ordered, on => { if (on) p.ordered = true; else delete p.ordered; done(); }, '通过前一关才能挑战下一关'),
+            p.ordered ? checkbox('这张地图不受顺序限制', m.free, on => { if (on) m.free = true; else delete m.free; done(); }, '例如支线或练习关：随时可以挑战，也不影响后面的关卡') : null),
+        h('div.tsrpg-row',
+            button('上移', move(-1), { icon: 'fa-arrow-up', disabled: i <= 0 }), button('下移', move(1), { icon: 'fa-arrow-down', disabled: i >= p.maps.length - 1 }),
+            h('span.tsrpg-muted', !p.ordered ? '目前可以任意选择地图；开启后按地图列表的顺序逐关解锁。' : no ? `第 ${no} 关${lock ? `，通过「${lock.name}」后解锁` : ''}` : '随时可以挑战')),
+        h('div.tsrpg-row',
+            checkbox('已通过', clear, on => { markCleared(p, m.id, on); done(); }, '获胜并结束战斗后自动标记；手动勾选不会发放奖励'),
+            clear?.turn ? h('span.tsrpg-muted', `通过 ${clear.times} 次，最快 ${clear.turn} 回合`) : null,
+            clearedCount(p) ? button('重置全部通过记录', () => { if (!confirm('清除所有地图的通过记录？已经得到的经验和道具不会收回，首次通过奖励可以再次领取。')) return; resetCleared(p); done(); }, { icon: 'fa-rotate-left' }) : null),
+        h('div.tsrpg-section-title', h('i.fa-solid.fa-gift'), ' 通过奖励'),
+        h('div.tsrpg-muted', m.reward ? `${rewardLines(p, m.reward).join('、') || '（奖励的道具已删除）'}${r.repeat ? '；每次通过都发放' : '；只在首次通过时发放'}` : '还没有奖励。获胜并结束战斗时发放。'),
+        h('div.tsrpg-grid3', field('经验值', numInput(r.xp, v => reward({ xp: v }), { min: 0 }), '小队里开启成长的角色每人获得，计入各自的经验倍率')),
+        r.xp && !p.units.some(isGrowing) ? h('small.tsrpg-warn', '小队里还没有开启成长的角色，经验值不会生效。') : null,
+        r.items.map(x => h('div.tsrpg-row',
+            select(names.some(([id]) => id === x.item) ? names : [...names, [x.item, '（已删除的道具）']], x.item, v => swap(x, { ...x, item: v })),
+            '×', numInput(x.count, v => swap(x, { ...x, count: v }), { min: 1, max: 99 }),
+            button('', () => swap(x, null), { icon: 'fa-xmark', cls: 'danger', title: '移除这个道具' }))),
+        names.length ? h('div.tsrpg-row', button('添加道具', () => reward({ items: [...r.items, { item: (p.items.find(x => !r.items.some(y => y.item === x.id)) || p.items[0]).id, count: 1 }] }), { icon: 'fa-plus' }),
+            h('small.tsrpg-muted', '放进道具库存，用完为止。')) : h('small.tsrpg-muted', '还没有道具，可以先在「道具」页创建。'),
+        field('其他奖励（文字）', textInput(r.text, v => reward({ text: v }), '例如：王国的信任、一枚古老的钥匙'), '没有数值效果，获胜时和道具一起告诉 LLM 写进剧情'),
+        m.reward ? checkbox('每次通过都发放', r.repeat, on => reward({ repeat: on }), '不勾选时只有首次通过发放') : null,
+    ];
+}
+
 function mapForm(app, m) {
     const s = app.settings, ed = app.ed;
     const set = (k, rerender = false) => v => { m[k] = v; app.save(); if (rerender) app.render(); };
@@ -859,7 +896,7 @@ function mapForm(app, m) {
             }, { icon: 'fa-copy' }),
             button('删除', () => {
                 if (!confirm(`删除地图「${m.name}」？`)) return;
-                app.data.maps.splice(app.data.maps.indexOf(m), 1); app.save(); app.render();
+                app.data.maps.splice(app.data.maps.indexOf(m), 1); markCleared(app.data, m.id, false); app.save(); app.render();
             }, { icon: 'fa-trash', cls: 'danger' })),
         h('div.tsrpg-section-title', h('i.fa-solid.fa-id-card'), ' 基本信息'),
         h('div.tsrpg-grid3',
@@ -868,6 +905,7 @@ function mapForm(app, m) {
                 button('应用', () => { resizeMap(m, +sizeW.value, +sizeH.value, ed.brush); app.save(); app.render(); }, { icon: 'fa-check' }))),
         ),
         field('地图描述（会告诉 LLM）', textArea(m.desc, set('desc'), 2, '例如：一条河流将平原一分为二……')),
+        campaignEditor(app, m),
         h('div.tsrpg-section-title', h('i.fa-solid.fa-chess-board'), ' 地形与单位'),
         h('div.tsrpg-row.tsrpg-toolbar',
             toolBtn('paint', '画地形', 'fa-paintbrush'),

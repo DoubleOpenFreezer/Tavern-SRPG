@@ -67,6 +67,7 @@ function cardSection(app, owner) {
         try {
             p.updatedAt = Date.now();
             const data = await shareable(p);
+            delete data.profile.cleared; // 自己的通过记录不带给别人
             await ST.writeCardExtension(owner.characterId, data);
             markEmbed(app, owner.key, data.profile);
             s.bindings[owner.key] = p.id;

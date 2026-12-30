@@ -14,6 +14,7 @@ import { inSquad, syncGrowth, awardGrowth, growthOf, growthReport, reportLine, c
 import { itemLeft, itemTiles, itemArea, itemAffected, itemDamage, itemSummary, itemIntoFog, useItem, battleItems, rollDrops, settleItems, commitItems } from '../items.js';
 import { gaugeBuffText, buffSummary, syncGauges, applyGauges, gainSummary, gaugeWord, gaugeNotice, shownSkills, specialWhen, itemGaugeLabels, itemGaugeChanges } from '../gauges.js';
 import { campPanel } from './camp.js';
+import { stageLabel, lockedBy, nextMap, clearOf, clearedCount, rewardFor, rewardLines, rewardNote, clearReport, commitClear } from '../campaign.js';
 import { recordCheckpoint, rewindBattle, checkpointTitle, onLine } from '../history.js';
 
 /** 战场上的地形；旧版本开始的战斗没有地块图，从资料卡里的同一地形借用 */
@@ -81,7 +82,7 @@ function renderSetup(app, root) {
         root.append(h('div.tsrpg-empty', `资料卡「${app.data.name}」还没有地图。请先在「地图」页创建地图并放置单位，或在「资料卡」页切换资料卡。`));
         return;
     }
-    if (!app.data.maps.some(m => m.id === ui.setupMap)) ui.setupMap = app.data.maps[0].id;
+    if (!app.data.maps.some(m => m.id === ui.setupMap)) ui.setupMap = nextMap(app.data).id;
     const map = app.data.maps.find(m => m.id === ui.setupMap);
     const terr = id => app.data.terrains.find(t => t.id === id) || { name: id, color: '#999' };
     const unitDefs = new Map(app.data.units.map(u => [u.id, u]));
@@ -89,6 +90,11 @@ function renderSetup(app, root) {
     const all = placed.map(p => ({ ...unitDefs.get(p.unitId), x: p.x, y: p.y, badge: mapLevel(map.levels, unitDefs.get(p.unitId), p.level) }));
     const counts = side => all.filter(u => u.side === side && u.kind !== 'object').length;
     const problems = E.validateMission(map, app.data.units);
+    const lock = lockedBy(app.data, map), clear = clearOf(app.data, map), reward = rewardLines(app.data, rewardFor(app.data, map));
+    if (lock) problems.unshift(`还没有解锁：需要先通过「${lock.name}」`);
+    const progress = app.data.ordered || clearedCount(app.data) ? `已通过 ${clearedCount(app.data)}/${app.data.maps.length}` : '';
+    const clearText = clear ? `✓ 已通过${clear.times > 1 ? ` ${clear.times} 次` : ''}${clear.turn ? `，最快 ${clear.turn} 回合` : ''}` : '';
+    const rewardText = reward.length ? `${clear ? '再次通过' : '通过'}奖励：${reward.join('、')}` : clear && map.reward ? '通过奖励已领取' : '';
     // 用一个临时战场生成任务说明与增援预告
     const preview = E.createBattle(map, app.data.units, app.data.terrains, app.data.unitTypes);
     // 战争迷雾：开战前只显示我方视野内的敌人
@@ -99,9 +105,10 @@ function renderSetup(app, root) {
     if (s.ui.layout === 'compact') {
         add(root,
             h('div.tsrpg-row',
-                select(app.data.maps.map(m => [m.id, m.name]), map.id, v => { ui.setupMap = v; app.render(); }),
+                select(app.data.maps.map(m => [m.id, stageLabel(app.data, m)]), map.id, v => { ui.setupMap = v; app.render(); }),
                 button('开始战斗', () => startBattle(app, map), { icon: 'fa-flag', cls: 'primary', disabled: problems.length > 0 })),
             problems.map(p => h('div.tsrpg-warn', p)),
+            clearText || rewardText ? h('div.tsrpg-muted', [clearText, rewardText].filter(Boolean).join('　')) : null,
             h('div.tsrpg-board-wrap', renderBoard({ w: map.w, h: map.h, tiles: map.tiles, terrain: terr, units, marks, cell: Math.min(48, app.cellFor(map.w)) })),
             campPanel(app),
         );
@@ -113,9 +120,12 @@ function renderSetup(app, root) {
             h('a.tsrpg-link', { onclick: () => app.setTab('profiles') }, '切换 / 绑定')),
         h('div.tsrpg-row',
             h('b', '选择地图：'),
-            select(app.data.maps.map(m => [m.id, `${m.name}（${m.w}×${m.h}）· ${E.MISSION_NAMES[m.mission?.type || 'annihilate']}`]), map.id, v => { ui.setupMap = v; app.render(); }),
+            select(app.data.maps.map(m => [m.id, `${stageLabel(app.data, m)}（${m.w}×${m.h}）· ${E.MISSION_NAMES[m.mission?.type || 'annihilate']}`]), map.id, v => { ui.setupMap = v; app.render(); }),
             button('开始战斗', () => startBattle(app, map), { icon: 'fa-flag', cls: 'primary', disabled: problems.length > 0 }),
+            progress ? h('span.tsrpg-muted', progress) : null,
         ),
+        clearText ? h('div.tsrpg-cleared', clearText) : null,
+        rewardText ? h('div', h('i.fa-solid.fa-gift'), ` ${rewardText}`) : null,
         h('div.tsrpg-mission', h('i.fa-solid.fa-bullseye'), ' ', missionText(preview)),
         preview.fog.enabled ? h('div.tsrpg-muted', h('i.fa-solid.fa-smog'), ` 战争迷雾：只能看到我方视野内的敌人${preview.fog.ai ? '，敌人同样只知道看得见的我方单位' : '，敌人知道我方所有单位的位置'}。`) : null,
         upcomingWaves(preview) ? h('div.tsrpg-muted', h('i.fa-solid.fa-people-group'), ` 增援：${upcomingWaves(preview)}`) : null,
@@ -139,6 +149,7 @@ export function startBattle(app, map) {
     b.dropSeed = Math.random().toString(36).slice(2);
     syncGrowth(b, app.data.units);
     syncGauges(b, app.data);
+    if (rewardNote(app.data, map)) b.rewardNote = rewardNote(app.data, map);
     b.pending.push({ type: 'mission', turn: 1, text: missionText(b) });
     b.pending.push({ type: 'phase', turn: 1, phase: 'player' });
     recordCheckpoint(b, { chat: ST.chatLength(), kind: 'start' });
@@ -707,12 +718,15 @@ function xpBar(st) {
 /** 战斗分出胜负后的成长结算：点击后确认并写入资料卡 */
 function growthPanel(app, b) {
     const report = b.result ? growthReport(b, app.data.units) : [];
-    if (!report.length) return null;
+    const clear = clearReport(app.data, b);
+    if (!report.length && !clear) return null;
     return h('div.tsrpg-side-card',
-        h('div.tsrpg-section-title', h('i.fa-solid.fa-arrow-trend-up'), ' 本场成长'),
-        h('ul.tsrpg-growth-lines', report.map(r => h('li', reportLine(r)))),
-        h('div.tsrpg-row', button('结算成长并结束战斗', () => endBattle(app), { icon: 'fa-flag-checkered', cls: 'primary', disabled: !!app.bs.busy })),
-        h('small.tsrpg-muted', '结束战斗时才写入资料卡；在那之前撤销或回溯，经验也会一并恢复。'));
+        clear ? [h('div.tsrpg-section-title', h('i.fa-solid.fa-flag-checkered'), ` 通过「${clear.map.name}」`),
+            clear.lines.length ? h('ul.tsrpg-growth-lines', clear.lines.map(l => h('li', l))) : null] : null,
+        report.length ? [h('div.tsrpg-section-title', h('i.fa-solid.fa-arrow-trend-up'), ' 本场成长'),
+            h('ul.tsrpg-growth-lines', report.map(r => h('li', reportLine(r))))] : null,
+        h('div.tsrpg-row', button(report.length ? '结算成长并结束战斗' : '结算并结束战斗', () => endBattle(app), { icon: 'fa-flag-checkered', cls: 'primary', disabled: !!app.bs.busy })),
+        h('small.tsrpg-muted', '结束战斗时才写入资料卡；在那之前撤销或回溯，经验、奖励和通过记录也会一并恢复。'));
 }
 
 function statGrid(u, rules, b = null) {
@@ -1874,6 +1888,7 @@ function endBattle(app) {
     let keepGrowth = report.length > 0 && !!battle.result;
     const keepBox = report.length ? h('input', { type: 'checkbox', checked: keepGrowth, onchange: e => { keepGrowth = e.target.checked; } }) : null;
     const items = itemsOf(app, battle), settled = settleItems(items, battle);
+    const clear = clearReport(app.data, battle);
     const itemLine = (label, key) => settled.some(r => r[key]) ? h('p.tsrpg-muted', `${label}：${settled.filter(r => r[key]).map(r => `${r.item.name}×${r[key]}`).join('、')}`) : null;
     const cancel = button('继续战斗', dismiss, { cls: 'primary' });
     const confirmEnd = button('确认结束战斗', () => {
@@ -1885,6 +1900,11 @@ function endBattle(app) {
         if (keepGrowth && commitGrowth(app.data, battle)) {
             app.save?.();
             toast('success', `成长已写入资料卡：${report.map(reportLine).join('；')}`);
+        }
+        const passed = commitClear(app.data, battle);
+        if (passed) {
+            app.save?.();
+            toast('success', `通过「${passed.map.name}」${passed.got.length ? `，获得奖励：${passed.got.join('；')}` : ''}`);
         }
         app.bs = newBattleUi();
         app.updateInjection();
@@ -1906,6 +1926,7 @@ function endBattle(app) {
         keepBox ? h('div.tsrpg-growth-settle',
             h('label.tsrpg-check', keepBox, h('span', '把本场获得的经验与升级写入资料卡')),
             h('ul.tsrpg-growth-lines', report.map(r => h('li', reportLine(r))))) : null,
+        clear ? h('p', `✓ 记录为已通过${clear.lines.length ? `，获得奖励：${clear.lines.join('、')}` : clear.map.reward ? '（奖励之前已经领取）' : ''}`) : null,
         itemLine('扣除用掉的道具', 'used'), itemLine('带走敌人掉落的道具', 'kept'), itemLine('没有取得胜利，不会带走掉落的道具', 'lost'),
         h('div.tsrpg-row.tsrpg-end-battle-buttons', cancel, confirmEnd)));
     app.endBattleDialog = overlay;
