@@ -1,7 +1,8 @@
 import { getBattle } from '../st.js';
+import { portraitImg } from './dom.js';
 
 /** 结算事件的可视化回放；只修改显示副本，不重新掷骰或写回战斗。 */
-export function* actionFrames(before, after, events) {
+export function* actionFrames(before, after, events, { cutin } = {}) {
     const state = structuredClone(before);
     const unit = uid => state.units.find(u => u.uid === uid);
     const effect = (u, cls, text = '', extra = {}) => u ? { uid: u.uid, x: u.x, y: u.y, cls, text, ...extra } : null;
@@ -88,7 +89,9 @@ export function* actionFrames(before, after, events) {
                 break;
             case 'skill': {
                 if (e.skill.kind !== 'support' || e.skill.target === 'enemy') reveal(actor, ...e.results.filter(r => (r.target.side === 'enemy') !== (e.actor.side === 'enemy')).map(r => unit(r.target.uid)));
-                yield frame(`${e.actor.name} 使用 ${e.skill.name}`, [effect(actor, 'm-acting')], e.area || []);
+                // 有立绘的单位施放技能时插入特写，多停留一会儿
+                const cast = frame(`${e.actor.name} 使用 ${e.skill.name}`, [effect(actor, 'm-acting')], e.area || []);
+                yield cutin?.(e.actor.uid) ? { ...cast, cutin: { uid: e.actor.uid, text: e.skill.name }, duration: 4 } : cast;
                 if (e.teleport && actor) {
                     actor.x = e.teleport.to.x; actor.y = e.teleport.to.y;
                     yield frame(`${e.actor.name} 传送`, [effect(actor, 'm-acting')]);
@@ -159,7 +162,8 @@ export async function playBattleEvents(app, battle, before, events) {
     if (app.settings.ui.animate === false || !events.length) return;
     ui.skipPlayback = false;
     try {
-        for (const frame of actionFrames(before, battle, events)) {
+        const cutin = uid => app.settings.ui.cutin !== false && !!portraitImg(battle.units.find(u => u.uid === uid) || {});
+        for (const frame of actionFrames(before, battle, events, { cutin })) {
             if (getBattle() !== battle || app.bs !== ui || ui.skipPlayback || app.settings.ui.animate === false || app.isOpen === false) break;
             ui.busy = frame.label;
             ui.playback = { ...frame, source: battle };

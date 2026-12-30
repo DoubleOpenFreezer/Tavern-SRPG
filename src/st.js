@@ -477,3 +477,40 @@ export async function confirmPopup(html, text) {
     }
     return window.confirm(text);
 }
+
+// ---------------------------------------------------------------- 头像与图片
+
+let personaModule = null;
+/** 载入用户头像模块；之后可同步读取当前头像 */
+export async function loadPersona() {
+    personaModule ||= await import('/scripts/personas.js').catch(() => import('../../../../personas.js')).catch(() => null);
+    return personaModule;
+}
+
+/** 当前聊天中用户与角色的头像文件名 */
+export function chatAvatars() {
+    return { user: personaModule?.user_avatar || '', char: currentOwner()?.character?.avatar || '' };
+}
+
+/** 当前群组（或单人聊天）里的角色 [头像文件名, 名字] */
+export function chatCharacters() {
+    const c = ctx();
+    const owner = currentOwner();
+    if (owner?.kind === 'char') return [[owner.character.avatar, owner.name]];
+    const g = (c.groups || []).find(x => String(x.id) === String(c.groupId));
+    return (g?.members || []).map(m => (c.characters || []).find(ch => ch.avatar === m)).filter(Boolean).map(ch => [ch.avatar, ch.name]);
+}
+
+/** 上传到 SillyTavern 的用户图片目录，返回站内地址 */
+export async function uploadImage(base64, format, folder, filename) {
+    const c = ctx();
+    if (typeof c.getRequestHeaders !== 'function') throw new Error('当前 SillyTavern 版本不支持上传图片');
+    const res = await fetch('/api/images/upload', {
+        method: 'POST', headers: c.getRequestHeaders(),
+        body: JSON.stringify({ image: base64, format, ch_name: folder, filename }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const { path } = await res.json();
+    if (!path) throw new Error('没有返回图片地址');
+    return `/${String(path).replace(/\\/g, '/').replace(/^\//, '')}`;
+}

@@ -28,6 +28,8 @@ export function makeUnit(over = {}) {
         side: 'player',
         icon: '',
         color: '',
+        portrait: '', // 立绘，见 portraits.js
+        face: null, // 头像取景 { x, y, zoom }；null＝默认
         hp: 20, atk: 8, matk: 4, def: 4, mdef: 3, agi: 5, mov: 5,
         tough: 2, // 韧性：每次防御或反击消耗 1 点，耗尽后只能承受伤害；己方阶段开始时回满
         vision: 4, // 视野（格）：战争迷雾中能看到多远；建筑默认 0
@@ -383,6 +385,8 @@ export function defaultSettings() {
             fabPos: { right: 20, bottom: 140 },
             cell: 48, // 格子大小上限（会根据面板大小自动缩小）
             tiles: true, // 棋盘使用像素地块
+            faces: true, // 棋子显示头像
+            cutin: true, // 释放技能时显示立绘特写
             animate: true,
             actionDelay: 260,
             confirmDefense: true,

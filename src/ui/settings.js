@@ -11,6 +11,7 @@ import { LENGTHS } from '../scene.js';
 import { allPayload, profilesFromPayload, addProfiles, GLOBAL_KEYS } from '../profiles.js';
 import { normalizeProfile } from '../st.js';
 import { downloadJson, pickJson, today } from './files.js';
+import { inlineImages, adoptImages } from './images.js';
 
 
 /** 单位资料：资料卡里的单位像世界书条目一样提供给聊天 AI */
@@ -170,10 +171,12 @@ export function renderSettingsTab(app, root) {
 
         h('div.tsrpg-section-title', h('i.fa-solid.fa-display'), ' ', '界面'),
         h('div.tsrpg-grid4',
-            field('面板位置', select([['float', '完整窗口'], ['compact', '战斗小窗（地图和操作）']], s.ui.layout, v => app.setLayout(v))),
+            field('面板位置', select([['float', '完整窗口'], ['compact', '战斗小窗（地图、角色状态和操作）']], s.ui.layout, v => app.setLayout(v))),
             field('格子大小上限（像素）', numInput(s.ui.cell, on(s.ui, 'cell', () => app.render()), { min: 18, max: 80 }), '棋盘会按面板的宽度和高度自动缩放，最大不超过此值'),
             h('div', checkbox('显示悬浮按钮', s.ui.fab, on(s.ui, 'fab', () => app.placeFab())), h('small.tsrpg-muted', '可拖动；关闭后从魔杖菜单或 /srpg 打开')),
             checkbox('使用像素地块图', s.ui.tiles !== false, on(s.ui, 'tiles', () => app.render()), '关闭后格子只显示颜色和符号'),
+            checkbox('棋子显示头像', s.ui.faces !== false, on(s.ui, 'faces', () => app.render()), '单位设置了立绘时，棋子显示裁剪后的头像；关闭后显示文字'),
+            checkbox('释放技能时显示立绘特写', s.ui.cutin !== false, on(s.ui, 'cutin'), '需要单位有立绘，并开启「显示移动和攻击过程」'),
             checkbox('显示移动和攻击过程', s.ui.animate !== false, on(s.ui, 'animate')),
             checkbox('受攻击时手动选择反击 / 防御', s.ui.confirmDefense !== false, on(s.ui, 'confirmDefense'), '关闭时自动选择可用的反击，否则防御'),
             field('过程速度（毫秒）', numInput(s.ui.actionDelay ?? 260, on(s.ui, 'actionDelay'), { min: 80, max: 1000, step: 20 }), '越小越快；战斗中也可以跳过过程'),
@@ -182,7 +185,12 @@ export function renderSettingsTab(app, root) {
         h('div.tsrpg-section-title', h('i.fa-solid.fa-file-export'), ' ', '导入 / 导出'),
         h('div.tsrpg-muted', '这里导出 / 导入的是全部资料卡和全局设置。单张资料卡请在「资料卡」页导出。'),
         h('div.tsrpg-row',
-            button('导出全部', () => downloadJson(`tavern-srpg-all-${today()}.json`, allPayload(s)), { icon: 'fa-file-export' }),
+            button('导出全部', async () => {
+                const data = allPayload(s);
+                const failed = await inlineImages(data.profiles);
+                if (failed.length) toast('warning', `这些单位的立绘文件读取失败，没有带上：${failed.join('、')}`);
+                downloadJson(`tavern-srpg-all-${today()}.json`, data);
+            }, { icon: 'fa-file-export' }),
             button('导入', () => importAll(app), { icon: 'fa-file-import' }),
             button('恢复默认设置', () => {
                 if (!confirm('把描写、发送、LLM、界面等全局设置恢复为默认值？资料卡（单位、地形、地图、战斗规则）不受影响。')) return;
@@ -209,6 +217,7 @@ async function importAll(app) {
             globals = true;
         }
         app.save(); app.applyLayout(); app.updateInjection(); app.render();
+        adoptImages(added).then(changed => { if (changed) { app.save(); app.render(); } });
         toast('success', `已导入 ${added.length} 张资料卡${globals ? '和全局设置' : ''}`);
     } catch (err) {
         if (err?.message !== 'cancelled') toast('error', `导入失败：${err.message || err}`);

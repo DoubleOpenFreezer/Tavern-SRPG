@@ -1992,7 +1992,8 @@ export function createBattle(map, unitDefs, terrainDefs, unitTypes = []) {
         .filter(w => defs.has(w.unitId))
         .map(w => ({ ...structuredClone(w), side: defs.get(w.unitId).side }));
     const unitDefs2 = {};
-    reinforcements.forEach(w => { unitDefs2[w.unitId] = structuredClone(defs.get(w.unitId)); });
+    // 立绘始终从资料卡读取，不随战场存档复制
+    reinforcements.forEach(w => { const { portrait, face, ...def } = defs.get(w.unitId); unitDefs2[w.unitId] = structuredClone(def); });
     const b = {
         active: true,
         mapId: map.id,

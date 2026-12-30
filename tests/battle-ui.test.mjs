@@ -4,6 +4,7 @@ import { defaultSettings, META_KEY, makeUnit, makeMap, makeSkill } from '../src/
 import { newBattleUi, renderBattleTab } from '../src/ui/battle.js';
 import * as E from '../src/engine.js';
 import { formatEvent } from '../src/narrator.js';
+import { usePortraits } from '../src/ui/dom.js';
 import { renderProfilesTab } from '../src/ui/profiles-tab.js';
 
 // Minimal DOM for exercising the real battle renderer and its event handlers.
@@ -805,4 +806,46 @@ test('在我方回合打赢时立即描写，且只发送一次', async t => {
         assert.match(sent[0], /兽人被击败/);
         assert.match(sent[0], /分出胜负/);
     }
+});
+
+test('小窗：角色条可选择单位，状态卡显示状态与技能，悬停临时切换', t => {
+    const { app, root, context, click } = setup(t);
+    app.settings.ui.layout = 'compact';
+    app.render(); click('开始战斗');
+    const b = context.chatMetadata[META_KEY];
+    const slot = () => find(root, n => n.classes.has('tsrpg-unit-slot'));
+    assert.match(slot().textContent, /歼灭战/, '未选中时显示任务');
+    const [hero] = b.units, foe = b.units.find(u => u.side === 'enemy');
+    foe.statuses.push({ type: 'poison', value: 10, turns: 2 });
+    app.render();
+    const chips = [];
+    find(root, n => { if (n.classes.has('tsrpg-roster-chip')) chips.push(n); return false; });
+    assert.equal(chips.length, b.units.length);
+    chips[0].listeners.click();
+    assert.equal(app.bs.sel, hero.uid);
+    assert.equal(app.bs.mode, 'move');
+    assert.match(slot().textContent, /骑士.*HP 32\/32.*韧性.*冲锋/);
+    app.bs.showUnit(foe);
+    assert.match(slot().textContent, /哥布林A.*中毒10% · 2回合/);
+    app.bs.showUnit(null);
+    assert.match(slot().textContent, /骑士/);
+});
+
+test('立绘：棋子、状态卡和交战确认显示图片；关闭头像后棋子只显示文字', t => {
+    const { app, root, context, click } = setup(t);
+    const show = faces => usePortraits(u => (u.defId || u.id) === 'unit_sample_knight' ? { url: 'https://example.com/a.png', face: { x: 50, y: 12, zoom: 1 } } : null, faces);
+    show(true);
+    t.after(() => usePortraits(() => null));
+    app.settings.ui.layout = 'compact';
+    app.render(); click('开始战斗');
+    const b = context.chatMetadata[META_KEY], [hero] = b.units, foe = b.units.find(u => u.side === 'enemy');
+    assert.ok(find(root, n => n.classes.has('tsrpg-face')));
+    foe.x = hero.x + 1; foe.y = hero.y;
+    app.bs.sel = hero.uid; app.render();
+    const img = find(find(root, n => n.classes.has('tsrpg-unit-slot')), n => n.tag === 'img');
+    assert.equal(img.src, 'https://example.com/a.png');
+    app.bs.engagement = { unitId: hero.uid, targetId: foe.uid }; app.render();
+    assert.ok(find(root, n => n.classes.has('tsrpg-versus')));
+    show(false); app.render();
+    assert.equal(find(root, n => n.classes.has('tsrpg-face')), undefined);
 });

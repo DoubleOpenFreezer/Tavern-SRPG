@@ -139,6 +139,26 @@ export function contrast(hex) {
 
 const SIDE_COLORS = { player: '#2f6fd6', enemy: '#c62828', ally: '#2e9d4a' };
 
+let portraitFor = () => null, facesOn = true;
+/** 设置立绘来源：单位 → { url, face } 或 null；faces＝棋子上是否显示头像 */
+export function usePortraits(fn, faces = true) { portraitFor = fn; facesOn = faces; }
+
+/** 单位立绘（按取景裁剪）；没有立绘或加载失败时返回 / 变成空 */
+export function portraitImg(u, cls = 'tsrpg-portrait', onfail) {
+    const p = portraitFor(u);
+    if (!p?.url) return null;
+    const box = h(`div.${cls}`);
+    const img = h('img', { alt: '', draggable: 'false', decoding: 'sync', onerror: () => { box.remove(); onfail?.(); } });
+    setFace(img, p.face);
+    img.src = p.url;
+    box.append(img);
+    return box;
+}
+
+export function setFace(img, { x, y, zoom }) {
+    Object.assign(img.style, { objectPosition: `${x}% ${y}%`, transformOrigin: `${x}% ${y}%`, transform: zoom === 1 ? '' : `scale(${zoom})` });
+}
+
 let tilesOn = true;
 /** 是否用像素地块（关闭时用颜色＋符号） */
 export function useTiles(on) { tilesOn = on; }
@@ -182,6 +202,7 @@ export const terrainSwatch = t => paintTerrain(h('span.tsrpg-swatch'), t, 0, 0, 
  * @param {(x:number,y:number,e:MouseEvent)=>void} [o.onCell]
  * @param {(x:number,y:number,e:MouseEvent)=>void} [o.onHover]
  * @param {(x:number,y:number,e:MouseEvent)=>void} [o.onContext]
+ * @param {()=>void} [o.onLeave] 鼠标离开棋盘
  * @param {string} [o.selected] 选中单位 uid
  * @param {Map<string,number>} [o.preview] 预计 HP（uid -> 结算后 HP），在棋子血条上闪烁显示损失
  */
@@ -232,6 +253,7 @@ export function renderBoard(o) {
     if (o.onHover) grid.addEventListener('mouseover', e => {
         const p = pick(e); if (p) o.onHover(p[0], p[1], e);
     });
+    if (o.onLeave) grid.addEventListener('mouseleave', () => o.onLeave());
     if (o.onContext) grid.addEventListener('contextmenu', e => {
         const p = pick(e); if (p) { e.preventDefault(); o.onContext(p[0], p[1], e); }
     });
@@ -266,7 +288,7 @@ export function renderToken(u, selected = false, fx = {}) {
         'data-uid': u.uid || '',
         style: { background: color, color: contrast(color) },
         title: u.name + (u.maxHp ? ` HP ${u.hp}/${u.maxHp}${tempHp(u) && u.hp > 0 ? ` + 临时HP ${tempHp(u)}` : ''}` : ''),
-    }, h('span.tsrpg-token-icon', u.icon || (u.name || '?').slice(0, 1)));
+    }, h('span.tsrpg-token-icon', u.icon || (u.name || '?').slice(0, 1)), facesOn ? portraitImg(u, 'tsrpg-face') : null);
     if (u.maxHp) {
         const bar = h('div.tsrpg-hpbar', h('div.fill', { style: { width: hpPct(u, u.hp) } }), ...tempSegments(u));
         const from = fx.drainFrom;

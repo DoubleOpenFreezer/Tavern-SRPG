@@ -7,11 +7,26 @@ import {
 import { isDesign, buildFromDesign } from '../creator.js';
 import * as ST from '../st.js';
 import { downloadJson, pickJson, today } from './files.js';
+import { inlineImages, adoptImages } from './images.js';
+import { comparablePortrait } from '../portraits.js';
 
 /** 比较两张资料卡的内容（忽略 id 与时间） */
 function sameContent(a, b) {
-    const pick = p => JSON.stringify([p.name, p.desc, ...PROFILE_KEYS.map(k => p[k])]);
+    const pick = p => JSON.stringify([p.name, p.desc, ...PROFILE_KEYS.map(k => k === 'units' ? (p.units || []).map(({ portrait, face, ...u }) => [u, comparablePortrait(portrait), face || null]) : p[k])]);
     return pick(a) === pick(b);
+}
+
+/** 打包成可以分享的内容：本机图片改为内嵌 */
+async function shareable(p) {
+    const data = profilePayload(p);
+    const failed = await inlineImages([data.profile]);
+    if (failed.length) toast('warning', `这些单位的立绘文件读取失败，没有带上：${failed.join('、')}`);
+    return data;
+}
+
+/** 导入后在后台把内嵌的立绘存成本机文件 */
+function storeImported(app, profiles) {
+    adoptImages(profiles).then(changed => { if (changed) { app.save(); app.render(); } });
 }
 
 export function renderProfilesTab(app, root) {
@@ -62,7 +77,7 @@ function cardSection(app, owner) {
         if (emb && emb.id !== p.id && !confirm(`角色卡里已经有资料卡「${emb.name}」，要用「${p.name}」替换吗？`)) return;
         try {
             p.updatedAt = Date.now();
-            await ST.writeCardExtension(owner.characterId, profilePayload(p));
+            await ST.writeCardExtension(owner.characterId, await shareable(p));
             s.bindings[owner.key] = p.id;
             app.save();
             await app.syncProfileWithChat();
@@ -77,6 +92,7 @@ function cardSection(app, owner) {
         const [added] = addProfiles(s, [emb], { replace, normalize: ST.normalizeProfile });
         s.bindings[owner.key] = added.id;
         app.save();
+        storeImported(app, [added]);
         app.switchProfile(added.id, { quiet: true });
         app.syncProfileWithChat();
         toast('success', `已导入资料卡「${added.name}」`);
@@ -125,6 +141,7 @@ function listSection(app) {
                     if (design?.errors.length && !confirm(`这份设计有 ${design.errors.length} 处问题，出错的部分会被忽略或修正，仍要导入吗？\n\n${design.errors.slice(0, 12).join('\n')}${design.errors.length > 12 ? '\n…' : ''}`)) return;
                     const added = addProfiles(s, design ? [design.profile] : profilesFromPayload(data), { normalize: ST.normalizeProfile });
                     app.save();
+                    storeImported(app, added);
                     toast('success', `已导入 ${added.map(p => `「${p.name}」`).join('')}`);
                     app.render();
                 } catch (err) {
@@ -161,7 +178,7 @@ function profileItem(app, p) {
                 toast('success', `已复制为「${copy.name}」`);
                 app.render();
             }, { icon: 'fa-copy', title: '复制' }),
-            button('', () => downloadJson(`srpg-${p.name}-${today()}.json`, profilePayload(p)), { icon: 'fa-file-export', title: '导出这张资料卡' }),
+            button('', async () => downloadJson(`srpg-${p.name}-${today()}.json`, await shareable(p)), { icon: 'fa-file-export', title: '导出这张资料卡' }),
             button('', () => {
                 if (!confirm(`删除资料卡「${p.name}」？其中的单位、地形、地图都会被删除${owners.length ? `，并解除与 ${owners.join('、')} 的绑定` : ''}。`)) return;
                 try {
