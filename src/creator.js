@@ -2,11 +2,11 @@
 // 校验与转换复用 AI 设计助手（designer.js）；这里额外检查拼写错误的字段、无效取值和被修正的数值，因为写卡的 agent 需要明确的反馈，而不是默默兜底。
 import { STAT_SCALE, upgradeDesignStats } from './scale.js';
 import { makeProfile, defaultRules, defaultItems, makeItem, DEFAULT_TERRAINS } from './defaults.js';
-import { SCHEMA, designRules, existingContent, normalizeDesign, growthFrom, applyDesign, designItems, arr, str } from './designer.js';
+import { skillFrom, SCHEMA, designRules, existingContent, normalizeDesign, growthFrom, applyDesign, designItems, arr, str } from './designer.js';
 import { enterCost } from './engine.js';
 import { growthConfig, XP_TRIGGERS, GROWTH_FOCUS, GROWTH_STATS, canSetLevel } from './growth.js';
 import { ITEM_EFFECTS, ITEM_WHEN, ITEM_TARGETS, ITEM_AFFECTS, DROP_FROM, normalizeItem } from './items.js';
-import { GAUGE_START, GAUGE_TRIGGERS, GAUGE_LEVELS, normalizeGauge, canUseGauge } from './gauges.js';
+import { GAUGE_START, GAUGE_TRIGGERS, GAUGE_LEVELS, normalizeGauge, canUseGauge, SPECIAL_WHO, SPECIAL_AT } from './gauges.js';
 import { TILES, terrainFromTile } from './tiles.js';
 import { isImageUrl, isLocalImage, faceOf, cleanFrame, DEFAULT_FACE } from './portraits.js';
 
@@ -41,8 +41,9 @@ export const CREATOR_SCHEMA = (() => {
             triggers: Object.fromEntries(Object.entries(XP_TRIGGERS).map(([k, d]) => [k, d.xp])),
         },
     });
+    const special = { who: Object.keys(SPECIAL_WHO).join('|'), at: Object.keys(SPECIAL_AT).join('|'), value: 50, after: 0, units: ['单位名'], skill: structuredClone(s.units[0].skills[0]) };
     s.units[0].skills[0].cost = { gauge: '变量名', amount: 100 };
-    return { format: DESIGN_FORMAT, name: '资料卡名', desc: '一句话简介', rules: RULE_SCHEMA, ...s, items: [ITEM_SCHEMA], gauges: [GAUGE_SCHEMA] };
+    return { format: DESIGN_FORMAT, name: '资料卡名', desc: '一句话简介', rules: RULE_SCHEMA, ...s, items: [ITEM_SCHEMA], gauges: [{ ...GAUGE_SCHEMA, specials: [special] }] };
 })();
 
 export const isDesign = data => !!data && typeof data === 'object' && data.format === DESIGN_FORMAT;
@@ -170,6 +171,26 @@ function buildItems(raw, errors, profile) {
     });
 }
 
+/** 变量的特殊行动；技能写法同 units[].skills */
+function specialsFrom(r, at, unit, errors) {
+    return arr(r.specials).map((s, i) => {
+        const where = `${at}.specials[${str(s?.skill?.name) || i}]`, warnings = [];
+        const support = s?.skill?.kind === 'support' && !arr(s.skill.effects).length;
+        if (support && !s.after) { errors.push(`${where} 没有任何效果（写 skill.effects，或用 after 改变变量）`); return null; }
+        // 只改变变量的支援可以没有效果：借一个占位效果通过技能检查，再去掉
+        const skill = skillFrom(support ? { ...s.skill, effects: [{ type: 'cleanse' }] } : s?.skill, { name: `${str(r.name)}的特殊行动` }, warnings);
+        errors.push(...warnings);
+        if (!skill) { if (!warnings.length) errors.push(`${where}.skill 缺少 name`); return null; }
+        if (support) skill.effects = [];
+        lintChanged(s.skill, skill, `${where}.skill`, errors);
+        const max = Number(r.max ?? 100);
+        if (['gte', 'lte'].includes(s.at) && !(s.value >= 0 && s.value <= max)) errors.push(`${where}.value 应在 0–${max} 之间`);
+        const units = arr(s.units).map(n => { const u = unit(n); if (!u) errors.push(`${where}.units 里的单位「${str(n)}」不存在`); return u?.id; }).filter(Boolean);
+        const id = hashId('sp', `${str(r.name)}/${i}/${skill.name}`);
+        return { who: s.who, at: s.at, value: s.value, after: s.after, units, id, skill: { ...skill, id } };
+    }).filter(Boolean);
+}
+
 /** 自定义变量，以及技能对它们的消耗（直接写到 profile 的技能上） */
 function buildGauges(raw, errors, profile) {
     const unit = n => profile.units.find(u => u.name === str(n));
@@ -182,7 +203,7 @@ function buildGauges(raw, errors, profile) {
             else return u.id;
             return null;
         }).filter(Boolean);
-        const g = normalizeGauge({ ...structuredClone(r), id: hashId('gauge', str(r.name)), units });
+        const g = normalizeGauge({ ...structuredClone(r), id: hashId('gauge', str(r.name)), units, specials: specialsFrom(r, at, unit, errors) });
         lintChanged(r, g, at, errors);
         lintChanged(r.gains, g.gains, `${at}.gains`, errors);
         return g;
@@ -403,6 +424,8 @@ export function designFromProfile(p) {
     if (p.gauges?.length) out.gauges = p.gauges.map(g => ({
         ...pickKeys(g, GAUGE_SCHEMA), ...(g.levels ? { levels: g.levels } : {}), gains: Object.fromEntries(Object.entries(g.gains).filter(([, v]) => v)),
         units: g.units.map(id => p.units.find(u => u.id === id)).filter(u => u && canUseGauge(u)).map(u => u.name),
+        ...(g.specials?.length ? { specials: g.specials.map(s => ({ who: s.who, at: s.at, ...(['gte', 'lte'].includes(s.at) ? { value: s.value } : {}), ...(s.after ? { after: s.after } : {}),
+            ...(s.units.some(id => name(p.units, id)) ? { units: s.units.map(id => name(p.units, id)).filter(Boolean) } : {}), skill: { ...pickKeys(s.skill, S.units[0].skills[0]), effects: effectsOut(s.skill.effects) } })) } : {}),
     }));
     const itemOut = i => { const r = pickKeys(i, ITEM_SCHEMA); return { ...r, effects: effectsOut(i.effects), ...(i.gauges?.some(c => name(p.gauges || [], c.gauge)) ? { gauges: i.gauges.filter(c => name(p.gauges || [], c.gauge)).map(c => ({ gauge: name(p.gauges, c.gauge), value: c.value })) } : {}), ...(i.drops?.length ? { drops: i.drops.map(d => ({ from: d.from === 'unit' ? name(p.units, d.id) : d.from === 'type' ? name(p.unitTypes || [], d.id) : d.from, chance: d.chance })).filter(d => d.from) } : {}) }; };
     if (JSON.stringify((p.items || []).map(itemOut)) !== JSON.stringify(defaultItems().map(itemOut))) out.items = (p.items || []).map(itemOut);
@@ -446,6 +469,9 @@ export function formatGuide() {
         `  - start：${Object.entries(GAUGE_START).map(([k, v]) => `${k}＝${v}`).join('，')}。gains 可写 ${Object.entries(GAUGE_TRIGGERS).map(([k, t]) => `${k}（${t.name}）`).join('、')}，负数为减少。`,
         '  - 技能写 `"cost": { "gauge": "奥义条", "amount": 100 }` 就会消耗它，不足时不能使用；该单位必须在这个变量的 units 里。',
         `  - hint 告诉 AI 怎么描写；levels 是各阶段的描写，可写 ${Object.entries(GAUGE_LEVELS).map(([k, l]) => `${k}（${l.name}）`).join('、')}，都可以省略。例如 "levels": { "empty": "法力耗尽，面色苍白" }。`,
+        '  - specials 特殊行动：变量到达条件时才能使用的技能，能用时 AI 优先使用。例如魔剑士 MP 归零、魔法屏障消失时，敌人可以用高威力攻击：',
+        '    `"specials": [{ "who": "enemy", "at": "empty", "skill": { "name": "破魔重击", "kind": "physical", "power": 250, "cooldown": 2, "desc": "趁屏障消失全力劈下" } }]`',
+        `  - who：${Object.entries(SPECIAL_WHO).map(([k, v]) => `${k}＝${v}`).join('、')}（ally 包括其他我方角色）；at：${Object.entries(SPECIAL_AT).map(([k, v]) => `${k}＝${v}`).join('、')}（gte / lte 要写 value）；after 是使用后变量的增减，例如怒气杀招写 -100；units 限定哪些敌人或友军能用，省略＝全部；skill 写法同单位的技能，不能写 cost。`,
         '  - 道具写 `"gauges": [{ "gauge": "MP", "value": 50 }]` 就会增减目标的变量，负数为减少；只对启用了它的角色有效。',
         '- 单位的 `portrait` 立绘：`http(s)://` 或 `data:image/…;base64,` 图片地址，或相对于设计文件的本地图片路径（如 `images/艾琳.png`，由命令行工具内嵌进角色卡），`char`＝当前角色卡头像，`user`＝用户头像，`none`＝不显示；省略时按 `{{char}}` / `{{user}}` 别名自动使用头像。没有现成图片就省略，不要编造地址。用在状态卡、交战确认和技能特写。',
         '- 单位的 `avatar` 头像：写法同 `portrait`，用在棋子上；省略时从立绘自动截取头部，通常不用写。',

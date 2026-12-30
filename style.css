@@ -538,6 +538,9 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 .tsrpg-act-head > b { flex: 1; }
 .tsrpg-act-head > b, .tsrpg-act-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tsrpg-act-text .tsrpg-act-note { font-size: 11px; color: var(--tsrpg-muted); }
+.tsrpg-panel .tsrpg-btn.tsrpg-act.special { border-color: var(--tsrpg-accent); background: color-mix(in srgb, var(--tsrpg-accent) 22%, transparent); }
+.tsrpg-chip.skill.special:not(.off) { border-color: var(--tsrpg-accent); color: var(--tsrpg-accent); }
+.tsrpg-special { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding: 10px; border: 1px solid var(--tsrpg-line); border-radius: var(--tsrpg-radius-sm); }
 .tsrpg-act-tag { flex: none; padding: 1px 6px; border-radius: 8px; font-size: 11px; background: var(--tsrpg-surface-2); white-space: nowrap; }
 .tsrpg-panel .tsrpg-btn.tsrpg-act[disabled] { opacity: 1; background: transparent; border-style: dashed; }
 .tsrpg-act[disabled] .tsrpg-act-icon, .tsrpg-act[disabled] b, .tsrpg-act[disabled] .tsrpg-act-note { opacity: 0.45; }

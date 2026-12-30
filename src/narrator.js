@@ -1,7 +1,7 @@
 // 把战斗事件 / 战场状态翻译成给 LLM 的文本
 import { gainText } from './growth.js';
 import { headerFor } from './defaults.js';
-import { gaugeNotes } from './gauges.js';
+import { gaugeNotes, specialWord } from './gauges.js';
 import { sceneSections, heroView, focusNote, duelNote } from './scene.js';
 import { SIDE_NAMES, MISSION_NAMES, missionOf, guardTargets, enemyKeyTargets, nextWaveTurn, effectLabel, defendLossLimit, matchupLabel } from './engine.js';
 
@@ -174,7 +174,8 @@ function formatEventBody(e) {
             }
             const desc = e.skill.desc ? `（${e.skill.desc}）` : '';
             const mode = e.skill.attackMode === 'mapLine' ? 'MAP直线' : e.skill.attackMode === 'mapArea' ? 'MAP范围' : '';
-            const quick = `${e.skill.quick ? '（速攻，不消耗行动）' : ''}${e.skill.cost ? `（消耗${e.skill.cost.name} ${e.skill.cost.amount}，剩 ${e.skill.cost.left}/${e.skill.cost.max}）` : ''}`;
+            const sp = e.skill.special;
+            const quick = `${sp ? `（特殊行动：${sp.owner.name}的${specialWord(sp)}${sp.after ? `，之后${sp.name} ${sp.after > 0 ? '+' : ''}${sp.after}` : ''}）` : ''}${e.skill.quick ? '（速攻，不消耗行动）' : ''}${e.skill.cost ? `（消耗${e.skill.cost.name} ${e.skill.cost.amount}，剩 ${e.skill.cost.left}/${e.skill.cost.max}）` : ''}`;
             return `${who(e.actor)} 释放${mode}${KIND[e.skill.kind]}技能【${e.skill.name}】${desc}${quick}：${parts.join('；') || '范围内没有目标'}。`;
         }
         case 'item': {

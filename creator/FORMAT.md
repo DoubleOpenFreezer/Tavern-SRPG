@@ -77,6 +77,9 @@
   - start：zero＝从 0 开始，full＝一开始就是满的。gains 可写 attack（攻击敌人）、attacked（被敌人攻击）、kill（消灭敌人）、support（使用辅助技能）、turn（每回合开始），负数为减少。
   - 技能写 `"cost": { "gauge": "奥义条", "amount": 100 }` 就会消耗它，不足时不能使用；该单位必须在这个变量的 units 里。
   - hint 告诉 AI 怎么描写；levels 是各阶段的描写，可写 full（满）、high（有余（30% 以上））、low（偏低（不足 30%））、empty（空），都可以省略。例如 "levels": { "empty": "法力耗尽，面色苍白" }。
+  - specials 特殊行动：变量到达条件时才能使用的技能，能用时 AI 优先使用。例如魔剑士 MP 归零、魔法屏障消失时，敌人可以用高威力攻击：
+    `"specials": [{ "who": "enemy", "at": "empty", "skill": { "name": "破魔重击", "kind": "physical", "power": 250, "cooldown": 2, "desc": "趁屏障消失全力劈下" } }]`
+  - who：self＝自己、enemy＝敌人、ally＝友军（ally 包括其他我方角色）；at：full＝满了、empty＝归零、gte＝不低于、lte＝不高于（gte / lte 要写 value）；after 是使用后变量的增减，例如怒气杀招写 -100；units 限定哪些敌人或友军能用，省略＝全部；skill 写法同单位的技能，不能写 cost。
   - 道具写 `"gauges": [{ "gauge": "MP", "value": 50 }]` 就会增减目标的变量，负数为减少；只对启用了它的角色有效。
 - 单位的 `portrait` 立绘：`http(s)://` 或 `data:image/…;base64,` 图片地址，或相对于设计文件的本地图片路径（如 `images/艾琳.png`，由命令行工具内嵌进角色卡），`char`＝当前角色卡头像，`user`＝用户头像，`none`＝不显示；省略时按 `{{char}}` / `{{user}}` 别名自动使用头像。没有现成图片就省略，不要编造地址。用在状态卡、交战确认和技能特写。
 - 单位的 `avatar` 头像：写法同 `portrait`，用在棋子上；省略时从立绘自动截取头部，通常不用写。

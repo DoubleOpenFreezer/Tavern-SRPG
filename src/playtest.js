@@ -28,7 +28,7 @@ export function playOnce(profile, map, seed = 1) {
             applyGauges(b, E.aiAct(b, u, rules, rng), profile);
             queue.push(...E.refreshedUnits(b, group, queue));
         }
-        if (!b.result) applyGauges(b, E.endPlayerPhase(b, rules, rng), profile);
+        if (!b.result) applyGauges(b, E.endPlayerPhase(b, rules, rng, evs => applyGauges(b, evs, profile)), profile);
         b.log.length = 0; b.pending.length = 0;
     }
     const mine = b.units.filter(u => u.side === 'player' && !u.object);

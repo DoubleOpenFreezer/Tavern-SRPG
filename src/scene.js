@@ -1,6 +1,7 @@
 // 场景式描写：从一批战斗事件里挑出重点、合并琐碎经过，并判断现在是不是值得描写的时机
 import { missionOf, enemyKeyTargets, guardTargets, alive, visibleTo, fogOn, SIDE_NAMES, ref } from './engine.js';
 import { formatEvent, missionText, shouldNarrate, who } from './narrator.js';
+import { specialWord } from './gauges.js';
 
 export const LENGTHS = {
     free: ['不要求（由预设决定，推荐）', ''],
@@ -104,7 +105,9 @@ function sceneSkill(b, e) {
         if (r.counter) bits.push(r.counter.hit === false ? '反击落空' : `反击，${e.actor.name}${hurt(b, e.actor, r.counter)}`);
         if (bits.length) parts.push(`${T}${guard}${bits.join('，')}`);
     }
-    return `${who(e.actor)}${e.skill.cost ? `耗费${e.skill.cost.name}，` : ''}施展【${e.skill.name}】${e.skill.desc ? `（${e.skill.desc}）` : ''}${parts.length ? `：${parts.join('；')}` : '，没有命中任何目标'}`;
+    const sp = e.skill.special;
+    const chance = sp ? sp.who === 'self' ? `${specialWord(sp)}，` : `趁${sp.owner.name}${specialWord(sp)}，` : '';
+    return `${who(e.actor)}${chance}${e.skill.cost ? `耗费${e.skill.cost.name}，` : ''}施展【${e.skill.name}】${e.skill.desc ? `（${e.skill.desc}）` : ''}${parts.length ? `：${parts.join('；')}` : '，没有命中任何目标'}`;
 }
 
 function sceneItem(b, e) {

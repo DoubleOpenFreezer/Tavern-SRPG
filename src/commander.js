@@ -31,7 +31,7 @@ export function describePlan(b, unit, plan, rules, labels = unitLabels(b)) {
                     if (!isFoe(t, unit)) bits.unshift('误伤友军');
                     return `${name(t)}${bits.length ? `（${bits.join('，')}）` : ''}`;
                 });
-                return `${go}使用【${sk.name}】${sk.attackMode === 'mapLine' ? 'MAP直线，不反击；' : sk.attackMode === 'mapArea' ? 'MAP范围，不反击；' : ''}作用于 ${who.join('、')}`;
+                return `${go}使用【${sk.name}】${sk.special ? '（特殊行动，机会难得，优先选择）' : ''}${sk.attackMode === 'mapLine' ? 'MAP直线，不反击；' : sk.attackMode === 'mapArea' ? 'MAP范围，不反击；' : ''}作用于 ${who.join('、')}`;
             }
             case 'move':
                 if (plan.flee) return `逃离敌人，移动到 ${pos(plan.x, plan.y)}${terrainAt(b, plan.x, plan.y).name}`;

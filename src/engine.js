@@ -335,7 +335,39 @@ export function gaugeCost(unit, skill) {
     return gauge ? { gauge, amount: Math.min(gauge.max, Math.round(Number(skill.cost.amount))) } : null;
 }
 
+// ---------------------------------------------------------------- 特殊行动
+// 变量到达某个值时才能用的技能（skill.special = { gauge, name, who, at, value, after }），由 gauges.js 的 syncGauges 加到单位上。
+// who：self 变量的主人自己 ; enemy 主人的敌人 ; ally 主人的同伴。after：使用后主人的变量增减多少。
+
+/** 变量是否到达条件：full 满 ; empty 归零 ; gte / lte 不低于 / 不高于 value */
+export function gaugeMet(cond, g) {
+    return cond.at === 'full' ? g.value >= g.max : cond.at === 'empty' ? g.value <= 0 : cond.at === 'lte' ? g.value <= cond.value : g.value >= cond.value;
+}
+
+/** owner 的变量让这个技能可以使用 */
+const opens = (sp, owner) => owner.hp > 0 && !owner.retreated && !!owner.gauges?.some(g => g.id === sp.gauge && gaugeMet(sp, g));
+
+/** 让 unit 现在能使用这个特殊行动的变量主人；为空表示条件未到 */
+export function specialOwners(b, unit, skill) {
+    const sp = skill.special;
+    if (!sp) return [];
+    return sp.who === 'self' ? [unit].filter(u => opens(sp, u))
+        : b.units.filter(u => u !== unit && u.uid !== unit.uid && opens(sp, u) && isFoe(u, unit) === (sp.who === 'enemy') && (sp.who !== 'enemy' || visibleTo(b, team(unit), u)));
+}
+
+/** 普通技能总是 true；特殊行动要等变量到达条件 */
+export const specialReady = (b, unit, skill) => !skill?.special || specialOwners(b, unit, skill).length > 0;
+
+/** 敌人攻击 / 同伴支援变量主人的特殊行动，只对处于该状态的人有效；其他特殊行动不限目标 */
+function specialHits(unit, t, skill) {
+    const sp = skill.special;
+    if (!sp || sp.who === 'self') return true;
+    const side = skillTargetSide(skill);
+    return side !== sp.who || opens(sp, t);
+}
+
 export function skillUsable(skill, unit = null) {
+    if (unit && skill.special?.who === 'self' && !opens(skill.special, unit)) return false;
     const cost = gaugeCost(unit, skill);
     if (cost && cost.gauge.value < cost.amount) return false;
     if (skill.uses && !(skill.usesLeft > 0)) return false;
@@ -922,6 +954,7 @@ export function skillAffected(b, unit, skill, tx, ty) {
     const hostile = skill.kind !== 'support' || side === 'enemy';
     return alive(b).filter(t => {
         if (!area.has(`${t.x},${t.y}`)) return false;
+        if (!specialHits(unit, t, skill)) return false;
         if (hostile && !canHit(b, unit, t, skill)) return false; // 对空规则：不能对空的技能打不到飞行单位（包括误伤）
         if (skill.attackMode === 'mapLine' || skill.attackMode === 'mapArea') return t.uid !== unit.uid && (skill.mapTargets !== 'enemy' || isFoe(t, unit));
         return side === 'ally' ? !isFoe(t, unit) : isFoe(t, unit);
@@ -930,6 +963,7 @@ export function skillAffected(b, unit, skill, tx, ty) {
 
 export function skillTargetTiles(b, unit, skill, fromX = unit.x, fromY = unit.y) {
     const side = skillTargetSide(skill);
+    if (!specialReady(b, unit, skill)) return [];
     if (side === 'self') return [[fromX, fromY]];
     if (side === 'tile') {
         // 传送：射程内能站立的空地
@@ -947,6 +981,7 @@ export function skillTargetTiles(b, unit, skill, fromX = unit.x, fromY = unit.y)
             // 战争迷雾：单体技能只能指定看得见的敌人；范围 / MAP 可以朝迷雾里打
             const aff = skillAffected(b, { ...unit, x: fromX, y: fromY }, skill, x, y).filter(t => visibleTo(b, team(unit), t));
             if (forced.length) return aff.some(t => forced.includes(t));
+            if (skill.special) return aff.length > 0; // 条件由看得见的目标决定，不能朝空地试探
             if (mapLine || skill.attackMode === 'mapArea') return true;
             if ((Number(skill.radius) || 0) > 0) return true;
             // 只有治疗效果的单体技能，只能对受伤的友方使用
@@ -1040,6 +1075,8 @@ export function applyEffects(b, caster, t, effects, rules, rng) {
 
 export function doSkill(b, unit, skill, tx, ty, rules, rng = Math.random, responses = {}) {
     const cost = gaugeCost(unit, skill);
+    const owners = specialOwners(b, unit, skill);
+    if (skill.special && !owners.length) throw new Error(`还不能使用【${skill.name}】`);
     if (!skillUsable(skill, unit)) throw new Error(skill.cdLeft > 0 ? '技能冷却中' : skill.uses && !(skill.usesLeft > 0) ? '技能次数已用尽' : `${cost.gauge.name}不足`);
     const side = skillTargetSide(skill);
     if (side === 'self') {
@@ -1111,6 +1148,12 @@ export function doSkill(b, unit, skill, tx, ty, rules, rng = Math.random, respon
         }
     }
     if (cost) cost.gauge.value -= cost.amount;
+    let special = null;
+    if (skill.special) {
+        const sp = skill.special, hit = owners.filter(u => targets.includes(u)), changed = hit.length ? hit : owners;
+        special = { name: sp.name, who: sp.who, at: sp.at, owner: ref(changed[0]), ...(sp.after ? { after: sp.after } : {}) };
+        if (sp.after) for (const u of changed) for (const g of u.gauges) if (g.id === sp.gauge) g.value = Math.max(0, Math.min(g.max, g.value + sp.after));
+    }
     if (skill.uses) skill.usesLeft = Math.max(0, (skill.usesLeft ?? skill.uses) - 1);
     const quick = isQuick(skill);
     // 速攻每回合最多一次：冷却至少 1（己方阶段开始时归零）
@@ -1118,7 +1161,7 @@ export function doSkill(b, unit, skill, tx, ty, rules, rng = Math.random, respon
     if (!quick) endAction(b, unit);
     return {
         type: 'skill', turn: b.turn, actor: ref(unit),
-        skill: { name: skill.name, kind: skill.kind, target: side, desc: skill.desc || '', attackMode: skill.attackMode, mapTargets: skill.mapTargets, ...(quick ? { quick: true } : {}), ...(cost ? { cost: { name: cost.gauge.name, amount: cost.amount, left: cost.gauge.value, max: cost.gauge.max } } : {}) },
+        skill: { name: skill.name, kind: skill.kind, target: side, desc: skill.desc || '', attackMode: skill.attackMode, mapTargets: skill.mapTargets, ...(quick ? { quick: true } : {}), ...(special ? { special } : {}), ...(cost ? { cost: { name: cost.gauge.name, amount: cost.amount, left: cost.gauge.value, max: cost.gauge.max } } : {}) },
         area: skillAreaTiles(b, unit, skill, tx, ty),
         at: { x: tx, y: ty }, results,
         ...(teleport ? { teleport } : {}),
@@ -1357,6 +1400,11 @@ function candidatesAt(b, unit, x, y, rules, filter, mode) {
             }
             // 有次数限制或冷却的技能，略微倾向于保留
             if (sk.uses || Number(sk.cooldown) > 1) score *= 0.9;
+            if (sk.special && aff.length) {
+                // 给同伴补充变量本身就有价值；能用特殊行动时优先用（低于「优先攻击」特质）
+                if (sk.special.who === 'ally' && sk.special.after > 0) score = Math.max(score, 1);
+                if (score > 0) score += 5000;
+            }
             if (mode === 'attack' && score > 0 && aff.some(t => preferred.includes(t))) score += 10000;
             consider({ kind: 'skill', x, y, skill: sk, tx, ty, targets: aff, score });
         }
@@ -1475,7 +1523,7 @@ function strikeTiles(b, foe, x, y, target = null) {
     const put = ([tx, ty]) => keys.add(`${tx},${ty}`);
     if (!target || canHit(b, foe, target)) tilesInRange(b, x, y, foe.rangeMin, foe.rangeMax).forEach(put);
     for (const sk of foe.skills || []) {
-        if (sk.kind === 'support' || !skillUsable(sk, foe) || (target && !canHit(b, foe, target, sk))) continue;
+        if (sk.kind === 'support' || !skillUsable(sk, foe) || !specialReady(b, foe, sk) || (target && !specialHits(foe, target, sk)) || (target && !canHit(b, foe, target, sk))) continue;
         if (sk.attackMode === 'mapLine') {
             const len = Math.max(1, Math.min(100, Math.floor(Number(sk.lineLength) || 3)));
             for (const [dx, dy] of DIRS) for (let n = 1; n <= len && inBounds(b, x + dx * n, y + dy * n); n++) put([x + dx * n, y + dy * n]);
@@ -1497,7 +1545,7 @@ export function threatMap(b, unit, rules) {
         if (f.object || isStunned(f) || !canEverHit(b, f, unit)) continue; // 打不到飞行单位的敌人不构成威胁
         let hit = canHit(b, f, unit) ? calcDamage(b, f, unit, f.atkType, 100, rules, Math.random, true) : 0;
         for (const sk of f.skills || []) {
-            if (sk.kind !== 'support' && skillUsable(sk, f) && canHit(b, f, unit, sk)) hit = Math.max(hit, calcDamage(b, f, unit, sk.kind, sk.power, rules, Math.random, true));
+            if (sk.kind !== 'support' && skillUsable(sk, f) && specialReady(b, f, sk) && specialHits(f, unit, sk) && canHit(b, f, unit, sk)) hit = Math.max(hit, calcDamage(b, f, unit, sk.kind, sk.power, rules, Math.random, true));
         }
         const zone = new Set();
         const from = f.ai === 'stationary' ? [{ x: f.x, y: f.y }] : reachable(b, f, stat(f, 'mov'), true).values();
@@ -1579,7 +1627,12 @@ function* aiActSteps(b, unit, rules, rng = Math.random) {
         const fromMe = distanceField(b, unit, [[unit.x, unit.y]]);
         const preferred = attractionTargets(b, unit);
         const ordered = goals.map(g => [g, fieldDist(b, fromMe, g)]).sort((a, c) => Number(preferred.includes(c[0])) - Number(preferred.includes(a[0])) || a[1] - c[1]);
-        for (const [g] of ordered) {
+        // 能用特殊攻击时先找它的目标，即使有更近的敌人
+        if (unit.skills.some(sk => sk.special && sk.kind !== 'support' && specialReady(b, unit, sk))) {
+            const best = bestAction(b, unit, nodes, rules, anyFoe);
+            if (best?.skill?.special) plan = best;
+        }
+        for (const [g] of plan ? [] : ordered) {
             plan = bestAction(b, unit, nodes, rules, t => t === g);
             if (plan) break;
         }
@@ -1609,7 +1662,7 @@ function* aiActSteps(b, unit, rules, rng = Math.random) {
     } else if (unit.ai === 'ranged') {
         const threat = threatMap(b, unit, rules);
         // 攻击位置按承受的风险扣分（伤害约按一半计入），能打就打，只是挑更安全的格子
-        const risk = n => dangerOf(b, unit, threat, n.x, n.y) * 0.5;
+        const risk = n => dangerOf(b, unit, threat, n.x, n.y) * 0.5 / hpUnit(b);
         plan = better(bestAction(b, unit, nodes, rules, anyFoe, 'attack', risk), bestAction(b, unit, nodes, rules, anyFoe, 'support', risk));
         if (!plan) {
             const dest = cautiousAdvance(b, unit, nodes, rules, threat);
@@ -1798,7 +1851,7 @@ export function finishRound(b) {
 }
 
 /** 结束我方阶段：敌方行动 → 友军行动 → 增援 → 新回合（全部由内置 AI 决定） */
-export function endPlayerPhase(b, rules, rng = Math.random) {
+export function endPlayerPhase(b, rules, rng = Math.random, onAct = null) {
     const events = [];
     if (b.result) return events;
     for (const side of AI_SIDES) {
@@ -1809,7 +1862,9 @@ export function endPlayerPhase(b, rules, rng = Math.random) {
         while (queue.length) {
             const u = queue.shift();
             if (u.hp <= 0 || u.retreated) continue;
-            events.push(...aiAct(b, u, rules, rng));
+            const acts = aiAct(b, u, rules, rng);
+            events.push(...acts);
+            onAct?.(acts);
             if (b.result) return events;
             queue.push(...refreshedUnits(b, group, queue));
         }

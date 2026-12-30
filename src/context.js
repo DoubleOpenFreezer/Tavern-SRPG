@@ -1,9 +1,10 @@
 // 给 LLM 读取的战场信息：地图网格、单位详情、地形图例、任务、最近战况
 import { gaugeWord } from './gauges.js';
 import {
-    SIDE_NAMES, EFFECTS, tempHp, terrainEffectSummary, traitSummary, alive, terrainAt, stat, effectLabel, attackTargets, skillUsable, gaugeCost, readyTurn, dist, toughLeft, toughMax, toughApplies, extraActions,
+    SIDE_NAMES, EFFECTS, tempHp, terrainEffectSummary, traitSummary, alive, terrainAt, stat, effectLabel, attackTargets, skillUsable, specialReady, gaugeCost, readyTurn, dist, toughLeft, toughMax, toughApplies, extraActions,
     fogOn, visibleTo, knownFoes, lastSeen, blocksSight, visionRange, unitTypeName, matchupLabel, isNeutralMatchup, matchup,
 } from './engine.js';
+import { shownSkills, specialWhen } from './gauges.js';
 import { missionText, upcomingWaves, skillSummary } from './narrator.js';
 import { levelOf } from './growth.js';
 
@@ -150,12 +151,12 @@ function unitBlock(b, u, labels, opts) {
         lines.push(`  本回合：${u.acted ? '已行动' : u.moved ? '已移动，尚未行动' : '尚未行动'}${extra ? `（还有 ${extra} 次额外行动）` : ''}`);
     }
     if (opts.skills && u.skills?.length) {
-        const sk = u.skills.map(s => {
-            const state = skillUsable(s, u) ? '可用' : s.cdLeft > 0 ? `冷却中，第 ${readyTurn(b, u, s)} 回合可用` : s.uses && !(s.usesLeft > 0) ? '次数已用尽' : `${gaugeCost(u, s).gauge.name}不足`;
+        const sk = shownSkills(b, u).map(s => {
+            const state = s.special ? specialReady(b, u, s) && skillUsable(s, u) ? '特殊行动，可用' : s.cdLeft > 0 ? '特殊行动，冷却中' : `特殊行动，${specialWhen(s.special.name, s.special)}时可用` : skillUsable(s, u) ? '可用' : s.cdLeft > 0 ? `冷却中，第 ${readyTurn(b, u, s)} 回合可用` : s.uses && !(s.usesLeft > 0) ? '次数已用尽' : `${gaugeCost(u, s).gauge.name}不足`;
             const cost = gaugeCost(u, s);
             return `${s.name}〔${state}〕${skillSummary(s)}${cost ? ` 消耗${cost.gauge.name} ${cost.amount}` : ''}`;
         });
-        lines.push(`  技能：${sk.join('；')}`);
+        if (sk.length) lines.push(`  技能：${sk.join('；')}`);
     }
     if (opts.nearest && !u.object) {
         // 战争迷雾中只列出我方看得到的敌人

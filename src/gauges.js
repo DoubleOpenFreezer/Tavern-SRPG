@@ -1,9 +1,9 @@
 // 自定义变量：奥义条、MP 等，由玩家定义并指定给小队里的角色；AI 控制的单位没有。
 // 定义存在资料卡（profile.gauges），数值存在战场单位上（u.gauges），撤销 / 回溯会一并恢复；每场战斗重新开始。
 // 技能的消耗写在 skill.cost = { gauge, amount }，扣除与可用判定见 engine.js 的 gaugeCost。
-import { alive, getUnit, isFoe, gaugeCost } from './engine.js';
+import { alive, getUnit, isFoe, gaugeCost, gaugeMet, normalizeSkill, specialOwners } from './engine.js';
 import { inSquad } from './growth.js';
-import { uid } from './defaults.js';
+import { uid, makeSkill } from './defaults.js';
 
 export const GAUGE_START = { zero: '从 0 开始', full: '一开始就是满的' };
 export const GAUGE_TRIGGERS = {
@@ -28,6 +28,58 @@ export function gaugeWord(g) {
     const k = levelOf(g);
     // 从 0 积攒的变量，低的时候是「才积攒了一点」而不是「所剩不多」
     return g.levels?.[k] || (g.start === 'zero' && k !== 'full' ? { high: '积攒了不少', low: '才积攒了一点', empty: '还没有积攒' }[k] : GAUGE_LEVELS[k].word);
+}
+
+// ---------------------------------------------------------------- 特殊行动
+// g.specials = [{ id, who, at, value, after, units, skill }]：变量到达条件时，自己 / 敌人 / 友军可以使用 skill。
+// 开战时加到场上单位的技能里（skill.special），条件判定、优先级与使用后的变化见 engine.js 的「特殊行动」。
+
+export const SPECIAL_WHO = { self: '自己', enemy: '敌人', ally: '友军' };
+export const SPECIAL_AT = { full: '满了', empty: '归零', gte: '不低于', lte: '不高于' };
+
+/** 「MP归零」「怒气不低于 50」 */
+export const specialWhen = (name, s) => `${name}${SPECIAL_AT[s.at]}${s.at === 'gte' || s.at === 'lte' ? ` ${s.value}` : ''}`;
+
+/** 写进描写的条件，不含数值：「MP归零」「怒气已满」 */
+export const specialWord = sp => `${sp.name}${{ full: '已满', empty: '归零', gte: '高涨', lte: '低落' }[sp.at]}`;
+
+export const SPECIAL_PRESETS = {
+    self: { label: '自己的杀招', make: g => ({ who: 'self', at: 'full', after: -g.max, skill: { name: '杀招', kind: 'physical', power: 300, desc: '' } }) },
+    enemy: { label: '敌人的特殊攻击', make: () => ({ who: 'enemy', at: 'empty', skill: { name: '破绽强袭', kind: 'physical', power: 250, desc: '' } }) },
+    ally: { label: '友军的支援', make: g => ({ who: 'ally', at: 'empty', after: Math.ceil(g.max / 2), skill: { name: '支援', kind: 'support', target: 'ally', rangeMin: 1, rangeMax: 2, cooldown: 3, desc: '' } }) },
+};
+
+function normalizeSpecial(s, max) {
+    const who = Object.hasOwn(SPECIAL_WHO, s.who) ? s.who : 'enemy', at = Object.hasOwn(SPECIAL_AT, s.at) ? s.at : 'empty';
+    const skill = normalizeSkill({ ...makeSkill(), ...s.skill });
+    delete skill.cost; // 变化统一由 after 决定
+    return {
+        id: s.id || uid('sp'), who, at, value: at === 'gte' || at === 'lte' ? int(s.value, Math.round(max / 2), 0, max) : 0, after: int(s.after, 0, -9999, 9999),
+        units: who === 'self' || !Array.isArray(s.units) ? [] : [...new Set(s.units.filter(x => typeof x === 'string'))], skill,
+    };
+}
+
+export const makeSpecial = (g, preset = 'enemy') => normalizeSpecial(SPECIAL_PRESETS[preset].make(g), g.max);
+
+/** 一个单位应有的特殊行动。who＝友军时包括其他我方角色；units 为空表示不限单位 */
+function specialsFor(b, u, gauges) {
+    if (u.object || !gauges.length) return [];
+    const has = (v, g) => v.gauges?.some(x => x.id === g.id);
+    return gauges.flatMap(g => g.specials.filter(s => (s.who === 'self' ? has(u, g)
+        : (!s.units.length || s.units.includes(u.defId)) && b.units.some(v => v !== u && has(v, g) && isFoe(v, u) === (s.who === 'enemy'))))
+        .map(s => ({ ...structuredClone(s.skill), id: s.id, special: { gauge: g.id, name: g.name, who: s.who, at: s.at, value: s.value, after: s.after } })));
+}
+
+/** 更新一个单位的特殊行动，保留冷却与剩余次数；排在最前面 */
+function syncSpecials(b, u, gauges) {
+    const old = (u.skills || []).filter(s => s.special);
+    const next = specialsFor(b, u, gauges).map(s => {
+        const o = old.find(x => x.id === s.id), uses = Number(s.uses) || 0;
+        return { ...s, usesLeft: o && o.uses === s.uses ? o.usesLeft : uses, cdLeft: Math.min(o?.cdLeft || 0, Number(s.cooldown) || 1) };
+    });
+    if (JSON.stringify(old) === JSON.stringify(next)) return false;
+    u.skills = [...next, ...u.skills.filter(s => !s.special)];
+    return true;
 }
 
 export const GAUGE_PRESETS = {
@@ -57,6 +109,8 @@ export function normalizeGauge(g) {
     if (!g.hint) delete g.hint;
     g.levels = Object.fromEntries(Object.keys(GAUGE_LEVELS).map(k => [k, String(g.levels?.[k] || '').trim()]).filter(([, v]) => v));
     if (!Object.keys(g.levels).length) delete g.levels;
+    g.specials = (Array.isArray(g.specials) ? g.specials : []).filter(s => s && typeof s === 'object').map(s => normalizeSpecial(s, g.max));
+    if (!g.specials.length) delete g.specials;
     g.units = Array.isArray(g.units) ? [...new Set(g.units.filter(x => typeof x === 'string'))] : [];
     return g;
 }
@@ -89,6 +143,8 @@ export function syncGauges(b, profile) {
         if (next.length) u.gauges = next; else delete u.gauges;
         changed = true;
     }
+    const special = (profile.gauges || []).filter(g => g.specials?.length);
+    for (const u of b.units) if (syncSpecials(b, u, special)) changed = true;
     return changed;
 }
 
@@ -116,11 +172,16 @@ function scan(b, events, add) {
     }
 }
 
+const counted = new WeakSet(); // 已经结算过的事件
+
 /**
  * 结算一批战斗事件带来的变化。
- * @returns {{unit:object, gauge:object}[]} 这次刚刚蓄满的变量
+ * AI 回合中每个单位行动后就结算一次，让后面的单位能用上特殊行动；同一个事件只计一次，回合结束时可以再传入整批。
+ * @returns {{unit:object, gauge:object, full:boolean, specials:object[]}[]} 这次刚刚蓄满，或刚刚能使用特殊行动的变量
  */
 export function applyGauges(b, events, profile) {
+    events = events.filter(e => e && !counted.has(e));
+    events.forEach(e => counted.add(e));
     syncGauges(b, profile);
     const before = new Map(b.units.flatMap(u => (u.gauges || []).map(g => [g, g.value])));
     if (!before.size) return [];
@@ -128,8 +189,25 @@ export function applyGauges(b, events, profile) {
         const u = getUnit(b, id);
         if (u?.hp > 0) for (const g of u.gauges || []) g.value = Math.max(0, Math.min(g.max, g.value + (g.gains[key] || 0)));
     });
-    return b.units.flatMap(u => (u.gauges || []).filter(g => g.value >= g.max && before.get(g) < g.max).map(gauge => ({ unit: u, gauge })));
+    const defs = new Map((profile.gauges || []).map(g => [g.id, g]));
+    // 使用特殊行动时已经改过变量（在 doSkill 里），这里只看结算前后的差别
+    return b.units.flatMap(u => (u.gauges || []).map(gauge => {
+        const was = { ...gauge, value: before.get(gauge) };
+        const full = gauge.value >= gauge.max && was.value < gauge.max;
+        const specials = u.hp > 0 ? (defs.get(gauge.id)?.specials || []).filter(s => gaugeMet(s, gauge) && !gaugeMet(s, was)) : [];
+        return { unit: u, gauge, full, specials };
+    }).filter(n => n.full || n.specials.length));
 }
+
+/** 「主角的MP归零：敌人可以使用【破魔重击】」 */
+export function gaugeNotice({ unit, gauge, specials }) {
+    const by = Object.keys(SPECIAL_WHO).map(w => [w, specials.filter(s => s.who === w)]).filter(([, l]) => l.length)
+        .map(([w, l]) => `${SPECIAL_WHO[w]}可以使用${l.map(s => `【${s.skill.name}】`).join('')}`);
+    return `${unit.name}的${specials.length ? specialWhen(gauge.name, specials[0]) : `${gauge.name}已满`}${by.length ? `：${by.join('，')}` : ''}`;
+}
+
+/** 技能列表里要显示的技能：敌人与友军的特殊行动只在能用时列出 */
+export const shownSkills = (b, u) => (u.skills || []).filter(s => !s.special || s.special.who === 'self' || specialOwners(b, u, s).length);
 
 /** 写给 AI 的变量状态，不含数值；没有启用变量的角色时为空 */
 export function gaugeNotes(b) {
@@ -137,6 +215,11 @@ export function gaugeNotes(b) {
     for (const u of b.units ? alive(b) : []) for (const g of u.gauges || []) {
         const short = u.skills.filter(s => { const c = gaugeCost(u, s); return c?.gauge === g && g.value < c.amount; }).map(s => `【${s.name}】`).join('');
         lines.push(`${u.name}的${g.name}：${gaugeWord(g)}${short ? `；目前不足以施展${short}` : ''}`);
+        // 只提醒敌我都已经具备条件，是否出手以战斗结算为准
+        const foe = b.units.flatMap(v => v.hp > 0 ? v.skills.filter(s => s.special?.who === 'enemy' && s.special.gauge === g.id && isFoe(u, v) && gaugeMet(s.special, g)).map(s => s.name) : []);
+        const mine = u.skills.filter(s => s.special?.who === 'self' && s.special.gauge === g.id && gaugeMet(s.special, g)).map(s => s.name);
+        if (mine.length) lines.push(`${u.name}已经蓄势待发，随时能施展${mine.map(n => `【${n}】`).join('')}（还没有施展，不要提前写出）`);
+        if (foe.length) lines.push(`${u.name}此时露出破绽，敌人有机会使出${[...new Set(foe)].map(n => `【${n}】`).join('')}（还没有使出，不要提前写出）`);
         if (g.hint) hints.set(g.id, `${g.name}的写法：${g.hint}`);
     }
     return [...lines, ...hints.values()];

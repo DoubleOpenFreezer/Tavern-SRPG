@@ -310,14 +310,15 @@ export function effectRow(app, sk, e, defs = EFFECTS) {
     );
 }
 
-function skillForm(app, u, sk) {
+/** onRemove：删除技能的方式；特殊行动没有所属单位（u 为 null） */
+export function skillForm(app, u, sk, onRemove = () => u.skills.splice(u.skills.indexOf(sk), 1)) {
     normalizeSkill(sk);
     const set = (k, rerender = false) => v => { sk[k] = v; app.save(); if (rerender) app.render(); };
     const support = sk.kind === 'support';
     const self = support && sk.target === 'self';
     const tile = support && sk.target === 'tile';
     const map = ['mapLine', 'mapArea'].includes(sk.attackMode);
-    const gauges = gaugesFor(app.data, u), cost = gauges.find(g => g.id === sk.cost?.gauge);
+    const gauges = u ? gaugesFor(app.data, u) : [], cost = gauges.find(g => g.id === sk.cost?.gauge);
     return h('div.tsrpg-skill',
         h('div.tsrpg-grid3',
             field('技能名', textInput(sk.name, set('name', true))),
@@ -373,11 +374,11 @@ function skillForm(app, u, sk) {
                 sk.effects.push({ type, value: EFFECTS[type].value, turns: EFFECTS[type].instant ? 0 : 2 });
                 app.save(); app.render();
             }, { icon: 'fa-plus' }),
-            support && !tile && !sk.effects.length ? h('small.tsrpg-warn', '辅助技能至少需要一个效果') : null,
+            u && support && !tile && !sk.effects.length ? h('small.tsrpg-warn', '辅助技能至少需要一个效果') : null,
         ),
         h('div.tsrpg-row',
             textInput(sk.desc, set('desc'), '技能描述（会告诉 LLM，用于描写）'),
-            button('', () => { u.skills.splice(u.skills.indexOf(sk), 1); app.save(); app.render(); }, { icon: 'fa-trash', cls: 'danger', title: '删除技能' }),
+            button('', () => { onRemove(); app.save(); app.render(); }, { icon: 'fa-trash', cls: 'danger', title: '删除技能' }),
         ),
     );
 }

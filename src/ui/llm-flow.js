@@ -1,4 +1,5 @@
 // LLM 影响战场：剧情同步提出的战场变化、待确认的提议、重新生成时撤回、LLM 指挥官（都用插件配置的模型，不经过聊天）
+import { applyGauges, gaugeNotice } from '../gauges.js';
 import * as E from '../engine.js';
 import * as ST from '../st.js';
 import { toast } from './dom.js';
@@ -209,7 +210,10 @@ export async function runAiPhases(app, b, { quiet = false, chooseReaction, proce
             }
             check();
             events.push(...evs);
+            // 每个单位行动后就更新变量，后面的单位才能抓住「MP 归零」之类的机会
+            const notices = applyGauges(b, evs, app.data);
             await process(processBefore, evs.slice(played));
+            notices.filter(n => n.specials.length).forEach(n => toast('info', gaugeNotice(n)));
             queue.push(...E.refreshedUnits(b, group, queue));
         }
     }

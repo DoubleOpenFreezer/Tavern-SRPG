@@ -12,7 +12,7 @@ import { playBattleEvents } from './action-process.js';
 import { exchangePreview } from '../exchange.js';
 import { inSquad, syncGrowth, awardGrowth, growthOf, growthReport, reportLine, commitGrowth, levelOf, mapLevel } from '../growth.js';
 import { itemLeft, itemTiles, itemArea, itemAffected, itemDamage, itemSummary, itemIntoFog, useItem, battleItems, rollDrops, settleItems, commitItems } from '../items.js';
-import { syncGauges, applyGauges, gainSummary, gaugeWord, itemGaugeLabels, itemGaugeChanges } from '../gauges.js';
+import { syncGauges, applyGauges, gainSummary, gaugeWord, gaugeNotice, shownSkills, specialWhen, itemGaugeLabels, itemGaugeChanges } from '../gauges.js';
 import { campPanel } from './camp.js';
 import { recordCheckpoint, rewindBattle, checkpointTitle } from '../history.js';
 
@@ -288,7 +288,7 @@ function settleGrowth(app, b, events) {
     const full = applyGauges(b, events, app.data);
     return { ups, notify: () => {
         ups.forEach(e => toast('success', formatEvent(e)));
-        full.forEach(({ unit, gauge }) => toast('info', `${unit.name}的${gauge.name}已满`));
+        full.forEach(n => toast('info', gaugeNotice(n)));
     } };
 }
 
@@ -569,8 +569,8 @@ function unitCard(b, u, compact = false, rules = null, mini = false) {
             return h(`span.tsrpg-chip${def.debuff ? '.debuff' : ''}`, { title: def.help || '' }, `${E.effectLabel(st)} · ${st.turns}回合`);
         })) : null,
         // 技能只列名字：完整说明在悬停提示和行动菜单里
-        u.skills.length ? h('div.tsrpg-statuses', u.skills.map(sk =>
-            h(`span.tsrpg-chip.skill${E.skillUsable(sk, u) ? '' : '.off'}`, { title: `${skillInfo(u, sk)}${sk.desc ? `\n${sk.desc}` : ''}` }, `${sk.name}${sk.cdLeft > 0 ? ` ⏳${E.readyTurn(b, u, sk)}回合` : ''}`))) : null,
+        shownSkills(b, u).length ? h('div.tsrpg-statuses', shownSkills(b, u).map(sk =>
+            h(`span.tsrpg-chip.skill${sk.special ? '.special' : ''}${E.skillUsable(sk, u) && E.specialReady(b, u, sk) ? '' : '.off'}`, { title: `${skillInfo(u, sk)}${sk.desc ? `\n${sk.desc}` : ''}` }, `${sk.name}${sk.cdLeft > 0 ? ` ⏳${E.readyTurn(b, u, sk)}回合` : ''}`))) : null,
         compact ? null : h('div.tsrpg-muted', u.object
             ? `不会行动 · 位于${t.name}(${u.x + 1},${u.y + 1})`
             : `${KIND[u.atkType]}攻击${u.flying ? ' · 飞行' : ''}${u.side !== 'player' ? ` · ${AI_NAMES[u.ai] || u.ai}` : ''} · 位于${t.name}(${u.x + 1},${u.y + 1})`),
@@ -641,7 +641,8 @@ function gaugeBar(g) {
 /** 技能说明，附上变量消耗 */
 function skillInfo(u, sk) {
     const cost = E.gaugeCost(u, sk);
-    return `${skillSummary(sk)}${cost ? ` 消耗${cost.gauge.name} ${cost.amount}` : ''}`;
+    const sp = sk.special;
+    return `${sp ? `特殊行动（${sp.who === 'enemy' ? '敌对角色的' : sp.who === 'ally' ? '同伴的' : ''}${specialWhen(sp.name, sp)}时可用${sp.after ? `，使用后${sp.name} ${sp.after > 0 ? '+' : ''}${sp.after}` : ''}）` : ''}${skillSummary(sk)}${cost ? ` 消耗${cost.gauge.name} ${cost.amount}` : ''}`;
 }
 
 /** 经验条 */
@@ -695,11 +696,12 @@ function actionPanel(app, b, u) {
         return actionCard({
             icon: skillIcon(sk), title: sk.name, note: skillBrief(sk), tags: block ? [] : [
                 cost ? `${cost.gauge.icon || `${cost.gauge.name} `}${cost.amount}` : null, sk.uses ? `剩 ${sk.usesLeft}/${sk.uses}` : null],
-            block, active: ui.mode === 'skill' && ui.skillId === sk.id, onClick: () => pick(sk),
+            block, special: !!sk.special && !block, active: ui.mode === 'skill' && ui.skillId === sk.id, onClick: () => pick(sk),
             hint: `${skillInfo(u, sk)}${sk.desc ? `\n${sk.desc}` : ''}`,
         });
     };
-    const quick = u.skills.filter(E.isQuick), slow = u.skills.filter(sk => !E.isQuick(sk));
+    const listed = shownSkills(b, u), special = listed.filter(sk => sk.special && !E.isQuick(sk));
+    const quick = listed.filter(E.isQuick), slow = listed.filter(sk => !E.isQuick(sk) && !sk.special);
     const groups = [
         ['伤害技能', slow.filter(sk => sk.kind !== 'support')],
         ['辅助技能', slow.filter(sk => sk.kind === 'support')],
@@ -724,6 +726,7 @@ function actionPanel(app, b, u) {
     const targets = E.attackTargets(b, u);
     const plainAct = (icon, title, onClick, hint = '') => h('button.menu_button.tsrpg-btn.tsrpg-menu-item', { type: 'button', onclick: onClick, title: hint }, h(`i.fa-solid.${icon}`), title);
     return h('div.tsrpg-command.tsrpg-act-menu', { role: 'menu', 'aria-label': `${u.name}的行动`, 'data-scroll': 'actions' },
+        actionGroups([['特殊行动', special]], card),
         actionCard({ icon: 'fa-khanda', title: '攻击', note: attackBrief(u), tags: [`${targets.length} 个目标`], block: targets.length ? '' : '没有目标',
             onClick: () => { ui.mode = 'attack'; ui.skillId = null; ui.skillBack = null; app.render(); }, hint: targets.length ? '也可以直接点击敌人' : '射程内没有敌人' }),
         actionGroups(groups, card),
@@ -779,6 +782,7 @@ function placeMenu(app, b, u, stage, board, menu) {
 function skillBlock(b, u, sk) {
     if (sk.cdLeft > 0) return E.isQuick(sk) && Number(sk.cooldown) <= 1 ? '本回合已用' : `第 ${E.readyTurn(b, u, sk)} 回合可用`;
     if (sk.uses && !(sk.usesLeft > 0)) return '次数用完';
+    if (!E.specialReady(b, u, sk)) { const g = u.gauges?.find(x => x.id === sk.special.gauge); return sk.special.at === 'full' && g ? `${g.name} ${g.value}/${g.max}` : `需要${specialWhen(sk.special.name, sk.special)}`; }
     const cost = E.gaugeCost(u, sk);
     if (cost && cost.gauge.value < cost.amount) return `${cost.gauge.name} ${cost.gauge.value}/${cost.amount}`;
     return E.skillTargetTiles(b, u, sk).length ? '' : '没有目标';
@@ -804,8 +808,8 @@ function skillBrief(sk) {
 const effectBrief = e => e.type === 'heal_pct' ? `恢复 ${e.value}%HP` : e.type === 'heal' ? `恢复 MATK×${e.value}%` : E.effectLabel(e);
 
 /** 技能 / 道具卡片：名称＋简要，右侧是消耗与次数；不能用时改为写明原因 */
-function actionCard({ icon, emoji, title, note, tags = [], block = '', active = false, onClick, hint }) {
-    return h(`button.menu_button.tsrpg-btn.tsrpg-act${active ? '.active' : ''}`, { type: 'button', onclick: onClick, disabled: !!block, title: hint || '', 'aria-pressed': active ? 'true' : 'false' },
+function actionCard({ icon, emoji, title, note, tags = [], block = '', active = false, special = false, onClick, hint }) {
+    return h(`button.menu_button.tsrpg-btn.tsrpg-act${special ? '.special' : ''}${active ? '.active' : ''}`, { type: 'button', onclick: onClick, disabled: !!block, title: hint || '', 'aria-pressed': active ? 'true' : 'false' },
         h('span.tsrpg-act-icon', emoji || h(`i.fa-solid.${icon}`)),
         h('span.tsrpg-act-text',
             h('span.tsrpg-act-head', h('b', title), block ? h('small.tsrpg-act-tag.block', block) : tags.filter(Boolean).map(t => h('small.tsrpg-act-tag', t))),
