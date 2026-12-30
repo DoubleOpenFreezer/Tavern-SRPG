@@ -517,9 +517,6 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 .tsrpg-stats b { font-variant-numeric: tabular-nums; }
 .tsrpg-stats b.up { color: var(--tsrpg-ok); }
 .tsrpg-stats b.down { color: var(--tsrpg-danger); }
-.tsrpg-skills { font-size: 12.5px; }
-.tsrpg-skills > summary { cursor: pointer; }
-.tsrpg-skills > div { margin-top: 3px; }
 
 /* 行动按钮、预览、待发送列表 */
 .tsrpg-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

@@ -539,7 +539,7 @@ function onHover(app, b, x, y, refs) {
 }
 
 /** mini：战斗小窗里的固定高度状态卡，立绘在左，其余信息紧凑排列 */
-function unitCard(b, u, compact = false, rules = null, mini = false, ui = null) {
+function unitCard(b, u, compact = false, rules = null, mini = false) {
     const t = E.terrainAt(b, u.x, u.y);
     const pct = Math.round((u.hp / u.maxHp) * 100);
     const portrait = portraitImg(u);
@@ -568,14 +568,12 @@ function unitCard(b, u, compact = false, rules = null, mini = false, ui = null) 
             const def = E.EFFECTS[st.type] || {};
             return h(`span.tsrpg-chip${def.debuff ? '.debuff' : ''}`, { title: def.help || '' }, `${E.effectLabel(st)} · ${st.turns}回合`);
         })) : null,
-        mini && u.skills.length ? h('div.tsrpg-statuses', u.skills.map(sk =>
+        // 技能只列名字：完整说明在悬停提示和行动菜单里
+        u.skills.length ? h('div.tsrpg-statuses', u.skills.map(sk =>
             h(`span.tsrpg-chip.skill${E.skillUsable(sk, u) ? '' : '.off'}`, { title: `${skillInfo(u, sk)}${sk.desc ? `\n${sk.desc}` : ''}` }, `${sk.name}${sk.cdLeft > 0 ? ` ⏳${E.readyTurn(b, u, sk)}回合` : ''}`))) : null,
         compact ? null : h('div.tsrpg-muted', u.object
             ? `不会行动 · 位于${t.name}(${u.x + 1},${u.y + 1})`
             : `${KIND[u.atkType]}攻击${u.flying ? ' · 飞行' : ''}${u.side !== 'player' ? ` · ${AI_NAMES[u.ai] || u.ai}` : ''} · 位于${t.name}(${u.x + 1},${u.y + 1})`),
-        !compact && u.skills.length ? h('details.tsrpg-skills', { open: !!ui?.showSkills, ontoggle: e => { if (ui) ui.showSkills = e.target.open; } },
-            h('summary', `技能（${u.skills.length}）`), u.skills.map(sk =>
-                h('div.tsrpg-muted', `【${sk.name}】${skillInfo(u, sk)}${sk.cdLeft > 0 ? `（冷却中，第 ${E.readyTurn(b, u, sk)} 回合可用）` : ''}`))) : null,
         u.wb && !mini ? h('div.tsrpg-muted', h('i.fa-solid.fa-book'), ` ${u.wb.book} › ${u.wb.label}`) : null,
     ));
 }
@@ -997,7 +995,7 @@ function renderActive(app, root, b) {
     noteBox.addEventListener('input', e => { ui.note = e.target.value; });
 
     // 状态卡：悬停时临时换成看的那个单位；确认交战时双方都在交战面板里，不再显示
-    const card = v => v && v !== u ? unitCard(b, v, true, app.data.rules) : u ? unitCard(b, u, false, app.data.rules, false, ui)
+    const card = v => v && v !== u ? unitCard(b, v, true, app.data.rules) : u ? unitCard(b, u, false, app.data.rules)
         : h('div.tsrpg-side-hint', h('i.fa-solid.fa-hand-pointer'), ' 点击我方单位选择，右键取消。悬停查看地形与敌人。');
     refs.slot = h('div.tsrpg-side-slot', card());
     ui.showUnit = v => { if (!ui.busy) clear(refs.slot).append(card(v)); };
@@ -1162,9 +1160,8 @@ function engagementPanel(app, b) {
     const covered = t => actor && E.coverFor(b, actor, t, skill);
     return h('div.tsrpg-engagement',
         h('div.tsrpg-section-title', h('i.fa-solid.fa-khanda'), ' 战斗确认'),
-        h('b', `${actor?.name || '单位'} → ${skill ? skill.name : target?.name || '目标'}`),
+        h('b', { title: skill ? skillInfo(actor, skill) : '' }, `${actor?.name || '单位'} → ${skill ? skill.name : target?.name || '目标'}`),
         targets.length === 1 ? versusBanner(actor, covered(targets[0])?.unit || targets[0]) : null,
-        skill ? h('small.tsrpg-muted', skillSummary(skill)) : null,
         targets.length > 1 ? multiForecast(b, actor, skill, targets, app.data.rules) : targets.map(t => {
             const c = covered(t);
             if (!c) return previewCard(b, actor, t, app.data.rules, skill, E.defaultReaction(b, actor, t, app.data.rules, skill));
@@ -1172,7 +1169,6 @@ function engagementPanel(app, b) {
                 previewCard(b, actor, c.unit, app.data.rules, skill, E.defaultReaction(b, actor, c.unit, app.data.rules, skill, true))];
         }),
         !targets.length ? h('div.tsrpg-warn', fogView(b, app.bs) ? '范围内没有看得见的目标（迷雾中可能有敌人）；执行仍会消耗技能。' : '范围内没有目标；执行仍会消耗技能。') : null,
-        h('small.tsrpg-muted', '血条上的斜纹＝命中时将损失的 HP；悬停卡片可查看具体数值。'),
         h('div.tsrpg-row.tsrpg-engagement-buttons',
             button('战斗', () => performEngagement(app, b, false), { icon: 'fa-khanda', cls: 'primary' }),
             button('战斗并生成描写', () => performEngagement(app, b, true), { icon: 'fa-comment' }),
