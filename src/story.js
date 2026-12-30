@@ -50,7 +50,7 @@ export const GROWTH_SCHEMA = `{
   "unitTypes": [ 需要的新兵种（可省略） ]
 }`;
 
-const SKILL_FIELDS = ['name', 'kind', 'target', 'power', 'rangeMin', 'rangeMax', 'radius', 'attackMode', 'lineLength', 'mapTargets', 'cooldown', 'uses', 'hitMod', 'sureHit', 'quick', 'antiAir', 'desc'];
+const SKILL_FIELDS = ['name', 'kind', 'target', 'power', 'rangeMin', 'rangeMax', 'radius', 'attackMode', 'lineLength', 'mapTargets', 'cooldown', 'uses', 'hitMod', 'sureHit', 'quick', 'antiAir', 'noCounter', 'desc'];
 
 /** 比较技能是否真的有变化（旧技能可能缺少新版字段） */
 function skillKey(sk) {
@@ -257,7 +257,7 @@ export function normalizeGrowth(raw, profile, { entries = [], tune = false } = {
             const merged = skillFrom({ ...structuredClone(old), ...fields, name: str(fields.newName) || old.name }, u, warnings);
             if (!merged) return;
             merged.id = old.id;
-            if (old.cost) merged.cost = structuredClone(old.cost); // 变量消耗由玩家设定，AI 不修改
+            for (const k of ['cost', 'gauges']) if (old[k]) merged[k] = structuredClone(old[k]); // 对变量的消耗与影响由玩家设定，AI 不修改
             if (skillKey(merged) !== skillKey(normalizeSkill(structuredClone(old)))) editSkills.push({ id: old.id, before: old, after: merged });
         };
         for (const e of arr(r.editSkills)) {

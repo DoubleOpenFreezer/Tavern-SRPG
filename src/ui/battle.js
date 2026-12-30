@@ -797,10 +797,11 @@ function skillIcon(sk) {
 /** 技能卡片的第二行：只写最要紧的几项，完整说明在选中后显示 */
 function skillBrief(sk) {
     const side = E.skillTargetSide(sk);
-    if (side === 'self' || side === 'tile') return [side === 'self' ? '自身' : `传送 ${sk.rangeMax} 格`, ...sk.effects.map(effectBrief)].join(' · ');
+    const fx = [...sk.effects.map(effectBrief), ...(sk.gauges || []).filter(c => c.name && c.value).map(c => `${c.name} ${c.value > 0 ? '+' : ''}${c.value}`)];
+    if (side === 'self' || side === 'tile') return [side === 'self' ? '自身' : `传送 ${sk.rangeMax} 格`, ...fx].join(' · ');
     const range = sk.attackMode === 'mapLine' ? `直线 ${sk.lineLength || 3}` : `射程 ${sk.rangeMin === sk.rangeMax ? sk.rangeMax : `${sk.rangeMin}-${sk.rangeMax}`}`;
     const radius = sk.attackMode === 'mapArea' ? Math.max(1, Number(sk.radius) || 1) : sk.attackMode === 'mapLine' ? 0 : Number(sk.radius) || 0;
-    const what = sk.kind === 'support' ? sk.effects.map(effectBrief).join('、') : `${KIND[sk.kind]} ${sk.power}%`;
+    const what = sk.kind === 'support' ? fx.join('、') : `${KIND[sk.kind]} ${sk.power}%`;
     return [what, range, radius ? `范围 ${radius}` : null].filter(Boolean).join(' · ');
 }
 
@@ -1135,9 +1136,11 @@ function previewCard(b, actor, target, rules, skill, reaction, defendingView = f
         const label = E.matchupLabel(E.matchup(b, a, d));
         return label ? `${E.unitTypeName(b, a)}→${E.unitTypeName(b, d)}：${label}` : '';
     }).filter(Boolean);
+    const changes = E.gaugeChanges(skill?.gauges, target);
     return h('div.tsrpg-exchange-card', { title: `命中伤害 ${p.damage}，命中率 ${p.hit}%，期望伤害 ≈${approx(p.expectedDamage)}${p.responds ? `；${p.firstStrike ? '先攻' : '存活后反击'} ${p.counter}，命中率 ${p.counterHit}%` : ''}` },
         h('div.tsrpg-forecast', defendingView ? [hit, h('div.tsrpg-fc-vs', '⚔'), strike] : [strike, h('div.tsrpg-fc-vs', '⚔'), hit]),
         edges.length ? h('div.tsrpg-edge', h('i.fa-solid.fa-chess'), ` 兵种克制　${edges.join('；')}`) : null,
+        changes.length ? h('div.tsrpg-edge', `命中后${changes.map(c => `${c.gauge.name} ${c.from}→${c.to}`).join('、')}`) : null,
         p.firstStrike && p.counter >= E.effectiveHp(actor) ? h('div.tsrpg-warn', defendingView ? '我方先攻可能击败对手，使其无法出手。' : '我方存在先被击败、无法出手的风险。') : null);
 }
 
@@ -1278,7 +1281,7 @@ function askReaction(app, b, request) {
             versusBanner(target, attacker),
             cover ? h('div.tsrpg-muted', `援护：${target.name}替${cover.name}挡下这次攻击，可以防御或承受，不能反击。`) : null,
             !braced ? h('div.tsrpg-warn', `${target.name}韧性耗尽，无法防御或反击，只能承受全额伤害（己方阶段开始时回满）。`)
-                : !responds && !cover ? h('small.tsrpg-muted', E.hasStatus(target, 'seal_counter') ? `${target.name}的反击被封印，本次无法反击。` : '本次无法反击（射程、眩晕、反击设置或MAP攻击限制）。') : null,
+                : !responds && !cover ? h('small.tsrpg-muted', E.hasStatus(target, 'seal_counter') ? `${target.name}的反击被封印，本次无法反击。` : skill?.noCounter ? '这个技能无法被反击。' : '本次无法反击（射程、眩晕、反击设置或MAP攻击限制）。') : null,
             braced && !guard ? h('div.tsrpg-warn', `${target.name}的防御被封印，不能防御${responds ? '，可以反击或承受' : '，只能承受'}。`) : null,
             // 每个选项一张卡片：标题旁就是按钮，下面是双方血条预览
             responds ? option('选择反击时', 'counter', [counter, counterNarrate]) : null,

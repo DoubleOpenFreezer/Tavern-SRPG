@@ -163,7 +163,7 @@ function formatEventBody(e) {
                 if (r.reaction === 'defend') bits.push('选择防御');
                 if (r.damage != null) bits.push(`受到 ${r.damage} 点伤害${r.matchup ? `（兵种${r.matchup.dmg >= 100 ? '克制' : '劣势'}：${matchupLabel(r.matchup)}）` : ''}`);
                 if (r.heal != null) bits.push(`恢复 ${r.heal} 点生命`);
-                bits.push(...effectBits(r.effects));
+                bits.push(...effectBits(r.effects), ...gaugeBits(r));
                 const hp = r.hpBefore !== r.hpAfter || r.absorbed > 0 ? `（${hpChange(r)}）` : '';
                 if (e.teleport && !bits.length && !hp) return ''; // 纯传送：只描述位移
                 return `${who(r.target)} ${bits.join('，') || '不受影响'}${hp}${r.killed ? '，被击败' : ''}${counter}`;
@@ -175,7 +175,7 @@ function formatEventBody(e) {
             const desc = e.skill.desc ? `（${e.skill.desc}）` : '';
             const mode = e.skill.attackMode === 'mapLine' ? 'MAP直线' : e.skill.attackMode === 'mapArea' ? 'MAP范围' : '';
             const sp = e.skill.special;
-            const quick = `${sp ? `（特殊行动：${sp.owner.name}的${specialWord(sp)}${sp.after ? `，之后${sp.name} ${sp.after > 0 ? '+' : ''}${sp.after}` : ''}）` : ''}${e.skill.quick ? '（速攻，不消耗行动）' : ''}${e.skill.cost ? `（消耗${e.skill.cost.name} ${e.skill.cost.amount}，剩 ${e.skill.cost.left}/${e.skill.cost.max}）` : ''}`;
+            const quick = `${sp ? `（特殊行动：${sp.owner.name}的${specialWord(sp)}${sp.after ? `，之后${sp.name} ${sp.after > 0 ? '+' : ''}${sp.after}` : ''}）` : ''}${e.skill.noCounter ? '（无法被反击）' : ''}${e.skill.quick ? '（速攻，不消耗行动）' : ''}${e.skill.cost ? `（消耗${e.skill.cost.name} ${e.skill.cost.amount}，剩 ${e.skill.cost.left}/${e.skill.cost.max}）` : ''}`;
             return `${who(e.actor)} 释放${mode}${KIND[e.skill.kind]}技能【${e.skill.name}】${desc}${quick}：${parts.join('；') || '范围内没有目标'}。`;
         }
         case 'item': {
@@ -183,7 +183,7 @@ function formatEventBody(e) {
                 const bits = [];
                 if (r.damage != null) bits.push(`受到 ${r.damage} 点伤害`);
                 if (r.heal != null) bits.push(`恢复 ${r.heal} 点生命`);
-                bits.push(...effectBits(r.effects), ...(r.gauges || []).map(g => `${g.name} ${g.from}→${g.to}/${g.max}`));
+                bits.push(...effectBits(r.effects), ...gaugeBits(r));
                 return `${who(r.target)} ${bits.join('，') || '不受影响'}${r.hpBefore !== r.hpAfter || r.absorbed > 0 ? `（${hpChange(r)}）` : ''}${r.killed ? '，被击败' : ''}`;
             });
             return `我方使用道具【${e.item.name}】${e.item.desc ? `（${e.item.desc}）` : ''}${e.item.target === 'tile' ? `，目标 ${pos(e.at)}` : ''}：${parts.join('；') || '范围内没有目标'}。`;
@@ -316,6 +316,8 @@ export function upcomingWaves(battle) {
 
 const TARGET_NAMES = { ally: '友方', enemy: '敌方', self: '自身', tile: '传送自身到空地' };
 
+const gaugeBits = r => (r.gauges || []).map(g => `${g.name} ${g.from}→${g.to}/${g.max}`);
+
 /** 技能的一行说明，例如「辅助·友方 射程0-2 范围1 冷却3回合｜防御力上升30%（2回合）」 */
 export function skillSummary(sk) {
     const side = sk.kind === 'support' ? (sk.target || 'ally') : 'enemy';
@@ -327,11 +329,13 @@ export function skillSummary(sk) {
     if (sk.antiAir && side === 'enemy') parts.push('可对空');
     if (side === 'enemy' && sk.sureHit) parts.push('必中');
     else if (side === 'enemy' && Number(sk.hitMod)) parts.push(`命中${sk.hitMod > 0 ? '+' : ''}${sk.hitMod}%`);
+    if (sk.noCounter) parts.push('无法被反击');
     if (sk.uses) parts.push(`剩余${sk.usesLeft ?? sk.uses}/${sk.uses}次`);
     const fx = (sk.effects || []).map(e => {
         const label = effectLabel(e);
         return e.type === 'heal' ? `恢复HP（MATK×${e.value}%）` : e.type === 'heal_pct' ? `恢复HP（最大HP×${e.value}%）` : e.turns && !['cleanse'].includes(e.type) ? `${label}（${e.turns}回合）` : label;
     });
+    for (const c of sk.gauges || []) if (c.name && c.value) fx.push(`${c.name} ${c.value > 0 ? '+' : ''}${c.value}`);
     const map = sk.attackMode === 'mapLine' ? `MAP直线${sk.lineLength || 3}格，不反击` : sk.attackMode === 'mapArea' ? `MAP范围半径${Math.max(1, sk.radius || 1)}格，不反击` : '';
     if (map) parts.push(map, sk.mapTargets === 'enemy' ? '仅敌方' : '敌我全部（不伤害自己）');
     return parts.join(' ') + (fx.length ? `｜${fx.join('、')}` : '');

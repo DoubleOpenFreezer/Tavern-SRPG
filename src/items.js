@@ -1,7 +1,7 @@
 // 道具：玩家共用、不消耗行动、有次数限制。定义存在资料卡（profile.items），默认道具见 defaults.js 的 defaultItems。
 // 战斗中只在战场上记「本场用了几次」（b.itemsUsed），撤销 / 回溯会一并恢复；结束战斗时才从资料卡扣除不会补满的道具。
 import { makeItem, defaultItems } from './defaults.js';
-import { EFFECTS, alive, team, dist, tilesInRange, unitAt, visibleTo, visibleTiles, fogOn, applyEffects, applyDamage, reveal, ref, hiddenFromPlayer, terrainAt, effectLabel } from './engine.js';
+import { EFFECTS, alive, team, dist, tilesInRange, unitAt, visibleTo, visibleTiles, fogOn, applyEffects, applyDamage, applyGaugeChanges, reveal, ref, hiddenFromPlayer, terrainAt, effectLabel } from './engine.js';
 import { itemGaugeLabels, itemGaugeChanges } from './gauges.js';
 import { giveXp, gainText } from './growth.js';
 
@@ -142,8 +142,8 @@ export function useItem(b, item, x, y, rules, rng = Math.random) {
             if (r.effects.some(e => e.heal != null)) r.heal = r.effects.reduce((n, e) => n + (e.heal || 0), 0);
         }
         if (t.hp > 0 && item.gauges) {
-            const changes = itemGaugeChanges(item, t);
-            if (changes.length) r.gauges = changes.map(({ gauge, from, to }) => { gauge.value = to; return { name: gauge.name, from, to, max: gauge.max }; });
+            const changes = applyGaugeChanges(item.gauges, t);
+            if (changes.length) r.gauges = changes;
         }
         r.hpAfter = t.hp;
         return r;

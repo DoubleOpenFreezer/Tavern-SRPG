@@ -82,12 +82,12 @@ function specialEditor(app, g) {
         cur ? h('div.tsrpg-special',
             h('b', `${specialWhen(g.name, cur)}时，${SPECIAL_WHO[cur.who]}可以使用【${cur.skill.name}】`),
             h('div.tsrpg-grid4',
-                field('谁能用', select(Object.entries(SPECIAL_WHO), cur.who, set('who')), cur.who === 'ally' ? '包括友军和其他我方角色' : ''),
+                field('谁能用', select(Object.entries(SPECIAL_WHO), cur.who, v => { cur.who = v; cur.after = 0; save(); }), cur.who === 'ally' ? '包括友军和其他我方角色' : ''),
                 field(`${g.name}什么时候`, select(Object.entries(SPECIAL_AT), cur.at, set('at'))),
                 ['gte', 'lte'].includes(cur.at) ? field('数值', numInput(cur.value, set('value'), { min: 0, max: g.max }), `上限 ${g.max}`) : null,
-                field(`使用后${g.name}变化`, numInput(cur.after, set('after')), '正数增加，负数减少，0 为不变')),
+                cur.who === 'self' ? field(`使用后${g.name}变化`, numInput(cur.after, set('after')), '正数增加，负数减少，0 为不变') : null),
             units.length ? h('div', h('span.tsrpg-label', '只给这些单位（都不选＝所有单位）'),
                 h('div.tsrpg-row', units.map(u => checkbox(u.name, cur.units.includes(u.id), on => set('units')(on ? [...cur.units, u.id] : cur.units.filter(x => x !== u.id)))))) : null,
             skillForm(app, null, cur.skill, () => { g.specials = list.filter(s => s !== cur); save(); }),
-            h('small.tsrpg-muted', cur.who === 'self' ? '' : cur.who === 'enemy' ? '伤害技能和减益只能对处于这个状态的角色使用；想避免每个敌人都连续使用，可以设置冷却、次数，或让变量在使用后恢复一些。' : '治疗和增益只能对处于这个状态的角色使用；不加效果、只让变量恢复也可以。')) : null);
+            h('small.tsrpg-muted', cur.who === 'self' ? '' : cur.who === 'enemy' ? '伤害技能和减益只能对处于这个状态的角色使用；想避免每个敌人都连续使用，可以让技能给目标恢复一些变量，或设置冷却、次数。' : '治疗和增益只能对处于这个状态的角色使用；不加效果、只恢复变量也可以。')) : null);
 }

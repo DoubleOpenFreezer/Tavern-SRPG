@@ -2,7 +2,7 @@
 import { h, add, clear, button, select, field, numInput, textInput, textArea, checkbox, groupSections } from './dom.js';
 import { makeItem, defaultItems } from '../defaults.js';
 import { ITEM_EFFECTS, ITEM_WHEN, ITEM_TARGETS, ITEM_AFFECTS, DROP_FROM, itemLeft, itemSummary, normalizeItem } from '../items.js';
-import { effectRow, listItem, profileNote } from './editors.js';
+import { effectRow, gaugeRows, listItem, profileNote } from './editors.js';
 import { campPanel } from './camp.js';
 
 export function renderItemsTab(app, root) {
@@ -39,21 +39,9 @@ function dropEditor(app, i) {
         button('添加掉落来源', () => { i.drops.push({ from: 'all', id: '', chance: 10 }); save(); }, { icon: 'fa-plus' })];
 }
 
-/** 对自定义变量的影响；只对启用了该变量的角色有效 */
-function gaugeEditor(app, i) {
-    const gauges = app.data.gauges, list = i.gauges || [];
-    if (!gauges.length && !list.length) return null;
-    const save = () => { normalizeItem(i); app.save(); app.render(); };
-    return [h('div.tsrpg-section-title', '影响变量'),
-        h('small.tsrpg-muted', '正数恢复，负数减少；只对启用了该变量的角色有效。'),
-        list.map(c => {
-            const options = gauges.map(g => [g.id, g.name]);
-            if (!gauges.some(g => g.id === c.gauge)) options.push([c.gauge, '（已删除的变量）']);
-            return h('div.tsrpg-row', select(options, c.gauge, v => { c.gauge = v; save(); }), numInput(c.value, v => { c.value = v; save(); }),
-                button('', () => { list.splice(list.indexOf(c), 1); save(); }, { icon: 'fa-xmark', cls: 'danger', title: '移除' }));
-        }),
-        gauges.length ? button('添加变量', () => { i.gauges = [...list, { gauge: gauges[0].id, value: Math.ceil(gauges[0].max / 2) }]; save(); }, { icon: 'fa-plus' }) : null];
-}
+/** 对自定义变量的影响 */
+const gaugeEditor = (app, i) => gaugeRows(app, i, () => { normalizeItem(i); app.save(); app.render(); },
+    [h('div.tsrpg-section-title', '影响变量'), h('small.tsrpg-muted', '正数恢复，负数减少；只对启用了该变量的角色有效。')]);
 
 function itemForm(app, i) {
     const set = k => v => { i[k] = v; normalizeItem(i); app.save(); app.render(); };

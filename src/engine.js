@@ -335,6 +335,22 @@ export function gaugeCost(unit, skill) {
     return gauge ? { gauge, amount: Math.min(gauge.max, Math.round(Number(skill.cost.amount))) } : null;
 }
 
+/** 技能 / 道具的「影响变量」[{ gauge, value }] 会让这个单位的变量怎样变化（不修改），没有变化的不列出 */
+export const gaugeChanges = (list, u) => (list || []).flatMap(c => {
+    const gauge = u.gauges?.find(g => g.id === c.gauge);
+    const to = gauge && Math.max(0, Math.min(gauge.max, gauge.value + c.value));
+    return gauge && to !== gauge.value ? [{ gauge, from: gauge.value, to }] : [];
+});
+
+/** 让变化生效，返回写进战斗事件的记录 */
+export const applyGaugeChanges = (list, u) => gaugeChanges(list, u).map(({ gauge, from, to }) => {
+    gauge.value = to;
+    return { id: gauge.id, name: gauge.name, from, to, max: gauge.max };
+});
+
+/** AI 估值：给同伴补充、削减敌人的变量 */
+const gaugeScore = (unit, t, sk) => gaugeChanges(sk.gauges, t).reduce((n, c) => n + Math.max(0, (isFoe(unit, t) ? c.from - c.to : c.to - c.from) / c.gauge.max * 10), 0);
+
 // ---------------------------------------------------------------- 特殊行动
 // 变量到达某个值时才能用的技能（skill.special = { gauge, name, who, at, value, after }），由 gauges.js 的 syncGauges 加到单位上。
 // who：self 变量的主人自己 ; enemy 主人的敌人 ; ally 主人的同伴。after：使用后主人的变量增减多少。
@@ -479,6 +495,10 @@ export function normalizeSkill(sk) {
     if (!['normal', 'mapLine', 'mapArea'].includes(sk.attackMode) || sk.kind === 'support') sk.attackMode = 'normal';
     if (sk.lineLength == null) sk.lineLength = 3;
     if (!['all', 'enemy'].includes(sk.mapTargets)) sk.mapTargets = 'all';
+    // 可选字段：没有时不保留，已有角色卡的指纹不变
+    if (!sk.noCounter || sk.kind === 'support') delete sk.noCounter;
+    if (sk.gauges) sk.gauges = (Array.isArray(sk.gauges) ? sk.gauges : []).filter(c => c && typeof c.gauge === 'string').map(c => ({ ...c, value: Math.max(-9999, Math.min(9999, Math.round(Number(c.value) || 0))) }));
+    if (!sk.gauges?.length) delete sk.gauges;
     return sk;
 }
 
@@ -816,7 +836,7 @@ export function defenseDamage(damage, rules) {
 export function canRespond(b, attacker, defender, rules, skill = null, covering = false) {
     if (covering) return false; // 援护者不反击
     if (!isFoe(attacker, defender) || !canBrace(defender, rules) || !canCounter(b, defender, attacker)) return false;
-    if (skill && (skill.kind === 'support' || ['mapLine', 'mapArea'].includes(skill.attackMode))) return false;
+    if (skill && (skill.noCounter || skill.kind === 'support' || ['mapLine', 'mapArea'].includes(skill.attackMode))) return false;
     return !!rules.counter || (!skill && attacker.attackOrder === 'last' && defender.attackOrder !== 'last');
 }
 
@@ -1136,6 +1156,8 @@ export function doSkill(b, unit, skill, tx, ty, rules, rng = Math.random, respon
             r.effects = applyEffects(b, unit, t, skill.effects, rules, rng);
             const healed = r.effects.reduce((n, e) => n + (e.heal || 0), 0);
             if (r.effects.some(e => e.heal != null)) r.heal = healed;
+            const changes = applyGaugeChanges(skill.gauges, t);
+            if (changes.length) r.gauges = changes;
         }
         r.hpAfter = t.hp;
         return r;
@@ -1161,7 +1183,7 @@ export function doSkill(b, unit, skill, tx, ty, rules, rng = Math.random, respon
     if (!quick) endAction(b, unit);
     return {
         type: 'skill', turn: b.turn, actor: ref(unit),
-        skill: { name: skill.name, kind: skill.kind, target: side, desc: skill.desc || '', attackMode: skill.attackMode, mapTargets: skill.mapTargets, ...(quick ? { quick: true } : {}), ...(special ? { special } : {}), ...(cost ? { cost: { name: cost.gauge.name, amount: cost.amount, left: cost.gauge.value, max: cost.gauge.max } } : {}) },
+        skill: { name: skill.name, kind: skill.kind, target: side, desc: skill.desc || '', attackMode: skill.attackMode, mapTargets: skill.mapTargets, ...(quick ? { quick: true } : {}), ...(skill.noCounter ? { noCounter: true } : {}), ...(special ? { special } : {}), ...(cost ? { cost: { name: cost.gauge.name, amount: cost.amount, left: cost.gauge.value, max: cost.gauge.max } } : {}) },
         area: skillAreaTiles(b, unit, skill, tx, ty),
         at: { x: tx, y: ty }, results,
         ...(teleport ? { teleport } : {}),
@@ -1381,6 +1403,7 @@ function candidatesAt(b, unit, x, y, rules, filter, mode) {
                 for (const t of aff) {
                     const hit = skillHitChance(b, unit, sk, t, rules) / 100;
                     for (const e of sk.effects) score += effectScore(b, unit, t, e, rules) * hit;
+                    score += gaugeScore(unit, t, sk) * hit;
                 }
             } else {
                 if (!aff.some(t => filter(t) && skillHitChance(b, unit, sk, t, rules) > 0)) continue;
@@ -1396,13 +1419,13 @@ function candidatesAt(b, unit, x, y, rules, filter, mode) {
                     const value = 1 + (Math.min(dmg, life) / perHp + (dmg >= life ? 100 : 0)) * hit;
                     score += foe ? value : -value * 2;
                     if (foe && dmg < life) for (const e of sk.effects) score += effectScore(b, unit, t, e, rules) * 0.5 * hit;
+                    if (foe && dmg < life) score += gaugeScore(unit, t, sk) * 0.5 * hit;
                 }
             }
             // 有次数限制或冷却的技能，略微倾向于保留
             if (sk.uses || Number(sk.cooldown) > 1) score *= 0.9;
             if (sk.special && aff.length) {
-                // 给同伴补充变量本身就有价值；能用特殊行动时优先用（低于「优先攻击」特质）
-                if (sk.special.who === 'ally' && sk.special.after > 0) score = Math.max(score, 1);
+                // 能用特殊行动时优先用（低于「优先攻击」特质）
                 if (score > 0) score += 5000;
             }
             if (mode === 'attack' && score > 0 && aff.some(t => preferred.includes(t))) score += 10000;

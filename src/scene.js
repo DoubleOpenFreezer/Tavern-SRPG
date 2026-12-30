@@ -89,6 +89,8 @@ function sceneAttack(b, e) {
     return out.join('；');
 }
 
+const gaugeWords = r => (r.gauges || []).map(g => `${g.name}${g.to < g.from ? '减少' : g.to >= g.max ? '已满' : '增加'}`);
+
 function sceneSkill(b, e) {
     const parts = [];
     if (e.teleport) parts.push(`瞬移到${e.teleport.terrain}${landing(e.teleport)}`);
@@ -100,14 +102,14 @@ function sceneSkill(b, e) {
         else {
             if (r.damage != null) bits.push(`${bracing(r, '')}${hurt(b, r.target, r)}`);
             if (r.heal > 0) bits.push(`伤势${r.heal / maxHpOf(b, r.target, r) >= HEAVY ? '大为好转' : '有所缓解'}`);
-            bits.push(...effectWords(r.effects));
+            bits.push(...effectWords(r.effects), ...gaugeWords(r));
         }
         if (r.counter) bits.push(r.counter.hit === false ? '反击落空' : `反击，${e.actor.name}${hurt(b, e.actor, r.counter)}`);
         if (bits.length) parts.push(`${T}${guard}${bits.join('，')}`);
     }
     const sp = e.skill.special;
     const chance = sp ? sp.who === 'self' ? `${specialWord(sp)}，` : `趁${sp.owner.name}${specialWord(sp)}，` : '';
-    return `${who(e.actor)}${chance}${e.skill.cost ? `耗费${e.skill.cost.name}，` : ''}施展【${e.skill.name}】${e.skill.desc ? `（${e.skill.desc}）` : ''}${parts.length ? `：${parts.join('；')}` : '，没有命中任何目标'}`;
+    return `${who(e.actor)}${chance}${e.skill.cost ? `耗费${e.skill.cost.name}，` : ''}施展【${e.skill.name}】${e.skill.desc ? `（${e.skill.desc}）` : ''}${e.skill.noCounter ? '，让人无从反击' : ''}${parts.length ? `：${parts.join('；')}` : '，没有命中任何目标'}`;
 }
 
 function sceneItem(b, e) {
@@ -116,7 +118,7 @@ function sceneItem(b, e) {
         const bits = [];
         if (r.damage != null) bits.push(hurt(b, r.target, r));
         if (r.heal > 0) bits.push(`伤势${r.heal / maxHpOf(b, r.target, r) >= HEAVY ? '大为好转' : '有所缓解'}`);
-        bits.push(...effectWords(r.effects), ...(r.gauges || []).map(g => `${g.name}${g.to < g.from ? '减少' : g.to >= g.max ? '已满' : '增加'}`));
+        bits.push(...effectWords(r.effects), ...gaugeWords(r));
         if (bits.length) parts.push(`${who(r.target)}${bits.join('，')}`);
     }
     return `我方使用【${e.item.name}】${e.item.desc ? `（${e.item.desc.replace(/。$/, '')}）` : ''}${parts.length ? `：${parts.join('；')}` : '，没有波及任何目标'}`;

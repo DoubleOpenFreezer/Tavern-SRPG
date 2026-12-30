@@ -22,7 +22,7 @@
     "traits": [{ "name": "特质名", "desc": "说明", "effects": [{ "type": "特质效果 id", "value": 10, "flat": false }] }],
     "skills": [{ "name": "技能名", "kind": "physical|magical|support", "target": "enemy|ally|self|tile", "power": 150,
       "rangeMin": 1, "rangeMax": 1, "radius": 0, "attackMode": "normal|mapLine|mapArea", "lineLength": 3, "mapTargets": "all|enemy",
-      "cooldown": 0, "uses": 0, "hitMod": 0, "sureHit": false, "quick": false, "antiAir": false,
+      "cooldown": 0, "uses": 0, "hitMod": 0, "sureHit": false, "quick": false, "antiAir": false, "noCounter": false,
       "effects": [{ "type": "效果 id", "value": 30, "turns": 2 }], "desc": "技能描述" }],
     "notes": "" }],
   "maps": [{ "name": "地图名", "desc": "战场概况", "w": 12, "h": 8,
@@ -47,6 +47,7 @@
 - 技能效果 type 只能从以下预设中选：heal（恢复HP，数值单位：% MATK，立即生效）；heal_pct（恢复HP（按比例），数值单位：% 最大HP，立即生效）；cleanse（驱散减益，立即生效）；refresh（额外行动，立即生效）；recall（召回到身边，立即生效）；atk_up（攻击力上升，数值单位：%）；matk_up（魔攻上升，数值单位：%）；def_up（防御力上升，数值单位：%）；mdef_up（魔防上升，数值单位：%）；agi_up（敏捷上升，数值单位：%）；mov_up（移动力上升，数值单位：格）；vision_up（视野上升，数值单位：格）；regen（持续恢复，数值单位：% 最大HP / 回合）；temp_hp（临时HP，数值单位：% 最大HP）；taunt（嘲讽，数值单位：格（0＝全图））；cover（援护）；cover_area（范围援护，数值单位：格）；atk_down（攻击力下降，数值单位：%）；matk_down（魔攻下降，数值单位：%）；def_down（防御力下降，数值单位：%）；mdef_down（魔防下降，数值单位：%）；agi_down（敏捷下降，数值单位：%）；mov_down（移动力下降，数值单位：格）；vision_down（视野下降，数值单位：格）；reveal（暴露行踪）；poison（中毒，数值单位：% 最大HP / 回合）；stun（眩晕）；seal_defend（封印防御）；seal_counter（封印反击）。
 - 特质效果 type 只能从以下预设中选：atk_up（攻击力上升，数值单位：%）；matk_up（魔攻上升，数值单位：%）；def_up（防御力上升，数值单位：%）；mdef_up（魔防上升，数值单位：%）；agi_up（敏捷上升，数值单位：%）；mov_up（移动力上升，数值单位：格）；vision_up（视野上升，数值单位：格）；atk_down（攻击力下降，数值单位：%）；matk_down（魔攻下降，数值单位：%）；def_down（防御力下降，数值单位：%）；mdef_down（魔防下降，数值单位：%）；agi_down（敏捷下降，数值单位：%）；mov_down（移动力下降，数值单位：格）；vision_down（视野下降，数值单位：格）；regen（回合开始恢复HP（比例），数值单位：% 最大HP）；regen_flat（回合开始恢复HP（固定），数值单位：HP）；attract（吸引敌人优先攻击，数值单位：格（0＝全图））；属性类效果 flat=true 时为固定值，否则为百分比。
 - 地形 effects 是单位落脚（移动终点、传送、召回）时获得的效果，type 只能从以下预设中选：heal_pct（恢复HP（按比例），数值单位：% 最大HP，立即生效）；cleanse（驱散减益，立即生效）；atk_up（攻击力上升，数值单位：%）；matk_up（魔攻上升，数值单位：%）；def_up（防御力上升，数值单位：%）；mdef_up（魔防上升，数值单位：%）；agi_up（敏捷上升，数值单位：%）；mov_up（移动力上升，数值单位：格）；vision_up（视野上升，数值单位：格）；regen（持续恢复，数值单位：% 最大HP / 回合）；temp_hp（临时HP，数值单位：% 最大HP）；taunt（嘲讽，数值单位：格（0＝全图））；atk_down（攻击力下降，数值单位：%）；matk_down（魔攻下降，数值单位：%）；def_down（防御力下降，数值单位：%）；mdef_down（魔防下降，数值单位：%）；agi_down（敏捷下降，数值单位：%）；mov_down（移动力下降，数值单位：格）；vision_down（视野下降，数值单位：格）；reveal（暴露行踪）；poison（中毒，数值单位：% 最大HP / 回合）；stun（眩晕）；seal_defend（封印防御）；seal_counter（封印反击）；例如沼泽「封印防御」、圣泉「临时HP」。没有就省略。
+- noCounter：伤害技能打出后目标无法反击（仍可防御），适合少数威力大或突袭类的招式，不要滥用。
 - 对空：单位的 antiAir＝普通攻击可以打到飞行单位（弓箭手等），技能的 antiAir＝该技能可以打到飞行单位（火球、箭雨等）。当前规则下任何攻击都能打到飞行单位，antiAir 只在以后开启对空规则时生效。
 - 兵种克制 vs：dmg 伤害倍率%（100 不变），hit 命中修正%，tough 被攻击方招架时消耗的韧性倍数（默认 1）。
 - 地图坐标 x、y 从 1 开始（x 列从左到右，y 行从上到下）。rows 的每个字符都必须出现在 legend 里，legend 的值是地形名（已有或本次新建的）。
@@ -78,9 +79,9 @@
   - 技能写 `"cost": { "gauge": "奥义条", "amount": 100 }` 就会消耗它，不足时不能使用；该单位必须在这个变量的 units 里。
   - hint 告诉 AI 怎么描写；levels 是各阶段的描写，可写 full（满）、high（有余（30% 以上））、low（偏低（不足 30%））、empty（空），都可以省略。例如 "levels": { "empty": "法力耗尽，面色苍白" }。
   - specials 特殊行动：变量到达条件时才能使用的技能，能用时 AI 优先使用。例如魔剑士 MP 归零、魔法屏障消失时，敌人可以用高威力攻击：
-    `"specials": [{ "who": "enemy", "at": "empty", "skill": { "name": "破魔重击", "kind": "physical", "power": 250, "cooldown": 2, "desc": "趁屏障消失全力劈下" } }]`
-  - who：self＝自己、enemy＝敌人、ally＝友军（ally 包括其他我方角色）；at：full＝满了、empty＝归零、gte＝不低于、lte＝不高于（gte / lte 要写 value）；after 是使用后变量的增减，例如怒气杀招写 -100；units 限定哪些敌人或友军能用，省略＝全部；skill 写法同单位的技能，不能写 cost。
-  - 道具写 `"gauges": [{ "gauge": "MP", "value": 50 }]` 就会增减目标的变量，负数为减少；只对启用了它的角色有效。
+    `"specials": [{ "who": "enemy", "at": "empty", "skill": { "name": "破魔重击", "kind": "physical", "power": 250, "noCounter": true, "gauges": [{ "gauge": "MP", "value": 30 }], "cooldown": 2, "desc": "趁屏障消失全力劈下" } }]`
+  - who：self＝自己、enemy＝敌人、ally＝友军（ally 包括其他我方角色）；at：full＝满了、empty＝归零、gte＝不低于、lte＝不高于（gte / lte 要写 value）；after 只用于 self，是使用后变量的增减，例如怒气杀招写 -100；units 限定哪些敌人或友军能用，省略＝全部；skill 写法同单位的技能，不能写 cost。
+  - 道具或技能（包括 specials 里的）写 `"gauges": [{ "gauge": "MP", "value": 50 }]` 就会增减目标的变量，技能要命中才生效；负数为减少；只对启用了它的角色有效。
 - 单位的 `portrait` 立绘：`http(s)://` 或 `data:image/…;base64,` 图片地址，或相对于设计文件的本地图片路径（如 `images/艾琳.png`，由命令行工具内嵌进角色卡），`char`＝当前角色卡头像，`user`＝用户头像，`none`＝不显示；省略时按 `{{char}}` / `{{user}}` 别名自动使用头像。没有现成图片就省略，不要编造地址。用在状态卡、交战确认和技能特写。
 - 单位的 `avatar` 头像：写法同 `portrait`，用在棋子上；省略时从立绘自动截取头部，通常不用写。
 - 单位的 `face` 头像取景：`x` / `y` 是横向 / 纵向位置（0–100，y 越小越靠上），`zoom` 是放大倍数（1–5）。`pose` 是立绘的取景，写法相同。两者省略时会按图片内容自动取景，通常不用写。

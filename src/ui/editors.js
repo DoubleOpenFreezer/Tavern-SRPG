@@ -310,6 +310,20 @@ export function effectRow(app, sk, e, defs = EFFECTS) {
     );
 }
 
+/** 技能 / 道具对自定义变量的影响；只对启用了该变量的角色有效 */
+export function gaugeRows(app, owner, save, title) {
+    const gauges = app.data.gauges, list = owner.gauges || [];
+    if (!gauges.length && !list.length) return null;
+    return [title,
+        list.map(c => {
+            const options = gauges.map(g => [g.id, g.name]);
+            if (!gauges.some(g => g.id === c.gauge)) options.push([c.gauge, '（已删除的变量）']);
+            return h('div.tsrpg-row', select(options, c.gauge, v => { c.gauge = v; save(); }), numInput(c.value, v => { c.value = v; save(); }),
+                button('', () => { list.splice(list.indexOf(c), 1); save(); }, { icon: 'fa-xmark', cls: 'danger', title: '移除' }));
+        }),
+        gauges.length ? button('添加变量', () => { owner.gauges = [...list, { gauge: gauges[0].id, value: Math.ceil(gauges[0].max / 2) }]; save(); }, { icon: 'fa-plus' }) : null];
+}
+
 /** onRemove：删除技能的方式；特殊行动没有所属单位（u 为 null） */
 export function skillForm(app, u, sk, onRemove = () => u.skills.splice(u.skills.indexOf(sk), 1)) {
     normalizeSkill(sk);
@@ -364,6 +378,7 @@ export function skillForm(app, u, sk, onRemove = () => u.skills.splice(u.skills.
             h('div', { style: { width: '90px' } }, numInput(sk.hitMod, set('hitMod'), { min: -100, max: 100, step: 5 })),
             checkbox('必中（无视闪避）', sk.sureHit, set('sureHit', true)),
             checkbox('可以对空', sk.antiAir, set('antiAir', true), '例如火球：战斗规则中「飞行单位」设为「只能被对空攻击打到」时，只有对空的技能能打到飞行单位（范围技能也只波及对空能打到的单位）'),
+            support || map ? null : checkbox('无法被反击', !!sk.noCounter, set('noCounter', true), '目标不能反击这个技能，仍可以防御'),
             h('small.tsrpg-muted', '对友方的技能必定命中'),
         ),
         h('div.tsrpg-label', support ? '效果' : '附加效果（命中且未被击败的目标获得）'),
@@ -374,8 +389,9 @@ export function skillForm(app, u, sk, onRemove = () => u.skills.splice(u.skills.
                 sk.effects.push({ type, value: EFFECTS[type].value, turns: EFFECTS[type].instant ? 0 : 2 });
                 app.save(); app.render();
             }, { icon: 'fa-plus' }),
-            u && support && !tile && !sk.effects.length ? h('small.tsrpg-warn', '辅助技能至少需要一个效果') : null,
+            support && !tile && !sk.effects.length && !sk.gauges?.length ? h('small.tsrpg-warn', '辅助技能至少需要一个效果') : null,
         ),
+        gaugeRows(app, sk, () => { app.save(); app.render(); }, h('div.tsrpg-label', '影响目标的变量（正数恢复，负数减少；只对启用了该变量的角色有效）')),
         h('div.tsrpg-row',
             textInput(sk.desc, set('desc'), '技能描述（会告诉 LLM，用于描写）'),
             button('', () => { onRemove(); app.save(); app.render(); }, { icon: 'fa-trash', cls: 'danger', title: '删除技能' }),

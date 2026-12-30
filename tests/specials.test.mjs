@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { makeUnit, makeSkill, makeMap, makeProfile, defaultRules } from '../src/defaults.js';
 import * as E from '../src/engine.js';
-import { makeGauge, normalizeGauge, syncGauges, applyGauges, gaugeNotice, gaugeNotes, shownSkills, makeSpecial } from '../src/gauges.js';
+import { makeGauge, normalizeGauge, syncGauges, applyGauges, gaugeNotice, gaugeNotes, shownSkills, makeSpecial, removeGauge } from '../src/gauges.js';
 import { formatEvent } from '../src/narrator.js';
 import { sceneText } from '../src/scene.js';
 import { buildFromDesign, designFromProfile, DESIGN_FORMAT } from '../src/creator.js';
@@ -114,12 +114,12 @@ test('试玩评估会用到特殊行动', () => {
 test('写卡工具：特殊行动写入、还原与检查', () => {
     const raw = { format: DESIGN_FORMAT, name: '魔剑士', units: [{ name: '魔剑士', side: 'player', squad: true, hp: 1200 }, { name: '敌兵', side: 'enemy', hp: 800 }, { name: '修女', side: 'ally', hp: 800 }],
         gauges: [{ name: 'MP', max: 100, start: 'full', gains: { attacked: -30 }, units: ['魔剑士'], specials: [
-            { who: 'enemy', at: 'empty', units: ['敌兵'], skill: { name: '破魔重击', kind: 'physical', power: 250, cooldown: 2 } },
-            { who: 'ally', at: 'lte', value: 20, after: 40, skill: { name: '渡魔', kind: 'support', target: 'ally', rangeMax: 2 } }] }] };
+            { who: 'enemy', at: 'empty', units: ['敌兵'], skill: { name: '破魔重击', kind: 'physical', power: 250, cooldown: 2, noCounter: true, gauges: [{ gauge: 'MP', value: 30 }] } },
+            { who: 'ally', at: 'lte', value: 20, skill: { name: '渡魔', kind: 'support', target: 'ally', rangeMax: 2, gauges: [{ gauge: 'MP', value: 40 }] } }] }] };
     const r = buildFromDesign(raw);
     assert.deepEqual(r.errors, []);
     const [a, c] = r.profile.gauges[0].specials;
-    assert.deepEqual([a.units, a.skill.power, c.after, c.skill.effects], [[r.profile.units[1].id], 250, 40, []]);
+    assert.deepEqual([a.units, a.skill.power, a.skill.noCounter, a.skill.gauges[0].value, c.skill.gauges[0].value, c.skill.effects], [[r.profile.units[1].id], 250, true, 30, 40, []]);
     const out = designFromProfile(r.profile), again = buildFromDesign(out);
     assert.deepEqual(again.errors, []);
     assert.deepEqual(again.profile.gauges, r.profile.gauges);
@@ -127,4 +127,34 @@ test('写卡工具：特殊行动写入、还原与检查', () => {
     bad.gauges[0].specials = [{ who: 'boss', at: 'empty', skill: { name: 'x', cost: { gauge: 'MP' } } }, { who: 'ally', at: 'gte', value: 500, skill: { name: 'y', kind: 'support' } }];
     const errors = buildFromDesign(bad).errors.join('\n');
     assert.match(errors, /boss/); assert.match(errors, /cost/); assert.match(errors, /没有任何效果/);
+});
+
+test('破魔重击：无法被反击，命中后给目标恢复 MP，且不会被「受到攻击」的变化抵消', () => {
+    const { p, b, hero, foe, boss, g } = setup([{ ...breaker, skill: { ...breaker.skill, noCounter: true, gauges: [{ gauge: 'mp', value: 30 }] } }], { at: [[1, 1], [7, 0], [7, 1], [2, 1], [1, 2]] });
+    g.value = 0;
+    const sk = special(foe);
+    assert.equal(E.canRespond(b, foe, hero, rules, sk), false);
+    assert.equal(E.canRespond(b, foe, hero, rules), true);
+    const ev = E.doSkill(b, foe, sk, 1, 1, rules, () => 0.5, { [hero.uid]: 'counter' });
+    assert.ok(!ev.results[0].counter);
+    assert.match(formatEvent(ev), /无法被反击/); assert.match(formatEvent(ev), /MP 0→30\/100/);
+    assert.match(sceneText(b, ev), /MP增加/);
+    applyGauges(b, [ev], p);
+    assert.equal(g.value, 30, '不再扣除「受到攻击 -60」');
+    assert.deepEqual(E.skillTargetTiles(b, boss, special(boss)), [], '后面的敌人不能接着用');
+});
+
+test('未命中不改变变量；普通技能也能影响变量；删除变量会一并清理', () => {
+    const { p, b, hero, foe, mp, g } = setup([breaker], { at: [[1, 1], [7, 0], [7, 1], [2, 1], [7, 3]] });
+    const drain = E.normalizeSkill(makeSkill({ id: 'd', name: '吸魔', gauges: [{ gauge: 'mp', value: -40 }] }));
+    foe.skills.push(structuredClone(drain));
+    const miss = E.doSkill(b, foe, foe.skills.at(-1), 1, 1, { ...rules, hitEnabled: true, minHit: 0, baseHit: 0 }, () => 0.9999);
+    if (miss.results[0].missed) assert.equal(g.value, 100);
+    foe.acted = false;
+    const ev = E.doSkill(b, foe, foe.skills.at(-1), 1, 1, rules);
+    assert.deepEqual([ev.results[0].gauges[0].to, hero.gauges[0].value], [60, 60]);
+    p.units[3].skills = [drain]; mp.specials[0].skill.gauges = [{ gauge: 'mp', value: 5 }];
+    removeGauge(p, mp);
+    assert.ok(!('gauges' in drain));
+    assert.ok(!('noCounter' in E.normalizeSkill(makeSkill({ noCounter: false }))), '默认值不写进资料卡');
 });

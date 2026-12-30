@@ -71,6 +71,7 @@ export function designRules(rules = {}) {
         `- 技能效果 type 只能从以下预设中选：${effectList(EFFECTS)}。`,
         `- 特质效果 type 只能从以下预设中选：${effectList(TRAIT_EFFECTS)}；属性类效果 flat=true 时为固定值，否则为百分比。`,
         `- 地形 effects 是单位落脚（移动终点、传送、召回）时获得的效果，type 只能从以下预设中选：${effectList(TERRAIN_EFFECTS)}；例如沼泽「封印防御」、圣泉「临时HP」。没有就省略。`,
+        '- noCounter：伤害技能打出后目标无法反击（仍可防御），适合少数威力大或突袭类的招式，不要滥用。',
         `- 对空：单位的 antiAir＝普通攻击可以打到飞行单位（弓箭手等），技能的 antiAir＝该技能可以打到飞行单位（火球、箭雨等）。${rules.airTarget === 'antiAir' ? '当前规则：飞行单位只能被对空攻击或其他飞行单位打到，请给远程、对空类单位和技能设置 antiAir，并确保有飞行敌人时我方有对空手段。' : '当前规则下任何攻击都能打到飞行单位，antiAir 只在以后开启对空规则时生效。'}`,
         '- 兵种克制 vs：dmg 伤害倍率%（100 不变），hit 命中修正%，tough 被攻击方招架时消耗的韧性倍数（默认 1）。',
         '- 地图坐标 x、y 从 1 开始（x 列从左到右，y 行从上到下）。rows 的每个字符都必须出现在 legend 里，legend 的值是地形名（已有或本次新建的）。',
@@ -107,7 +108,7 @@ export const SCHEMA = `{
     "traits": [{ "name": "特质名", "desc": "说明", "effects": [{ "type": "特质效果 id", "value": 10, "flat": false }] }],
     "skills": [{ "name": "技能名", "kind": "physical|magical|support", "target": "enemy|ally|self|tile", "power": 150,
       "rangeMin": 1, "rangeMax": 1, "radius": 0, "attackMode": "normal|mapLine|mapArea", "lineLength": 3, "mapTargets": "all|enemy",
-      "cooldown": 0, "uses": 0, "hitMod": 0, "sureHit": false, "quick": false, "antiAir": false,
+      "cooldown": 0, "uses": 0, "hitMod": 0, "sureHit": false, "quick": false, "antiAir": false, "noCounter": false,
       "effects": [{ "type": "效果 id", "value": 30, "turns": 2 }], "desc": "技能描述" }],
     "notes": "" }],
   "maps": [{ "name": "地图名", "desc": "战场概况", "w": 12, "h": 8,
@@ -387,7 +388,7 @@ export function skillFrom(s, u, warnings) {
         power: int(s.power, 150, 0, 1000), rangeMin: int(s.rangeMin, 1, 0, 20), rangeMax: int(s.rangeMax, 1, 0, 20), radius: int(s.radius, 0, 0, 10),
         attackMode: kind === 'support' ? 'normal' : pick(s.attackMode, ['normal', 'mapLine', 'mapArea'], 'normal'), lineLength: int(s.lineLength, 3, 1, 40),
         mapTargets: pick(s.mapTargets, ['all', 'enemy'], 'all'), cooldown: int(s.cooldown, 0, 0, 99), uses: int(s.uses, 0, 0, 99),
-        hitMod: int(s.hitMod, 0, -100, 100), sureHit: bool(s.sureHit), quick: kind === 'support' && bool(s.quick), antiAir: bool(s.antiAir),
+        hitMod: int(s.hitMod, 0, -100, 100), sureHit: bool(s.sureHit), quick: kind === 'support' && bool(s.quick), antiAir: bool(s.antiAir), noCounter: bool(s.noCounter),
     });
     sk.rangeMax = Math.max(sk.rangeMin, sk.rangeMax);
     if (sk.attackMode === 'mapArea') sk.radius = Math.max(1, sk.radius);
@@ -397,7 +398,7 @@ export function skillFrom(s, u, warnings) {
         const def = EFFECTS[type];
         return { type, value: def.noValue ? 0 : num(e.value, def.value ?? 0, 0, 999), turns: def.instant ? 0 : int(e.turns, 2, 1, 99) };
     }).filter(Boolean);
-    if (kind === 'support' && sk.target !== 'tile' && !sk.effects.length) {
+    if (kind === 'support' && sk.target !== 'tile' && !sk.effects.length && !arr(s.gauges).length) {
         warnings.push(`「${u.name}」的辅助技能「${name}」没有有效效果，已忽略`);
         return null;
     }

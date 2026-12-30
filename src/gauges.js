@@ -1,7 +1,7 @@
 // 自定义变量：奥义条、MP 等，由玩家定义并指定给小队里的角色；AI 控制的单位没有。
 // 定义存在资料卡（profile.gauges），数值存在战场单位上（u.gauges），撤销 / 回溯会一并恢复；每场战斗重新开始。
 // 技能的消耗写在 skill.cost = { gauge, amount }，扣除与可用判定见 engine.js 的 gaugeCost。
-import { alive, getUnit, isFoe, gaugeCost, gaugeMet, normalizeSkill, specialOwners } from './engine.js';
+import { alive, getUnit, isFoe, gaugeCost, gaugeChanges, gaugeMet, normalizeSkill, specialOwners } from './engine.js';
 import { inSquad } from './growth.js';
 import { uid, makeSkill } from './defaults.js';
 
@@ -32,6 +32,7 @@ export function gaugeWord(g) {
 
 // ---------------------------------------------------------------- 特殊行动
 // g.specials = [{ id, who, at, value, after, units, skill }]：变量到达条件时，自己 / 敌人 / 友军可以使用 skill。
+// after 只用于 who＝self（使用后自己的变量增减）；敌人和友军用技能的「影响变量」skill.gauges 改变目标的变量。
 // 开战时加到场上单位的技能里（skill.special），条件判定、优先级与使用后的变化见 engine.js 的「特殊行动」。
 
 export const SPECIAL_WHO = { self: '自己', enemy: '敌人', ally: '友军' };
@@ -45,21 +46,26 @@ export const specialWord = sp => `${sp.name}${{ full: '已满', empty: '归零',
 
 export const SPECIAL_PRESETS = {
     self: { label: '自己的杀招', make: g => ({ who: 'self', at: 'full', after: -g.max, skill: { name: '杀招', kind: 'physical', power: 300, desc: '' } }) },
-    enemy: { label: '敌人的特殊攻击', make: () => ({ who: 'enemy', at: 'empty', skill: { name: '破绽强袭', kind: 'physical', power: 250, desc: '' } }) },
-    ally: { label: '友军的支援', make: g => ({ who: 'ally', at: 'empty', after: Math.ceil(g.max / 2), skill: { name: '支援', kind: 'support', target: 'ally', rangeMin: 1, rangeMax: 2, cooldown: 3, desc: '' } }) },
+    enemy: { label: '敌人的特殊攻击', make: g => ({ who: 'enemy', at: 'empty', skill: { name: '破绽强袭', kind: 'physical', power: 250, noCounter: true, gauges: [{ gauge: g.id, value: Math.ceil(g.max * 0.3) }], desc: '' } }) },
+    ally: { label: '友军的支援', make: g => ({ who: 'ally', at: 'empty', skill: { name: '支援', gauges: [{ gauge: g.id, value: Math.ceil(g.max / 2) }], kind: 'support', target: 'ally', rangeMin: 1, rangeMax: 2, cooldown: 3, desc: '' } }) },
 };
 
-function normalizeSpecial(s, max) {
+function normalizeSpecial(s, { id: gauge, max }) {
     const who = Object.hasOwn(SPECIAL_WHO, s.who) ? s.who : 'enemy', at = Object.hasOwn(SPECIAL_AT, s.at) ? s.at : 'empty';
     const skill = normalizeSkill({ ...makeSkill(), ...s.skill });
-    delete skill.cost; // 变化统一由 after 决定
+    delete skill.cost; // 自己的变量由 after 决定
+    let after = int(s.after, 0, -9999, 9999);
+    if (who !== 'self') {
+        if (after && !skill.gauges?.some(c => c.gauge === gauge)) skill.gauges = [...(skill.gauges || []), { gauge, value: after }];
+        after = 0;
+    }
     return {
-        id: s.id || uid('sp'), who, at, value: at === 'gte' || at === 'lte' ? int(s.value, Math.round(max / 2), 0, max) : 0, after: int(s.after, 0, -9999, 9999),
+        id: s.id || uid('sp'), who, at, value: at === 'gte' || at === 'lte' ? int(s.value, Math.round(max / 2), 0, max) : 0, after,
         units: who === 'self' || !Array.isArray(s.units) ? [] : [...new Set(s.units.filter(x => typeof x === 'string'))], skill,
     };
 }
 
-export const makeSpecial = (g, preset = 'enemy') => normalizeSpecial(SPECIAL_PRESETS[preset].make(g), g.max);
+export const makeSpecial = (g, preset = 'enemy') => normalizeSpecial(SPECIAL_PRESETS[preset].make(g), g);
 
 /** 一个单位应有的特殊行动。who＝友军时包括其他我方角色；units 为空表示不限单位 */
 function specialsFor(b, u, gauges) {
@@ -67,13 +73,21 @@ function specialsFor(b, u, gauges) {
     const has = (v, g) => v.gauges?.some(x => x.id === g.id);
     return gauges.flatMap(g => g.specials.filter(s => (s.who === 'self' ? has(u, g)
         : (!s.units.length || s.units.includes(u.defId)) && b.units.some(v => v !== u && has(v, g) && isFoe(v, u) === (s.who === 'enemy'))))
-        .map(s => ({ ...structuredClone(s.skill), id: s.id, special: { gauge: g.id, name: g.name, who: s.who, at: s.at, value: s.value, after: s.after } })));
+        .map(s => ({ ...normalizeSkill(structuredClone(s.skill)), id: s.id, special: { gauge: g.id, name: g.name, who: s.who, at: s.at, value: s.value, after: s.after } })));
+}
+
+/** 战场上的技能记下所影响变量的名字，说明文字要用；返回是否有变化 */
+function nameChanges(sk, names) {
+    let changed = false;
+    for (const c of sk.gauges || []) if (c.name !== names.get(c.gauge)) { c.name = names.get(c.gauge); changed = true; }
+    return changed;
 }
 
 /** 更新一个单位的特殊行动，保留冷却与剩余次数；排在最前面 */
-function syncSpecials(b, u, gauges) {
+function syncSpecials(b, u, gauges, names) {
     const old = (u.skills || []).filter(s => s.special);
     const next = specialsFor(b, u, gauges).map(s => {
+        nameChanges(s, names);
         const o = old.find(x => x.id === s.id), uses = Number(s.uses) || 0;
         return { ...s, usesLeft: o && o.uses === s.uses ? o.usesLeft : uses, cdLeft: Math.min(o?.cdLeft || 0, Number(s.cooldown) || 1) };
     });
@@ -109,7 +123,7 @@ export function normalizeGauge(g) {
     if (!g.hint) delete g.hint;
     g.levels = Object.fromEntries(Object.keys(GAUGE_LEVELS).map(k => [k, String(g.levels?.[k] || '').trim()]).filter(([, v]) => v));
     if (!Object.keys(g.levels).length) delete g.levels;
-    g.specials = (Array.isArray(g.specials) ? g.specials : []).filter(s => s && typeof s === 'object').map(s => normalizeSpecial(s, g.max));
+    g.specials = (Array.isArray(g.specials) ? g.specials : []).filter(s => s && typeof s === 'object').map(s => normalizeSpecial(s, g));
     if (!g.specials.length) delete g.specials;
     g.units = Array.isArray(g.units) ? [...new Set(g.units.filter(x => typeof x === 'string'))] : [];
     return g;
@@ -143,17 +157,20 @@ export function syncGauges(b, profile) {
         if (next.length) u.gauges = next; else delete u.gauges;
         changed = true;
     }
-    const special = (profile.gauges || []).filter(g => g.specials?.length);
-    for (const u of b.units) if (syncSpecials(b, u, special)) changed = true;
+    const special = (profile.gauges || []).filter(g => g.specials?.length), names = new Map((profile.gauges || []).map(g => [g.id, g.name]));
+    for (const u of b.units) {
+        if (syncSpecials(b, u, special, names)) changed = true;
+        for (const s of u.skills || []) if (nameChanges(s, names)) changed = true;
+    }
     return changed;
 }
 
-/** 从战斗事件里找出变量变化的时机：add(uid, 时机) */
+/** 从战斗事件里找出变量变化的时机：add(uid, 时机, 不再变化的变量)。这一击已经直接改变的变量，不再计算「受到攻击」 */
 function scan(b, events, add) {
     const blow = (attacker, defender, r, count = true) => {
         if (!r || !isFoe(attacker, defender)) return false;
         if (count) add(attacker.uid, 'attack');
-        add(defender.uid, 'attacked');
+        add(defender.uid, 'attacked', r.gauges);
         if (r.killed) add(attacker.uid, 'kill');
         return true;
     };
@@ -185,9 +202,9 @@ export function applyGauges(b, events, profile) {
     syncGauges(b, profile);
     const before = new Map(b.units.flatMap(u => (u.gauges || []).map(g => [g, g.value])));
     if (!before.size) return [];
-    scan(b, events, (id, key) => {
+    scan(b, events, (id, key, done) => {
         const u = getUnit(b, id);
-        if (u?.hp > 0) for (const g of u.gauges || []) g.value = Math.max(0, Math.min(g.max, g.value + (g.gains[key] || 0)));
+        if (u?.hp > 0) for (const g of u.gauges || []) if (!done?.some(c => c.id === g.id)) g.value = Math.max(0, Math.min(g.max, g.value + (g.gains[key] || 0)));
     });
     const defs = new Map((profile.gauges || []).map(g => [g.id, g]));
     // 使用特殊行动时已经改过变量（在 doSkill 里），这里只看结算前后的差别
@@ -231,18 +248,14 @@ export const itemGaugeLabels = (item, gauges = []) => (item.gauges || []).flatMa
     return g ? [`${g.name} ${c.value > 0 ? '+' : ''}${c.value}`] : [];
 });
 
-/** 道具会让这个单位的变量怎样变化（不修改），没有变化的不列出 */
-export const itemGaugeChanges = (item, u) => (item.gauges || []).flatMap(c => {
-    const gauge = u.gauges?.find(g => g.id === c.gauge);
-    const to = gauge && Math.max(0, Math.min(gauge.max, gauge.value + c.value));
-    return gauge && to !== gauge.value ? [{ gauge, from: gauge.value, to }] : [];
-});
+export const itemGaugeChanges = (item, u) => gaugeChanges(item.gauges, u);
 
-/** 删除变量，同时去掉技能上的消耗与道具上的影响 */
+/** 删除变量，同时去掉技能上的消耗，以及技能与道具上的影响 */
 export function removeGauge(profile, g) {
     profile.gauges.splice(profile.gauges.indexOf(g), 1);
     for (const u of profile.units) for (const s of u.skills || []) if (s.cost?.gauge === g.id) delete s.cost;
-    for (const i of profile.items || []) {
+    const skills = [...profile.units.flatMap(u => u.skills || []), ...profile.gauges.flatMap(x => (x.specials || []).map(s => s.skill))];
+    for (const i of [...profile.items || [], ...skills]) {
         if (i.gauges) i.gauges = i.gauges.filter(c => c.gauge !== g.id);
         if (!i.gauges?.length) delete i.gauges;
     }
