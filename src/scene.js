@@ -106,7 +106,7 @@ function sceneItem(b, e) {
         const bits = [];
         if (r.damage != null) bits.push(hurt(b, r.target, r));
         if (r.heal > 0) bits.push(`伤势${r.heal / maxHpOf(b, r.target, r) >= HEAVY ? '大为好转' : '有所缓解'}`);
-        bits.push(...effectWords(r.effects));
+        bits.push(...effectWords(r.effects), ...(r.gauges || []).map(g => `${g.name}${g.to < g.from ? '减少' : g.to >= g.max ? '已满' : '增加'}`));
         if (bits.length) parts.push(`${who(r.target)}${bits.join('，')}`);
     }
     return `我方使用【${e.item.name}】${e.item.desc ? `（${e.item.desc.replace(/。$/, '')}）` : ''}${parts.length ? `：${parts.join('；')}` : '，没有波及任何目标'}`;

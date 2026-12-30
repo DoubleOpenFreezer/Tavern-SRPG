@@ -1,4 +1,5 @@
 // 给 LLM 读取的战场信息：地图网格、单位详情、地形图例、任务、最近战况
+import { gaugeWord } from './gauges.js';
 import {
     SIDE_NAMES, EFFECTS, tempHp, terrainEffectSummary, traitSummary, alive, terrainAt, stat, effectLabel, attackTargets, skillUsable, gaugeCost, readyTurn, dist, toughLeft, toughMax, toughApplies, extraActions,
     fogOn, visibleTo, knownFoes, lastSeen, blocksSight, visionRange, unitTypeName, matchupLabel, isNeutralMatchup, matchup,
@@ -129,7 +130,7 @@ function unitBlock(b, u, labels, opts) {
     const tough = !toughApplies(u, opts.rules) ? '' : `｜韧性 ${toughLeft(u)}/${toughMax(u)}${toughLeft(u) ? '' : '（耗尽，无法防御或反击）'}`;
     const lines = [`[${labels[u.uid]}] ${u.name}${aliases.length ? `（又名：${aliases.join('、')}）` : ''}｜${tags.join('｜')}｜位于 ${pos(u)} ${t.name}｜HP ${u.hp}/${u.maxHp}${tempHp(u) && u.hp > 0 ? `＋临时HP ${tempHp(u)}（先于HP承受伤害，到期消失）` : ''}${tough}`];
 
-    for (const g of u.gauges || []) lines.push(`  ${g.name}：${g.value}/${g.max}${g.desc ? `（${g.desc}）` : ''}`);
+    for (const g of u.gauges || []) lines.push(`  ${g.name}：${g.value}/${g.max}，${gaugeWord(g)}${g.desc ? `（${g.desc}）` : ''}${g.hint ? `｜写法：${g.hint}` : ''}`);
 
     if (opts.stats) {
         const keys = u.object ? ['def', 'mdef'] : ['atk', 'matk', 'def', 'mdef', 'agi', 'mov'];

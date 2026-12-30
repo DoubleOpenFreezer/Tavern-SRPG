@@ -39,6 +39,22 @@ function dropEditor(app, i) {
         button('添加掉落来源', () => { i.drops.push({ from: 'all', id: '', chance: 10 }); save(); }, { icon: 'fa-plus' })];
 }
 
+/** 对自定义变量的影响；只对启用了该变量的角色有效 */
+function gaugeEditor(app, i) {
+    const gauges = app.data.gauges, list = i.gauges || [];
+    if (!gauges.length && !list.length) return null;
+    const save = () => { normalizeItem(i); app.save(); app.render(); };
+    return [h('div.tsrpg-section-title', '影响变量'),
+        h('small.tsrpg-muted', '正数恢复，负数减少；只对启用了该变量的角色有效。'),
+        list.map(c => {
+            const options = gauges.map(g => [g.id, g.name]);
+            if (!gauges.some(g => g.id === c.gauge)) options.push([c.gauge, '（已删除的变量）']);
+            return h('div.tsrpg-row', select(options, c.gauge, v => { c.gauge = v; save(); }), numInput(c.value, v => { c.value = v; save(); }),
+                button('', () => { list.splice(list.indexOf(c), 1); save(); }, { icon: 'fa-xmark', cls: 'danger', title: '移除' }));
+        }),
+        gauges.length ? button('添加变量', () => { i.gauges = [...list, { gauge: gauges[0].id, value: Math.ceil(gauges[0].max / 2) }]; save(); }, { icon: 'fa-plus' }) : null];
+}
+
 function itemForm(app, i) {
     const set = k => v => { i[k] = v; normalizeItem(i); app.save(); app.render(); };
     const camp = i.when === 'camp', tile = i.target === 'tile';
@@ -49,7 +65,7 @@ function itemForm(app, i) {
                 app.data.items.splice(app.data.items.indexOf(i), 1);
                 app.save(); app.render();
             }, { icon: 'fa-trash', cls: 'danger' })),
-        h('div.tsrpg-muted', itemSummary(i)),
+        h('div.tsrpg-muted', itemSummary(i, app.data.gauges)),
         camp ? campPanel(app, i) : null,
         h('div.tsrpg-section-title', '基本'),
         h('div.tsrpg-grid3',
@@ -83,6 +99,7 @@ function itemForm(app, i) {
             field('伤害（最大HP %）', numInput(i.damagePct, set('damagePct'), { min: 0, max: 100, step: 5 }))),
         i.effects.map(e => effectRow(app, i, e, ITEM_EFFECTS)),
         button('添加效果', () => { i.effects.push({ type: 'heal_pct', value: ITEM_EFFECTS.heal_pct.value, turns: 0 }); app.save(); app.render(); }, { icon: 'fa-plus' }),
+        gaugeEditor(app, i),
         dropEditor(app, i));
     return groupSections(el);
 }

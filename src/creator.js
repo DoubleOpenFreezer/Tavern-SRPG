@@ -5,7 +5,7 @@ import { SCHEMA, designRules, existingContent, normalizeDesign, growthFrom, appl
 import { enterCost } from './engine.js';
 import { growthConfig, XP_TRIGGERS, GROWTH_FOCUS, GROWTH_STATS } from './growth.js';
 import { ITEM_EFFECTS, ITEM_WHEN, ITEM_TARGETS, ITEM_AFFECTS, DROP_FROM, normalizeItem } from './items.js';
-import { GAUGE_START, GAUGE_TRIGGERS, normalizeGauge, canUseGauge } from './gauges.js';
+import { GAUGE_START, GAUGE_TRIGGERS, GAUGE_LEVELS, normalizeGauge, canUseGauge } from './gauges.js';
 import { TILES, terrainFromTile } from './tiles.js';
 import { isImageUrl, isLocalImage, faceOf, DEFAULT_FACE } from './portraits.js';
 
@@ -18,12 +18,13 @@ const ITEM_SCHEMA = {
     name: '道具名', icon: '🎒', desc: '说明', when: Object.keys(ITEM_WHEN).join('|'), target: Object.keys(ITEM_TARGETS).join('|'),
     range: 4, radius: 1, affects: Object.keys(ITEM_AFFECTS).join('|'), damage: 0, damagePct: 0,
     effects: [{ type: '效果 id', value: 30, turns: 2 }], xp: 0, uses: 1, refill: true,
-    drops: [{ from: '来源', chance: 15 }],
+    drops: [{ from: '来源', chance: 15 }], gauges: [{ gauge: '变量名', value: 50 }],
 };
 
 const GAUGE_SCHEMA = {
-    name: '变量名', icon: '🔥', color: '#rrggbb', desc: '说明', max: 100, start: Object.keys(GAUGE_START).join('|'),
+    name: '变量名', icon: '🔥', color: '#rrggbb', desc: '说明', hint: '告诉 AI 怎么描写', max: 100, start: Object.keys(GAUGE_START).join('|'),
     gains: Object.fromEntries(Object.keys(GAUGE_TRIGGERS).map(k => [k, 0])), units: ['单位名'],
+    levels: Object.fromEntries(Object.entries(GAUGE_LEVELS).map(([k, l]) => [k, `${l.name}时的描写`])),
 };
 
 /** 字段模板：AI 设计助手的格式 + 只有创作者能写的字段。值的类型即字段类型，a|b|c 为可选值 */
@@ -148,9 +149,16 @@ function buildItems(raw, errors, profile) {
             errors.push(`${at}.drops 的来源「${from}」应为 ${Object.keys(DROP_FROM).join('、')}，或敌方单位名、兵种名`);
             return null;
         }).filter(Boolean);
-        const item = normalizeItem(makeItem({ ...structuredClone(r), drops, id: hashId('item', str(r.name)), effects, left: r.uses ?? 1 }));
+        const gauges = arr(r.gauges).map(c => {
+            const g = profile.gauges.find(x => x.name === str(c?.gauge));
+            if (!g) errors.push(`${at}.gauges 的变量「${str(c?.gauge)}」没有写在顶层的 gauges 里`);
+            else if (!Number(c.value)) errors.push(`${at}.gauges 的 value 应为非零数字`);
+            else return { gauge: g.id, value: c.value };
+            return null;
+        }).filter(Boolean);
+        const item = normalizeItem(makeItem({ ...structuredClone(r), gauges, drops, id: hashId('item', str(r.name)), effects, left: r.uses ?? 1 }));
         lintChanged(r, item, at, errors, item.when === 'camp' ? ['refill'] : []);
-        if (item.when === 'camp' ? !item.xp : !item.damage && !item.damagePct && !effects.length) errors.push(`${at} 没有任何效果（战斗外道具写 xp，战斗道具写 damage、damagePct 或 effects）`);
+        if (item.when === 'camp' ? !item.xp : !item.damage && !item.damagePct && !effects.length && !gauges.length) errors.push(`${at} 没有任何效果（战斗外道具写 xp，战斗道具写 damage、damagePct、effects 或 gauges）`);
         return item;
     });
 }
@@ -370,10 +378,10 @@ export function designFromProfile(p) {
         };
     });
     if (p.gauges?.length) out.gauges = p.gauges.map(g => ({
-        ...pickKeys(g, GAUGE_SCHEMA), gains: Object.fromEntries(Object.entries(g.gains).filter(([, v]) => v)),
+        ...pickKeys(g, GAUGE_SCHEMA), ...(g.levels ? { levels: g.levels } : {}), gains: Object.fromEntries(Object.entries(g.gains).filter(([, v]) => v)),
         units: g.units.map(id => p.units.find(u => u.id === id)).filter(u => u && canUseGauge(u)).map(u => u.name),
     }));
-    const itemOut = i => { const r = pickKeys(i, ITEM_SCHEMA); return { ...r, effects: effectsOut(i.effects), ...(i.drops?.length ? { drops: i.drops.map(d => ({ from: d.from === 'unit' ? name(p.units, d.id) : d.from === 'type' ? name(p.unitTypes || [], d.id) : d.from, chance: d.chance })).filter(d => d.from) } : {}) }; };
+    const itemOut = i => { const r = pickKeys(i, ITEM_SCHEMA); return { ...r, effects: effectsOut(i.effects), ...(i.gauges?.some(c => name(p.gauges || [], c.gauge)) ? { gauges: i.gauges.filter(c => name(p.gauges || [], c.gauge)).map(c => ({ gauge: name(p.gauges, c.gauge), value: c.value })) } : {}), ...(i.drops?.length ? { drops: i.drops.map(d => ({ from: d.from === 'unit' ? name(p.units, d.id) : d.from === 'type' ? name(p.unitTypes || [], d.id) : d.from, chance: d.chance })).filter(d => d.from) } : {}) }; };
     if (JSON.stringify((p.items || []).map(itemOut)) !== JSON.stringify(defaultItems().map(itemOut))) out.items = (p.items || []).map(itemOut);
     return out;
 }
@@ -413,6 +421,8 @@ export function formatGuide() {
         '  `{ "name": "奥义条", "icon": "🔥", "color": "#e8833a", "max": 100, "start": "zero", "gains": { "attack": 20, "attacked": 10, "kill": 20 }, "units": ["艾琳"] }`',
         `  - start：${Object.entries(GAUGE_START).map(([k, v]) => `${k}＝${v}`).join('，')}。gains 可写 ${Object.entries(GAUGE_TRIGGERS).map(([k, t]) => `${k}（${t.name}）`).join('、')}，负数为减少。`,
         '  - 技能写 `"cost": { "gauge": "奥义条", "amount": 100 }` 就会消耗它，不足时不能使用；该单位必须在这个变量的 units 里。',
+        `  - hint 告诉 AI 怎么描写；levels 是各阶段的描写，可写 ${Object.entries(GAUGE_LEVELS).map(([k, l]) => `${k}（${l.name}）`).join('、')}，都可以省略。例如 "levels": { "empty": "法力耗尽，面色苍白" }。`,
+        '  - 道具写 `"gauges": [{ "gauge": "MP", "value": 50 }]` 就会增减目标的变量，负数为减少；只对启用了它的角色有效。',
         '- 单位的 `portrait` 立绘：`http(s)://` 或 `data:image/…;base64,` 图片地址，或相对于设计文件的本地图片路径（如 `images/艾琳.png`，由命令行工具内嵌进角色卡），`char`＝当前角色卡头像，`user`＝用户头像，`none`＝不显示；省略时按 `{{char}}` / `{{user}}` 别名自动使用头像。没有现成图片就省略，不要编造地址。',
         '- 单位的 `face` 头像取景：`x` / `y` 是横向 / 纵向位置（0–100，y 越小越靠上），`zoom` 是放大倍数（1–5）。棋子只显示这一块，全身立绘通常需要 `zoom` 2 左右；半身像可以省略。',
         '- 单位的 `mapReckless: false`：AI 使用 MAP 攻击时会避免误伤同伴。',

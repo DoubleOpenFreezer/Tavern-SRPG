@@ -2,6 +2,7 @@
 // 战斗中只在战场上记「本场用了几次」（b.itemsUsed），撤销 / 回溯会一并恢复；结束战斗时才从资料卡扣除不会补满的道具。
 import { makeItem, defaultItems } from './defaults.js';
 import { EFFECTS, alive, team, dist, tilesInRange, unitAt, visibleTo, visibleTiles, fogOn, applyEffects, applyDamage, reveal, ref, hiddenFromPlayer, terrainAt, effectLabel } from './engine.js';
+import { itemGaugeLabels, itemGaugeChanges } from './gauges.js';
 import { giveXp, gainText } from './growth.js';
 
 // 需要施法者的效果不能用在道具上
@@ -46,6 +47,9 @@ export function normalizeItem(item) {
         .map(d => ({ from: d.from, id: d.id || '', chance: int(d.chance, 10, 0, 100) }));
     item.refill = item.when === 'battle' && item.refill !== false;
     item.effects = (Array.isArray(item.effects) ? item.effects : []).filter(e => ITEM_EFFECTS[e?.type]);
+    // 对自定义变量的影响 [{ gauge, value }]；没有时不保留字段，已有角色卡的指纹不变
+    item.gauges = (Array.isArray(item.gauges) ? item.gauges : []).filter(c => c && typeof c.gauge === 'string').map(c => ({ gauge: c.gauge, value: int(c.value, 0, -9999, 9999) }));
+    if (!item.gauges.length) delete item.gauges;
     return item;
 }
 
@@ -55,7 +59,7 @@ export function itemLeft(item, b = null) {
 }
 
 /** 一句话说明，例如「选择地块 · 4 格内 · 半径 1 的敌人 · 伤害 30% 最大HP」 */
-export function itemSummary(item) {
+export function itemSummary(item, gauges = []) {
     const out = [];
     if (item.when === 'camp') out.push('战斗外使用', `小队角色获得 ${item.xp} 经验`);
     else {
@@ -68,6 +72,7 @@ export function itemSummary(item) {
             const d = EFFECTS[e.type];
             out.push(e.type === 'heal_pct' ? `恢复 ${e.value}% 最大HP` : e.type === 'temp_hp' ? `临时HP ${e.value}% 最大HP（${e.turns} 回合）` : d.instant ? d.name : `${effectLabel(e)}（${Math.max(1, Number(e.turns) || 1)} 回合）`);
         }
+        out.push(...itemGaugeLabels(item, gauges));
     }
     out.push(item.refill ? `每场 ${item.uses} 次` : `共 ${item.uses} 次，用完为止`);
     return out.join(' · ');
@@ -82,8 +87,9 @@ function nearest(b, x, y) {
 
 const inReach = (b, item, x, y) => !item.range || nearest(b, x, y) <= item.range;
 
-/** 只会恢复生命的道具，对满血的单位无效 */
-const healOnly = item => !item.damage && !item.damagePct && item.effects.length > 0 && item.effects.every(e => e.type === 'heal_pct');
+/** 用在这个单位身上不会有任何作用：只恢复生命或只影响变量的道具，而生命已满、变量也不会变化 */
+const useless = (item, u) => !item.damage && !item.damagePct && !!(item.effects.length || item.gauges)
+    && item.effects.every(e => e.type === 'heal_pct' && u.hp >= u.maxHp) && !itemGaugeChanges(item, u).length;
 
 /** 可以选择的格子（战争迷雾中看不见的敌人不会列出） */
 export function itemTiles(b, item) {
@@ -93,7 +99,7 @@ export function itemTiles(b, item) {
         return out;
     }
     return alive(b).filter(u => (item.target === 'ally' ? u.side === 'player' && !u.object : team(u) === 'E' && visibleTo(b, 'P', u))
-        && !(healOnly(item) && u.hp >= u.maxHp) && inReach(b, item, u.x, u.y)).map(u => [u.x, u.y]);
+        && !useless(item, u) && inReach(b, item, u.x, u.y)).map(u => [u.x, u.y]);
 }
 
 export function itemArea(b, item, x, y) {
@@ -120,7 +126,7 @@ export function useItem(b, item, x, y, rules, rng = Math.random) {
     const targets = itemAffected(b, item, x, y), area = itemArea(b, item, x, y);
     // 可能打到迷雾里时，没有目标也照常消耗，不泄露迷雾中有没有人
     const blind = item.affects !== 'ally' && fogOn(b, 'P');
-    if (!targets.length && !blind) throw new Error('范围内没有可作用的目标');
+    if (!blind && targets.every(t => useless(item, t))) throw new Error('范围内没有可作用的目标');
     // 没有施法者：效果的持续回合按我方阶段计算
     const user = { side: 'player', name: item.name, statuses: [] };
     const results = targets.map(t => {
@@ -134,6 +140,10 @@ export function useItem(b, item, x, y, rules, rng = Math.random) {
         if (t.hp > 0 && item.effects.length) {
             r.effects = applyEffects(b, user, t, item.effects, rules, rng);
             if (r.effects.some(e => e.heal != null)) r.heal = r.effects.reduce((n, e) => n + (e.heal || 0), 0);
+        }
+        if (t.hp > 0 && item.gauges) {
+            const changes = itemGaugeChanges(item, t);
+            if (changes.length) r.gauges = changes.map(({ gauge, from, to }) => { gauge.value = to; return { name: gauge.name, from, to, max: gauge.max }; });
         }
         r.hpAfter = t.hp;
         return r;

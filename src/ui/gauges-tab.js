@@ -1,7 +1,8 @@
 // 变量页：自定义奥义条、MP 等，并选择用于哪些角色
 import { h, clear, button, select, field, numInput, textInput, textArea, checkbox, groupSections } from './dom.js';
-import { GAUGE_START, GAUGE_TRIGGERS, GAUGE_PRESETS, makeGauge, normalizeGauge, canUseGauge, gainSummary, removeGauge } from '../gauges.js';
+import { GAUGE_START, GAUGE_TRIGGERS, GAUGE_LEVELS, gaugeWord, GAUGE_PRESETS, makeGauge, normalizeGauge, canUseGauge, gainSummary, removeGauge } from '../gauges.js';
 import { canJoinSquad } from '../growth.js';
+import { makeItem } from '../defaults.js';
 import { listItem, profileNote } from './editors.js';
 
 export function renderGaugesTab(app, root) {
@@ -23,6 +24,7 @@ function gaugeForm(app, g) {
     const set = k => v => { g[k] = v; normalizeGauge(g); app.save(); app.render(); };
     const mine = app.data.units.filter(u => u.side === 'player' && canJoinSquad(u));
     const users = mine.filter(u => canUseGauge(u) && g.units.includes(u.id));
+    const items = app.data.items.filter(i => i.when === 'battle' && i.gauges?.some(c => c.gauge === g.id));
     const costly = users.flatMap(u => u.skills.filter(s => s.cost?.gauge === g.id).map(s => `${u.name}的${s.name}（${s.cost.amount}）`));
     return groupSections(h('div',
         h('div.tsrpg-row', h('b.tsrpg-form-title', `${g.icon} ${g.name}`), h('div.tsrpg-spacer'),
@@ -39,7 +41,6 @@ function gaugeForm(app, g) {
             field('颜色', h('input', { type: 'color', value: g.color, onchange: e => set('color')(e.target.value) })),
             field('上限', numInput(g.max, set('max'), { min: 1, max: 9999 })),
             field('战斗开始时', select(Object.entries(GAUGE_START), g.start, set('start')))),
-        field('描述', textArea(g.desc, set('desc'), 2, '会告诉 AI，用于描写')),
         h('div.tsrpg-section-title', '用于哪些角色'),
         mine.length ? mine.map(u => canUseGauge(u)
             ? checkbox(u.name, g.units.includes(u.id), on => set('units')(on ? [...g.units, u.id] : g.units.filter(x => x !== u.id)))
@@ -49,6 +50,17 @@ function gaugeForm(app, g) {
         h('div.tsrpg-section-title', '什么时候变化'),
         h('div.tsrpg-grid3', Object.entries(GAUGE_TRIGGERS).map(([k, t]) => field(t.name, numInput(g.gains[k], v => set('gains')({ ...g.gains, [k]: v })), t.help))),
         h('small.tsrpg-muted', '正数增加，负数减少，0 为不变。'),
+        h('div.tsrpg-section-title', '告诉 AI 怎么描写'),
+        field('这是什么', textArea(g.desc, set('desc'), 2, '例如：施展法术消耗的魔力')),
+        field('怎么写', textArea(g.hint || '', set('hint'), 2, '例如：施法时写出魔力的流动，法力不足后不要再额外写出施法')),
+        h('div.tsrpg-grid2', Object.entries(GAUGE_LEVELS).map(([k, l]) => field(`${l.name}时`, textInput(g.levels?.[k] || '', v => set('levels')({ ...g.levels, [k]: v }), gaugeWord({ start: g.start, max: 100, value: { full: 100, high: 50, low: 10, empty: 0 }[k] }))))),
+        h('small.tsrpg-muted', '每次请 AI 描写时，会附上角色当前处于哪个阶段，以及哪些技能因为不足而放不出来。留空时用灰字的说法。'),
+        h('div.tsrpg-section-title', '道具'),
+        h('div.tsrpg-row', h('span.tsrpg-muted', items.length ? items.map(i => `${i.icon} ${i.name}（${i.gauges.filter(c => c.gauge === g.id).map(c => `${c.value > 0 ? '+' : ''}${c.value}`).join('、')}）`).join('、') : '还没有道具影响它。'),
+            button('新建恢复道具', () => {
+                const i = makeItem({ name: `${g.name}药剂`, icon: g.icon || '🧪', desc: `恢复${g.name}的药剂。`, uses: 2, left: 2, gauges: [{ gauge: g.id, value: Math.ceil(g.max / 2) }] });
+                app.data.items.push(i); app.ed.itemId = i.id; app.save(); app.setTab('items');
+            }, { icon: 'fa-plus' })),
         h('div.tsrpg-section-title', '技能消耗'),
         h('div.tsrpg-muted', costly.length ? costly.join('、') : '还没有技能消耗它。在「单位」页编辑角色的技能时，可以选择「消耗变量」。')));
 }

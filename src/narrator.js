@@ -1,6 +1,7 @@
 // 把战斗事件 / 战场状态翻译成给 LLM 的文本
 import { gainText } from './growth.js';
 import { headerFor } from './defaults.js';
+import { gaugeNotes } from './gauges.js';
 import { sceneSections } from './scene.js';
 import { SIDE_NAMES, MISSION_NAMES, missionOf, guardTargets, enemyKeyTargets, nextWaveTurn, effectLabel, defendLossLimit, matchupLabel } from './engine.js';
 
@@ -181,7 +182,7 @@ function formatEventBody(e) {
                 const bits = [];
                 if (r.damage != null) bits.push(`受到 ${r.damage} 点伤害`);
                 if (r.heal != null) bits.push(`恢复 ${r.heal} 点生命`);
-                bits.push(...effectBits(r.effects));
+                bits.push(...effectBits(r.effects), ...(r.gauges || []).map(g => `${g.name} ${g.from}→${g.to}/${g.max}`));
                 return `${who(r.target)} ${bits.join('，') || '不受影响'}${r.hpBefore !== r.hpAfter || r.absorbed > 0 ? `（${hpChange(r)}）` : ''}${r.killed ? '，被击败' : ''}`;
             });
             return `我方使用道具【${e.item.name}】${e.item.desc ? `（${e.item.desc}）` : ''}${e.item.target === 'tile' ? `，目标 ${pos(e.at)}` : ''}：${parts.join('；') || '范围内没有目标'}。`;
@@ -264,6 +265,8 @@ export function composeMessage(battle, events, settings, note = '', { force, bac
     if (!narrate.length && !brief.length && !body.length) {
         lines.push('', '（本次战场变化无需描写，请继续推进剧情。）');
     }
+    const gauges = gaugeNotes(battle);
+    if (gauges.length) lines.push('', '【角色状态（上述行动结束后的情况，已经发生的技能照常成立；描写须与此相符，不要写出数值）】', ...gauges.map(s => `· ${s}`));
     if (note && note.trim()) {
         lines.push('', '【用户补充要求】', note.trim());
     }

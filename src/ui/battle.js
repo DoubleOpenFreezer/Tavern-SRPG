@@ -12,7 +12,7 @@ import { playBattleEvents } from './action-process.js';
 import { exchangePreview } from '../exchange.js';
 import { inSquad, syncGrowth, awardGrowth, growthOf, growthReport, reportLine, commitGrowth } from '../growth.js';
 import { itemLeft, itemTiles, itemArea, itemAffected, itemDamage, itemSummary, itemIntoFog, useItem, battleItems, rollDrops, settleItems, commitItems } from '../items.js';
-import { syncGauges, applyGauges, gainSummary } from '../gauges.js';
+import { syncGauges, applyGauges, gainSummary, gaugeWord, itemGaugeLabels, itemGaugeChanges } from '../gauges.js';
 import { campPanel } from './camp.js';
 import { recordCheckpoint, rewindBattle, checkpointTitle } from '../history.js';
 
@@ -464,7 +464,7 @@ function onHover(app, b, x, y, refs) {
             const dmg = itemDamage(item, t), hurt = E.hpAfterDamage(t, dmg);
             const after = heal && hurt > 0 ? Math.min(t.maxHp, hurt + Math.max(1, Math.round(t.maxHp * heal / 100))) : hurt;
             if (after !== t.hp) hoverMap.set(t.uid, after);
-            return [t.name, dmg ? `-${dmg}` : '', after > hurt ? `+${after - hurt}` : ''].filter(Boolean).join(' ');
+            return [t.name, dmg ? `-${dmg}` : '', after > hurt ? `+${after - hurt}` : '', ...(hurt > 0 ? itemGaugeChanges(item, t).map(c => `${c.gauge.name} ${c.from}→${c.to}`) : [])].filter(Boolean).join(' ');
         });
         preview = `【${item.name}】${list.join('，') || '范围内看不到目标'}${fx.length ? `；${fx.join('、')}` : ''}`;
     }
@@ -634,7 +634,7 @@ function cutIn(b, ui) {
 
 /** 自定义变量条 */
 function gaugeBar(g) {
-    return h('div.tsrpg-xp.tsrpg-gauge', { title: `${g.desc ? `${g.desc}\n` : ''}${gainSummary(g)}` },
+    return h('div.tsrpg-xp.tsrpg-gauge', { title: `${gaugeWord(g)}\n${g.desc ? `${g.desc}\n` : ''}${gainSummary(g)}` },
         h('div', { style: { width: `${Math.round(g.value / g.max * 100)}%`, background: g.color } }),
         h('span', `${g.icon ? `${g.icon} ` : ''}${g.name} ${g.value}/${g.max}`));
 }
@@ -795,21 +795,21 @@ function bagPanel(app, b) {
     const card = i => {
         const left = itemLeft(i, b);
         return actionCard({
-            emoji: i.icon || '•', title: i.name, note: itemBrief(i), tags: [`×${left}`], block: !left ? '用完' : itemTiles(b, i).length ? '' : '没有目标',
-            active: i === cur, onClick: () => { ui.itemId = i === cur ? null : i.id; app.render(); }, hint: `${i.desc}\n${itemSummary(i)}`,
+            emoji: i.icon || '•', title: i.name, note: itemBrief(i, app.data.gauges), tags: [`×${left}`], block: !left ? '用完' : itemTiles(b, i).length ? '' : '没有目标',
+            active: i === cur, onClick: () => { ui.itemId = i === cur ? null : i.id; app.render(); }, hint: `${i.desc}\n${itemSummary(i, app.data.gauges)}`,
         });
     };
     return h('div.tsrpg-actions.tsrpg-command.tsrpg-bag',
-        cur ? actionDetail(`【${cur.name}】点击高亮的格子使用`, itemSummary(cur), () => { ui.itemId = null; app.render(); })
+        cur ? actionDetail(`【${cur.name}】点击高亮的格子使用`, itemSummary(cur, app.data.gauges), () => { ui.itemId = null; app.render(); })
             : h('div.tsrpg-command-main', h('span.tsrpg-muted', '选择道具，不消耗角色的行动'), h('div.tsrpg-spacer'),
                 button('收起', () => { ui.bag = false; app.render(); }, { icon: 'fa-xmark', cls: 'ghost' })),
         actionGroups([['道具', itemsOf(app, b).filter(i => i.when === 'battle')]], card));
 }
 
 /** 道具卡片的第二行 */
-function itemBrief(i) {
+function itemBrief(i, gauges) {
     const dmg = [i.damage || null, i.damagePct ? `${i.damagePct}%HP` : null].filter(Boolean).join('+');
-    const what = [dmg ? `伤害 ${dmg}` : null, ...i.effects.map(effectBrief)].filter(Boolean).join('、');
+    const what = [dmg ? `伤害 ${dmg}` : null, ...i.effects.map(effectBrief), ...itemGaugeLabels(i, gauges)].filter(Boolean).join('、');
     return [what, i.range ? `${i.range} 格内` : null, i.target === 'tile' && i.radius ? `范围 ${i.radius}` : null].filter(Boolean).join(' · ');
 }
 

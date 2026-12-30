@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { makeUnit, makeSkill, makeMap, makeProfile, defaultRules } from '../src/defaults.js';
+import { makeUnit, makeSkill, makeMap, makeProfile, makeItem, defaultRules, defaultSettings } from '../src/defaults.js';
 import * as E from '../src/engine.js';
-import { makeGauge, syncGauges, applyGauges, removeGauge, GAUGE_PRESETS } from '../src/gauges.js';
+import { makeGauge, syncGauges, applyGauges, removeGauge, gaugeWord, GAUGE_PRESETS } from '../src/gauges.js';
 import { applyManualChange } from '../src/manual.js';
-import { formatEvent } from '../src/narrator.js';
+import { normalizeItem, itemTiles, itemSummary, useItem } from '../src/items.js';
+import { formatEvent, composeMessage } from '../src/narrator.js';
 import { sceneText } from '../src/scene.js';
 import { playOnce } from '../src/playtest.js';
 import { normalizeProfile } from '../src/st.js';
@@ -99,4 +100,51 @@ test('creator design supports gauges and costs with round trip and errors', () =
     assert.deepEqual([again.profile.gauges, again.profile.units[0].skills[0].cost], [profile.gauges, profile.units[0].skills[0].cost]);
     raw.gauges[0].units = ['狼', '谁'];
     assert.match(buildFromDesign(raw).errors.join(), /「狼」不是小队.*「谁」不存在|没有启用/);
+});
+
+test('items change gauges, only for units that have them', () => {
+    const { b, p, burst } = setup({ start: 'full' });
+    const potion = normalizeItem(makeItem({ id: 'mp', name: '药剂', uses: 3, left: 3, gauges: [{ gauge: burst.id, value: 50 }] }));
+    const [hero, extra] = b.units;
+    assert.deepEqual(itemTiles(b, potion), [], '已满或没有变量时不能使用');
+    assert.throws(() => useItem(b, potion, extra.x, extra.y, rules));
+    hero.gauges[0].value = 20;
+    assert.deepEqual(itemTiles(b, potion), [[hero.x, hero.y]]);
+    const ev = useItem(b, potion, hero.x, hero.y, rules);
+    assert.equal(hero.gauges[0].value, 70);
+    assert.match(formatEvent(ev), /奥义条 20→70\/100/);
+    assert.match(sceneText(b, ev), /主角奥义条增加/);
+    assert.match(itemSummary(potion, p.gauges), /奥义条 \+50/);
+    p.items.push(potion); removeGauge(p, burst);
+    assert.equal(potion.gauges, undefined);
+    assert.equal('gauges' in normalizeItem(makeItem()), false, '没有影响变量时不留字段，指纹不变');
+});
+
+test('the narration message tells the AI the state without numbers', () => {
+    const { b, p, burst } = setup({ hint: '写出气势', levels: { low: '气势微弱' } });
+    const s = { narration: defaultSettings().narration }, hero = b.units[0];
+    const ev = E.doAttack(b, hero, b.units[3], rules, () => 0.5, 'none');
+    const msg = style => composeMessage(b, [ev], { ...defaultSettings(), narration: { ...s.narration, style } });
+    hero.gauges[0].value = 20;
+    for (const style of ['scene', 'detail']) assert.match(msg(style), /【角色状态[^】]*】\n· 主角的奥义条：气势微弱；目前不足以施展【奥义】\n· 奥义条的写法：写出气势/);
+    hero.gauges[0].value = 100;
+    assert.match(msg('scene'), /主角的奥义条：气势达到顶点|主角的奥义条：已满/);
+    assert.doesNotMatch(msg('scene'), /不足以施展/);
+    delete hero.gauges;
+    assert.doesNotMatch(msg('scene'), /角色状态/);
+    assert.equal(gaugeWord({ value: 0, max: 10, start: 'full' }), '空空如也');
+    assert.equal(p.gauges[0], burst);
+});
+
+test('creator design round trips hint, levels and item gauges', () => {
+    const raw = { format: DESIGN_FORMAT, name: 'x', units: [{ name: '艾琳', side: 'player', squad: true }],
+        gauges: [{ name: 'MP', start: 'full', hint: '写出魔力', levels: { empty: '法力耗尽' }, units: ['艾琳'] }],
+        items: [{ name: '魔力药水', target: 'ally', gauges: [{ gauge: 'MP', value: 50 }] }] };
+    const { profile, errors } = buildFromDesign(raw);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(profile.items[0].gauges, [{ gauge: profile.gauges[0].id, value: 50 }]);
+    const again = buildFromDesign(designFromProfile(profile));
+    assert.deepEqual([again.errors, again.profile.gauges, again.profile.items], [[], profile.gauges, profile.items]);
+    raw.items[0].gauges[0].gauge = '气';
+    assert.match(buildFromDesign(raw).errors.join(), /变量「气」没有写在/);
 });
