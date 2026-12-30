@@ -945,3 +945,23 @@ for (const layout of ['float', 'compact']) {
         assert.ok(app.bs.mode === 'action' && menu());
     });
 }
+
+test('大窗口：确认交战时右栏只留交战面板；悬停的单位替换状态卡', t => {
+    const { app, root, context, click } = setup(t);
+    click('开始战斗');
+    const b = context.chatMetadata[META_KEY], u = b.units.find(x => x.side === 'player'), foe = b.units.find(x => x.side === 'enemy');
+    foe.x = u.x + 1; foe.y = u.y;
+    app.bs.sel = u.uid; app.bs.mode = 'action'; app.render();
+    const side = () => find(root, n => n.classes.has('tsrpg-side'));
+    const cards = () => { const out = []; const walk = n => { if (n.classes.has('tsrpg-card')) out.push(n); n.children.forEach(walk); }; walk(side()); return out; };
+    assert.equal(cards().length, 1);
+    app.bs.showUnit(foe);
+    assert.ok(cards().length === 1 && cards()[0].textContent.includes(foe.name));
+    app.bs.showUnit(null);
+    assert.ok(cards()[0].textContent.includes(u.name));
+    app.bs.engagement = { unitId: u.uid, targetId: foe.uid }; app.render();
+    assert.equal(cards().length, 0);
+    assert.match(side().children[0].textContent, /战斗确认/);
+    click('取消');
+    assert.equal(cards().length, 1);
+});
