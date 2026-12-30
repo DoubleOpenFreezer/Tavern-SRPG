@@ -158,3 +158,26 @@ test('命令行：写入、沿用 id、还原；有错误或文件已存在时�
         assert.equal(existsSync(f('no.png')), false);
     } finally { rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('命令行：本地立绘内嵌进角色卡，extract 还原成文件；坏路径报错', t => {
+    const tmp = mkdtempSync(join(tmpdir(), 'srpg-img-'));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    const f = n => join(tmp, n), run = (...a) => spawnSync(process.execPath, [fileURLToPath(new URL('srpg-card.mjs', dir)), ...a], { encoding: 'utf8' });
+    const raw = example();
+    raw.units[0].portrait = 'hero.png'; raw.units[0].face = { x: 50, y: 8, zoom: 2 };
+    writeFileSync(f('hero.png'), PNG); writeFileSync(f('d.json'), JSON.stringify(raw)); writeFileSync(f('c.json'), JSON.stringify(card()));
+    let r = run('embed', f('d.json'), f('c.json'), '-o', f('out.json'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const u = cardPayload(readCard(readFileSync(f('out.json')))).profile.units[0];
+    assert.equal(u.portrait, `data:image/png;base64,${PNG.toString('base64')}`);
+    assert.deepEqual(u.face, { x: 50, y: 8, zoom: 2 });
+    r = run('extract', f('out.json'), '-o', f('back.json'));
+    assert.equal(r.status, 0, r.stderr);
+    const back = JSON.parse(readFileSync(f('back.json'), 'utf8')).units[0];
+    assert.match(back.portrait, /^back-images\//);
+    assert.ok(readFileSync(join(tmp, back.portrait)).equals(PNG));
+    assert.equal(run('check', f('back.json')).status, 0);
+    raw.units[0].portrait = '没有.png'; writeFileSync(f('d.json'), JSON.stringify(raw));
+    r = run('embed', f('d.json'), f('c.json'), '-o', f('no.json'));
+    assert.equal(r.status, 1); assert.match(r.stdout, /找不到图片/); assert.ok(!existsSync(f('no.json')));
+});

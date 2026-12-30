@@ -5,7 +5,7 @@ import { SCHEMA, designRules, existingContent, normalizeDesign, applyDesign, des
 import { enterCost } from './engine.js';
 import { growthConfig, XP_TRIGGERS, GROWTH_FOCUS, GROWTH_STATS } from './growth.js';
 import { TILES, terrainFromTile } from './tiles.js';
-import { isImageUrl, isLocalImage } from './portraits.js';
+import { isImageUrl, isLocalImage, faceOf, DEFAULT_FACE } from './portraits.js';
 
 export const DESIGN_FORMAT = 'tavern-srpg-design';
 
@@ -17,6 +17,7 @@ export const CREATOR_SCHEMA = (() => {
     const s = JSON.parse(SCHEMA);
     Object.assign(s.units[0], {
         portrait: '',
+        face: { ...DEFAULT_FACE },
         mapReckless: true,
         squad: false,
         growth: {
@@ -179,7 +180,11 @@ export function buildFromDesign(raw, { id, entries = null } = {}) {
         if (r.mapReckless === false) u.mapReckless = false;
         const portrait = str(r.portrait);
         if (['', 'none', 'user', 'char'].includes(portrait) || (isImageUrl(portrait) && !isLocalImage(portrait))) u.portrait = portrait;
-        else errors.push(`${at}.portrait 应为 user、char、none，或 http(s) / data:image 图片地址`);
+        else errors.push(`${at}.portrait 应为 user、char、none，或 http(s) / data:image 图片地址；写本地文件时要用命令行工具处理`);
+        if (r.face && typeof r.face === 'object') {
+            u.face = faceOf(r);
+            lintChanged(r.face, u.face, `${at}.face`, errors);
+        }
         if (r.squad === true) {
             if (u.kind === 'object' || u.side === 'enemy') errors.push(`${at}.squad：只有我方 / 友军的角色能编入小队`);
             else u.squad = true;
@@ -284,6 +289,7 @@ export function designFromProfile(p) {
         if (u.kind === 'object') for (const k of ['atk', 'matk', 'agi', 'mov', 'tough', 'flying', 'antiAir', 'ai']) delete r[k];
         if (u.typeId && name(p.unitTypes || [], u.typeId)) r.type = name(p.unitTypes, u.typeId);
         if (isLocalImage(r.portrait) || r.portrait?.startsWith('char:')) delete r.portrait; // 只在本机有效
+        if (r.portrait && u.face) r.face = faceOf(u);
         if (u.wb?.label) r.wbEntry = u.wb.label;
         if (u.traits?.length) r.traits = u.traits.map(t => ({ name: t.name, desc: t.desc || '', effects: effectsOut(t.effects) }));
         if (u.skills?.length) r.skills = u.skills.map(s => ({ ...pickKeys(s, S.units[0].skills[0]), effects: effectsOut(s.effects) }));
@@ -338,7 +344,8 @@ export function formatGuide() {
         `  - \`focus\` 侧重点：${Object.entries(GROWTH_FOCUS).map(([k, f]) => `${k}（${f.label}）`).join('、')}；只有 custom 会读取 \`custom\`（每级提高的属性）。`,
         '  - `rate` 是每级提高属性的倍率 %，`xpRate` 是经验倍率 %；升到下一级需要 `baseXp + stepXp × (等级 − 1)`。',
         `  - \`triggers\` 写经验值表示开启，写 false 表示关闭：${Object.entries(XP_TRIGGERS).map(([k, t]) => `${k}（${t.label}，默认${t.on ? ` ${t.xp}` : '关闭'}）`).join('、')}。`,
-        '- 单位的 `portrait` 立绘：`http(s)://` 或 `data:image/…;base64,` 图片地址，`char`＝当前角色卡头像，`user`＝用户头像，`none`＝不显示；省略时按 `{{char}}` / `{{user}}` 别名自动使用头像。没有现成图片就省略，不要编造地址。',
+        '- 单位的 `portrait` 立绘：`http(s)://` 或 `data:image/…;base64,` 图片地址，或相对于设计文件的本地图片路径（如 `images/艾琳.png`，由命令行工具内嵌进角色卡），`char`＝当前角色卡头像，`user`＝用户头像，`none`＝不显示；省略时按 `{{char}}` / `{{user}}` 别名自动使用头像。没有现成图片就省略，不要编造地址。',
+        '- 单位的 `face` 头像取景：`x` / `y` 是横向 / 纵向位置（0–100，y 越小越靠上），`zoom` 是放大倍数（1–5）。棋子只显示这一块，全身立绘通常需要 `zoom` 2 左右；半身像可以省略。',
         '- 单位的 `mapReckless: false`：AI 使用 MAP 攻击时会避免误伤同伴。',
         `- \`rules\` 战斗规则，只写要改的：\`${JSON.stringify(defaultRules())}\`。可选值：${Object.entries(RULE_ENUMS).map(([k, v]) => `${k} = ${v}`).join('；')}。`,
         '- `aliases` 可以写 `{{user}}` 和 `{{char}}`，会替换成真实名字。',

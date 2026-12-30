@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // 创作者命令行工具：检查战棋设计，写进角色卡。用法见 srpg-card.mjs help，写法见 SKILL.md
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { buildFromDesign, designFromProfile, formatGuide, previewMap } from '../src/creator.js';
 import { profilePayload, profileStats, profilesFromPayload, PROFILE_FORMAT } from '../src/profiles.js';
 import { normalizeProfile } from '../src/st.js';
 import { readCard, writeCard, cardPayload, cardEntries } from './card-file.mjs';
+import { embedPortraits, extractPortraits } from './images.mjs';
 
 const HELP = `Tavern-SRPG 创作者工具
 
@@ -13,7 +14,7 @@ const HELP = `Tavern-SRPG 创作者工具
   node srpg-card.mjs check <设计.json> [角色卡]         检查设计并预览地图；给出角色卡时同时检查世界书条目
   node srpg-card.mjs embed <设计.json> <角色卡> -o <输出>  检查后写进角色卡（PNG 或 JSON，V2 / V3）
   node srpg-card.mjs build <设计.json> -o <输出.json>   生成资料卡文件，可在扩展的「资料卡」页导入
-  node srpg-card.mjs extract <角色卡或资料卡> -o <输出>   还原成设计 JSON，用于继续修改
+  node srpg-card.mjs extract <角色卡或资料卡> -o <输出>   还原成设计 JSON（内嵌立绘存成图片文件），用于继续修改
   node srpg-card.mjs remove <角色卡> -o <输出>          移除角色卡里的战棋数据
 
 选项：
@@ -24,6 +25,12 @@ const HELP = `Tavern-SRPG 创作者工具
 const readJson = f => {
     try { return JSON.parse(readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); } catch (err) { throw new Error(`${f}：${err.message}`); }
 };
+/** 读设计并内嵌本地立绘，再检查和转换 */
+function build(file, opt) {
+    const { design, errors, hints } = embedPortraits(readJson(file), file);
+    const res = buildFromDesign(design, opt);
+    return [design, { ...res, errors: [...errors, ...res.errors], hints: [...hints, ...res.hints] }];
+}
 const load = f => { try { return readCard(readFileSync(f)); } catch (err) { throw new Error(`${f}：${err.message}`); } };
 
 function report(raw, { profile, errors, hints }) {
@@ -55,20 +62,19 @@ function main(argv) {
         case 'guide': console.log(formatGuide()); return 0;
         case 'check': {
             need(a);
-            const raw = readJson(a), entries = b ? cardEntries(load(b)) : null;
-            return report(raw, buildFromDesign(raw, { entries })) ? 0 : 1;
+            return report(...build(a, { entries: b ? cardEntries(load(b)) : null })) ? 0 : 1;
         }
         case 'build': {
             need(a, opt.out);
-            const raw = readJson(a), res = buildFromDesign(raw);
+            const [raw, res] = build(a);
             if (!report(raw, res)) return 1;
             save(`${JSON.stringify(profilePayload(res.profile), null, 2)}\n`);
             return 0;
         }
         case 'embed': {
             need(a, b, opt.out);
-            const raw = readJson(a), card = load(b), old = cardPayload(card);
-            const res = buildFromDesign(raw, { entries: cardEntries(card), id: old?.format === PROFILE_FORMAT ? old.profile?.id : undefined });
+            const card = load(b), old = cardPayload(card);
+            const [raw, res] = build(a, { entries: cardEntries(card), id: old?.format === PROFILE_FORMAT ? old.profile?.id : undefined });
             if (!report(raw, res)) return 1;
             save(writeCard(readFileSync(b), profilePayload(res.profile)));
             return 0;
@@ -80,7 +86,13 @@ function main(argv) {
             if (buf[0] !== 137) data = readJson(a);
             if (!data || data.spec) data = cardPayload(load(a));
             if (!data) throw new Error(`${a} 里没有战棋数据`);
-            save(`${JSON.stringify(designFromProfile(normalizeProfile(profilesFromPayload(data)[0])), null, 2)}\n`);
+            const design = designFromProfile(normalizeProfile(profilesFromPayload(data)[0]));
+            const files = extractPortraits(design, opt.out).map(([f, body]) => [resolve(dirname(opt.out), f), body]);
+            const taken = files.find(([f]) => existsSync(f));
+            if (taken && !opt.force) throw new Error(`${taken[0]} 已存在；确认要覆盖时加 --force`);
+            save(`${JSON.stringify(design, null, 2)}\n`);
+            for (const [f, body] of files) { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, body); }
+            if (files.length) console.log(`已导出 ${files.length} 张立绘到 ${dirname(files[0][0])}`);
             return 0;
         }
         case 'remove': {

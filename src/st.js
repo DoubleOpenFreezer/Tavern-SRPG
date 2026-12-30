@@ -478,6 +478,28 @@ export async function confirmPopup(html, text) {
     return window.confirm(text);
 }
 
+/**
+ * 多选一对话框：优先使用 SillyTavern 的弹窗。按回车选第二项（不改动数据的那个）
+ * @param {HTMLElement} content
+ * @param {[string,string][]} options [值, 按钮文字]，2–3 项
+ * @returns {Promise<string|null>} 选中的值；关闭时为 null
+ */
+export async function choicePopup(content, text, options) {
+    const c = ctx();
+    const [first, second, third] = options;
+    if (typeof c.callGenericPopup === 'function' && c.POPUP_TYPE) {
+        try {
+            const res = await c.callGenericPopup(content, c.POPUP_TYPE.CONFIRM, '', {
+                okButton: first[1], cancelButton: second[1], defaultResult: 0, ...(third ? { customButtons: [{ text: third[1], result: 2 }] } : {}),
+            });
+            return res === 1 || res === true ? first[0] : res === 0 || res === false ? second[0] : res === 2 && third ? third[0] : null;
+        } catch (err) {
+            console.warn('[Tavern-SRPG] 弹窗失败', err);
+        }
+    }
+    return window.confirm(`${text}\n\n确定＝${first[1]}，取消＝${second[1]}`) ? first[0] : second[0];
+}
+
 // ---------------------------------------------------------------- 头像与图片
 
 let personaModule = null;

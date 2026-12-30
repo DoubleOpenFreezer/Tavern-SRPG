@@ -1,20 +1,15 @@
 // 资料卡页：管理资料卡、绑定到角色卡 / 群组、写入角色卡分享
 import { h, add, clear, toast, button, select, field, textInput, textArea, checkbox } from './dom.js';
-import { makeProfile, sampleProfile, PROFILE_KEYS } from '../defaults.js';
+import { makeProfile, sampleProfile } from '../defaults.js';
 import {
-    PROFILE_FORMAT, profilePayload, profilesFromPayload, addProfiles, getProfile, boundOwners, removeProfile, profileStats,
+    profilePayload, profilesFromPayload, addProfiles, getProfile, boundOwners, removeProfile, profileStats,
 } from '../profiles.js';
 import { isDesign, buildFromDesign } from '../creator.js';
 import * as ST from '../st.js';
 import { downloadJson, pickJson, today } from './files.js';
-import { inlineImages, adoptImages } from './images.js';
-import { comparablePortrait } from '../portraits.js';
-
-/** 比较两张资料卡的内容（忽略 id 与时间） */
-function sameContent(a, b) {
-    const pick = p => JSON.stringify([p.name, p.desc, ...PROFILE_KEYS.map(k => k === 'units' ? (p.units || []).map(({ portrait, face, ...u }) => [u, comparablePortrait(portrait), face || null]) : p[k])]);
-    return pick(a) === pick(b);
-}
+import { inlineImages } from './images.js';
+import { embeddedProfile, sameContent } from '../embed.js';
+import { checkEmbed, markEmbed, storeImported } from './embed-flow.js';
 
 /** 打包成可以分享的内容：本机图片改为内嵌 */
 async function shareable(p) {
@@ -22,11 +17,6 @@ async function shareable(p) {
     const failed = await inlineImages([data.profile]);
     if (failed.length) toast('warning', `这些单位的立绘文件读取失败，没有带上：${failed.join('、')}`);
     return data;
-}
-
-/** 导入后在后台把内嵌的立绘存成本机文件 */
-function storeImported(app, profiles) {
-    adoptImages(profiles).then(changed => { if (changed) { app.save(); app.render(); } });
 }
 
 export function renderProfilesTab(app, root) {
@@ -61,8 +51,7 @@ function ownerSection(app) {
 /** 把资料卡写进角色卡（随角色卡 PNG 一起分享） */
 function cardSection(app, owner) {
     const s = app.settings;
-    const embedded = ST.readCardExtension(owner.character);
-    const emb = embedded?.format === PROFILE_FORMAT ? embedded.profile : null;
+    const emb = embeddedProfile(ST.readCardExtension(owner.character));
     const p = app.data;
     const rows = [];
     const local = emb ? getProfile(s, emb.id) : null;
@@ -77,7 +66,9 @@ function cardSection(app, owner) {
         if (emb && emb.id !== p.id && !confirm(`角色卡里已经有资料卡「${emb.name}」，要用「${p.name}」替换吗？`)) return;
         try {
             p.updatedAt = Date.now();
-            await ST.writeCardExtension(owner.characterId, await shareable(p));
+            const data = await shareable(p);
+            await ST.writeCardExtension(owner.characterId, data);
+            markEmbed(app, owner.key, data.profile);
             s.bindings[owner.key] = p.id;
             app.save();
             await app.syncProfileWithChat();
@@ -87,21 +78,16 @@ function cardSection(app, owner) {
             toast('error', `写入失败：${err.message || err}`);
         }
     };
-    const importFromCard = () => {
-        const replace = !!local && confirm(`本地已有「${local.name}」。点击“确定”用角色卡里的版本覆盖；点击“取消”作为副本导入。`);
-        const [added] = addProfiles(s, [emb], { replace, normalize: ST.normalizeProfile });
-        s.bindings[owner.key] = added.id;
-        app.save();
-        storeImported(app, [added]);
-        app.switchProfile(added.id, { quiet: true });
-        app.syncProfileWithChat();
-        toast('success', `已导入资料卡「${added.name}」`);
+    const importFromCard = async () => {
+        if (await checkEmbed(app, { manual: true })) await app.syncProfileWithChat();
         app.render();
     };
     const removeFromCard = async () => {
         if (!confirm(`从 ${owner.name} 的角色卡中移除附带的资料卡？（本地资料卡和绑定不受影响）`)) return;
         try {
             await ST.writeCardExtension(owner.characterId, null);
+            markEmbed(app, owner.key, null);
+            app.save();
             toast('success', '已从角色卡移除');
             app.render();
         } catch (err) {
@@ -115,7 +101,7 @@ function cardSection(app, owner) {
             emb && !inSync ? button('从角色卡导入', importFromCard, { icon: 'fa-file-import' }) : null,
             emb ? button('', removeFromCard, { icon: 'fa-trash', cls: 'danger', title: '从角色卡中移除附带的资料卡' }) : null,
         ),
-        h('small.tsrpg-muted', '分享后，需要在「资料卡」页手动从角色卡导入并绑定；打开未绑定聊天不会自动启用。'),
+        h('small.tsrpg-muted', '别人导入角色卡并打开聊天时，资料卡会自动导入并启用；本地已有同名资料卡时会先询问是否覆盖。'),
     );
 }
 

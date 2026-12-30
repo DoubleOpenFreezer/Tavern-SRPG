@@ -303,7 +303,7 @@ export function defaultSettings() {
         activeProfile: SAMPLE_PROFILE_ID,
         defaultProfile: SAMPLE_PROFILE_ID, // 兼容旧设置，仅作编辑器回退；不启用未绑定聊天
         bindings: {}, // 'char:<头像文件名>' | 'group:<群组 id>' -> 资料卡 id
-        declinedEmbeds: {}, // 不再询问导入的角色卡内置资料卡
+        embeds: {}, // 角色卡附带资料卡已处理的版本：'char:<头像文件名>' -> 内容指纹
         narration: {
             style: 'scene', // scene: 挑重点写成场景 ; detail: 逐条列出全部行动
             length: 'medium', // 场景描写的篇幅，见 scene.js 的 LENGTHS

@@ -134,13 +134,14 @@ test('异步世界书读取中切换到未绑定角色，完成后不能把旧�
     assert.deepEqual(app.wbCache, {});
 });
 
-test('未绑定角色附带资料卡也不会自动启用，自动界面收起且不弹导入提示', async t => {
+test('没有附带资料卡的未绑定角色：界面收起，不询问', async t => {
     const { settings, context, app, profile } = fixture(t);
-    context.characters[0].data = { extensions: { tavern_srpg: { format: 'tavern-srpg-profile', profile } } };
+    context.characters[0].data = { extensions: { tavern_srpg: { format: 'other', profile } } };
     context.callGenericPopup = () => { throw new Error('不应自动弹窗'); };
     app.panel = { hidden: false };
     app._open = true;
-    await app.syncProfileWithChat();
+    app.render = () => {}; app.panel.querySelectorAll = () => [];
+    await app.onChatChanged();
     assert.equal(app.isOpen, false);
     assert.equal(app.panel.hidden, true);
     assert.deepEqual(settings.bindings, {});

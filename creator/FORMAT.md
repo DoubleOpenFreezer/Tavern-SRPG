@@ -60,7 +60,8 @@
   - `focus` 侧重点：balanced（均衡）、power（力量（物理攻击））、magic（魔力（魔法攻击））、guard（坚守（生命与防御））、speed（敏捷（命中与闪避））、custom（自定义）；只有 custom 会读取 `custom`（每级提高的属性）。
   - `rate` 是每级提高属性的倍率 %，`xpRate` 是经验倍率 %；升到下一级需要 `baseXp + stepXp × (等级 − 1)`。
   - `triggers` 写经验值表示开启，写 false 表示关闭：kill（击败敌人，默认 30）、hit（攻击命中，默认关闭）、support（使用辅助技能，默认关闭）、guard（承受攻击并存活，默认关闭）、turn（每经过一回合，默认关闭）、victory（战斗胜利，默认 50）、defeat（战斗失败，默认关闭）。
-- 单位的 `portrait` 立绘：`http(s)://` 或 `data:image/…;base64,` 图片地址，`char`＝当前角色卡头像，`user`＝用户头像，`none`＝不显示；省略时按 `{{char}}` / `{{user}}` 别名自动使用头像。没有现成图片就省略，不要编造地址。
+- 单位的 `portrait` 立绘：`http(s)://` 或 `data:image/…;base64,` 图片地址，或相对于设计文件的本地图片路径（如 `images/艾琳.png`，由命令行工具内嵌进角色卡），`char`＝当前角色卡头像，`user`＝用户头像，`none`＝不显示；省略时按 `{{char}}` / `{{user}}` 别名自动使用头像。没有现成图片就省略，不要编造地址。
+- 单位的 `face` 头像取景：`x` / `y` 是横向 / 纵向位置（0–100，y 越小越靠上），`zoom` 是放大倍数（1–5）。棋子只显示这一块，全身立绘通常需要 `zoom` 2 左右；半身像可以省略。
 - 单位的 `mapReckless: false`：AI 使用 MAP 攻击时会避免误伤同伴。
 - `rules` 战斗规则，只写要改的：`{"formula":"diminishing","defenseScale":12,"defenseReduction":50,"variance":10,"counter":true,"minDamage":1,"hitEnabled":true,"baseHit":90,"agiFactor":3,"toughness":"all","airTarget":"all"}`。可选值：formula = diminishing|subtract|ratio；toughness = all|player|off；airTarget = all|antiAir。
 - `aliases` 可以写 `{{user}}` 和 `{{char}}`，会替换成真实名字。

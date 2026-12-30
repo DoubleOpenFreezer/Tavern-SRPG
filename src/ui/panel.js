@@ -11,6 +11,7 @@ import { toast } from './dom.js';
 import { buildBattleContext } from '../context.js';
 import { alive } from '../engine.js';
 import { unitLoreList, buildUnitLore } from '../unit-lore.js';
+import { checkEmbed } from './embed-flow.js';
 import { resumeStory, readyStoryCount, syncStory, syncInfo } from './story-flow.js';
 import * as ST from '../st.js';
 
@@ -69,7 +70,7 @@ export class App {
         return true;
     }
 
-    /** 当前角色 / 群组必须显式绑定；不从默认卡或角色卡内附带数据自动启用。 */
+    /** 当前角色 / 群组使用绑定的资料卡；角色卡附带的资料卡由 checkEmbed 导入并绑定。 */
     async syncProfileWithChat() {
         const owner = ST.currentOwner();
         const s = this.settings;
@@ -380,6 +381,11 @@ export class App {
         try {
             await this.syncProfileWithChat();
             resumeStory(this);
+            // 角色卡附带资料卡：自动启用；同名时询问
+            if (await checkEmbed(this)) {
+                await this.syncProfileWithChat();
+                resumeStory(this);
+            }
         } catch (err) {
             console.warn('[Tavern-SRPG] 同步资料卡失败', err);
         }

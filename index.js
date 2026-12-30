@@ -4,6 +4,7 @@ import { ctx } from './src/st.js';
 import { registerMacros, registerTool } from './src/llm.js';
 import { revertMessage, handleDeleted } from './src/ui/llm-flow.js';
 import { handleStoryMessage, handleStorySwiped, handleStoryDeleted } from './src/ui/story-flow.js';
+import { ownerRenamed, ownerDeleted } from './src/ui/embed-flow.js';
 import { installBattleMessageFolding } from './src/ui/chat-messages.js';
 
 const app = new App();
@@ -79,6 +80,8 @@ jQuery(async () => {
     eventSource.on(eventTypes.MESSAGE_RECEIVED, guard((id, type) => handleStoryMessage(app, Number(id), type)));
     if (eventTypes.MESSAGE_SWIPED) eventSource.on(eventTypes.MESSAGE_SWIPED, guard(id => { revertMessage(app, Number(id)); handleStorySwiped(app, Number(id)); }));
     if (eventTypes.MESSAGE_DELETED) eventSource.on(eventTypes.MESSAGE_DELETED, guard(() => { handleDeleted(app); handleStoryDeleted(app); }));
+    if (eventTypes.CHARACTER_RENAMED) eventSource.on(eventTypes.CHARACTER_RENAMED, guard((from, to) => ownerRenamed(app, from, to)));
+    if (eventTypes.CHARACTER_DELETED) eventSource.on(eventTypes.CHARACTER_DELETED, guard(e => ownerDeleted(app, e?.character?.avatar)));
     // 生成前再同步一次，确保注入的是最新战况
     if (eventTypes.GENERATION_STARTED) {
         eventSource.on(eventTypes.GENERATION_STARTED, () => app.updateInjection());
