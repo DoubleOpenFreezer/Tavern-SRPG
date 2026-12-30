@@ -832,6 +832,7 @@ function syncBindings(app, b) {
         if (u.antiAir == null && !u.object) { u.antiAir = !!d.antiAir; changed = true; }
         // AI 倾向随资料卡更新，已在场的单位也立即生效
         const reckless = d.mapReckless !== false;
+        if (!!u.hero !== !!d.hero) { if (d.hero) u.hero = true; else delete u.hero; changed = true; }
         if (!!u.squad !== inSquad(d)) { u.squad = inSquad(d); changed = true; }
         if (u.mapReckless !== reckless) { u.mapReckless = reckless; changed = true; }
     }

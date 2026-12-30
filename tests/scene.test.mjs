@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { flatDefaults as defaultSettings, DEFAULT_HEADER, DETAIL_HEADER, headerFor } from '../src/defaults.js';
 import * as E from '../src/engine.js';
 import { composeMessage } from '../src/narrator.js';
-import { eventWeight, isKeyMoment, onlyMoves, pickFocus } from '../src/scene.js';
+import { eventWeight, heroView, isKeyMoment, onlyMoves, pickFocus } from '../src/scene.js';
 import { battleMessageTitle } from '../src/ui/chat-messages.js';
 
 const S = defaultSettings();
@@ -106,4 +106,48 @@ test('只有走位：移动、待命与回合切换算，伏击、踩到有害�
     const move = { type: 'move', actor: knight };
     assert.equal(onlyMoves([{ type: 'mission' }, { type: 'phase' }, move, { type: 'wait', actor: knight }, { type: 'fogActivity' }]), true);
     for (const e of [{ ...move, ambush: true }, { type: 'terrainDamage', actor: knight }, hit(knight, gob, 18, 15), { type: 'manual' }]) assert.equal(onlyMoves([move, e]), false);
+});
+
+const withFocus = (focus, more = {}) => { const s = structuredClone(S); Object.assign(s.narration, { focus }, more); return s; };
+
+test('聚焦主角：重点只选主角的行动，别处只留大事；自动描写由主角触发', () => {
+    const { b, knight, archer, gob } = setup();
+    b.turn = 1; archer.aliases = '{{user}}';
+    const mine = hit(archer, gob, 18, 15), kill = hit(knight, gob, 9, 0), poke = hit(knight, gob, 18, 16);
+    const s = withFocus('hero');
+    assert.deepEqual([...pickFocus(b, [mine, kill], s.narration)], [mine]);
+    const msg = body(composeMessage(b, [mine, kill, move(knight, 1, 1, '森林')], s));
+    assert.match(msg.split('【主角之外')[1].split('\n\n')[0], /被击败/);
+    assert.doesNotMatch(msg, /到了森林/);
+    assert.match(msg, new RegExp(`【叙述聚焦】\n紧跟主角${archer.name}〈{{user}}〉`));
+    assert.equal(isKeyMoment(b, [kill], s), false);
+    assert.equal(isKeyMoment(b, [hit(gob, archer, 12, 5)], s), true);
+    assert.equal(isKeyMoment(b, [hit(gob, knight, 5, 0)], s), true, '同伴倒下');
+    // 只有别人的小动作：不罗列，但仍给出局势与聚焦要求
+    const quiet = body(composeMessage(b, [poke], s));
+    assert.match(quiet, /此刻局势[\s\S]*叙述聚焦/); assert.doesNotMatch(quiet, /接连|受了|擦伤/);
+    // 「生成描写」选中的交战优先
+    assert.deepEqual([...pickFocus(b, [mine, poke], s.narration, { force: e => e === poke })], [poke]);
+    // 指定的主角优先于别名
+    knight.hero = true;
+    assert.deepEqual([...pickFocus(b, [mine, kill], s.narration)], [kill]);
+    // 主角倒下的那一刻照写，之后按均衡
+    knight.hp = 0;
+    assert.equal(heroView(b, [hit(gob, knight, 5, 0)], s.narration).units[0], knight);
+    assert.equal(heroView(b, [mine], s.narration), null);
+});
+
+test('聚焦全局：重点更多并分给不同角色；均衡时消息不变；逐条描写同样支持', () => {
+    const { b, knight, archer, gob } = setup();
+    gob.maxHp = 100;
+    const big = u => hit(u, gob, 90, 40);
+    const events = [big(archer), big(knight), big(knight), big(knight), big(knight), big(knight)];
+    const picked = pickFocus(b, events, withFocus('global').narration);
+    assert.ok(picked.size === 5 && picked.has(events[0]));
+    assert.match(composeMessage(b, events, withFocus('global')), /整个战场/);
+    assert.doesNotMatch(composeMessage(b, events, S), /叙述聚焦/);
+    archer.aliases = '{{user}}';
+    const detail = composeMessage(b, [big(archer), big(knight)], withFocus('hero', { style: 'detail' }));
+    const [main, bg] = detail.split('【需要描写的行动】')[1].split('【背景信息');
+    assert.ok(main.includes(`${archer.name}`) && !main.includes(`${knight.name} `) && bg.includes(knight.name));
 });

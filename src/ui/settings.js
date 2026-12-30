@@ -7,7 +7,7 @@ import { COMMANDS } from '../commands.js';
 import { getBattle } from '../st.js';
 import * as ST from '../st.js';
 import { DEFAULT_HEADER, defaultSettings, headerFor } from '../defaults.js';
-import { LENGTHS } from '../scene.js';
+import { LENGTHS, FOCUSES, findHeroes } from '../scene.js';
 import { allPayload, profilesFromPayload, addProfiles, GLOBAL_KEYS } from '../profiles.js';
 import { normalizeProfile } from '../st.js';
 import { downloadJson, pickJson, today } from './files.js';
@@ -41,6 +41,24 @@ function unitLoreSection(app, on) {
     ];
 }
 
+/** 叙述聚焦：聚焦主角时可以指定谁是主角（保存在资料卡的单位上） */
+function focusFields(app, on) {
+    const n = app.settings.narration, units = app.data.units;
+    const auto = findHeroes(units.map(u => ({ ...u, hero: false })));
+    const list = units.filter(u => u.side !== 'enemy' && u.kind !== 'object');
+    return [
+        h('div.tsrpg-grid2',
+            field('叙述聚焦', select(Object.entries(FOCUSES), n.focus, on(n, 'focus', () => app.render())),
+                n.focus === 'hero' ? '重点只从与主角有关的行动里挑；其他角色只留下倒下、重伤、增援等大事，一句带过。「生成描写」选中的交战照常写'
+                    : n.focus === 'global' ? '重点最多 5 个，尽量分给不同的角色' : ''),
+            n.focus === 'hero' ? field(`主角（资料卡「${app.data.name}」）`, select([['', `自动：${auto.map(u => u.name).join('、') || '没有找到'}`], ...list.map(u => [u.id, u.name])], list.find(u => u.hero)?.id || '', id => {
+                for (const u of units) { if (u.id === id) u.hero = true; else delete u.hero; }
+                app.save(); app.render();
+            }), '自动：别名里写了 {{user}} 的角色，没有时用写了 {{char}} 的') : h('div')),
+        n.focus === 'hero' && !findHeroes(units).length ? h('div.tsrpg-warn', '还不知道谁是主角，会按「均衡」描写。请在上面选择。') : null,
+    ];
+}
+
 export function renderSettingsTab(app, root) {
     clear(root);
     const s = app.settings;
@@ -52,6 +70,7 @@ export function renderSettingsTab(app, root) {
             field('描写方式', select([['scene', '场景描写：挑重点，其余合并带过（推荐）'], ['detail', '逐条描写：列出全部行动与数值']], s.narration.style, on(s.narration, 'style', () => app.render())),
                 '场景描写每次最多挑 3 个重点（击败、重伤、技能、重击、援护、伏击、增援、胜负），走位和普通交锋合并成概况，坐标与 HP 换成伤势描述'),
             s.narration.style !== 'detail' ? field('每段篇幅', select(Object.entries(LENGTHS).map(([k, [label]]) => [k, label]), s.narration.length, on(s.narration, 'length', () => app.render())), s.narration.length === 'free' ? '提示词里不写字数，避免和预设冲突' : '会在提示词里要求字数；平淡的回合固定使用「简短」') : h('div')),
+        focusFields(app, on),
         h('div.tsrpg-muted', '勾选可以详细描写的战场变化。取消的项目不会成为重点，也不会触发自动描写。'),
         h('div.tsrpg-checks',
             checkbox('描写移动 / 待机', s.narration.move, on(s.narration, 'move')),

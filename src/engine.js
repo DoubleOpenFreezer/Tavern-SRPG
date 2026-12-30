@@ -1946,6 +1946,7 @@ export function makeBattleUnit(d, uidStr, name, x, y) {
         name,
         side: d.side,
         squad: !object && d.side !== 'enemy' && !!d.squad,
+        ...(d.hero ? { hero: true } : {}), // 叙述聚焦的主角
         icon: d.icon || d.name.slice(0, 1),
         color: d.color || '',
         x, y,

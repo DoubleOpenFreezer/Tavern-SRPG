@@ -2,7 +2,7 @@
 import { gainText } from './growth.js';
 import { headerFor } from './defaults.js';
 import { gaugeNotes } from './gauges.js';
-import { sceneSections } from './scene.js';
+import { sceneSections, heroView, focusNote } from './scene.js';
 import { SIDE_NAMES, MISSION_NAMES, missionOf, guardTargets, enemyKeyTargets, nextWaveTurn, effectLabel, defendLossLimit, matchupLabel } from './engine.js';
 
 const pos = p => `(${p.x + 1},${p.y + 1})`;
@@ -237,11 +237,14 @@ function briefEvent(e) {
 export function composeMessage(battle, events, settings, note = '', { force, background } = {}) {
     const n = settings.narration;
     const scene = n.style !== 'detail';
+    const hero = scene ? null : heroView(battle, events, n);
+    const OTHER = ['attack', 'skill', 'item', 'move', 'wait', 'levelup', 'terrainDamage', 'terrainEffect', 'terrainHeal', 'dot', 'stunned', 'statusEnd'];
     const narrate = [], brief = [];
     // 战争迷雾中我方看不到的行动不告诉 LLM
     if (!scene) for (const e of events.filter(e => !e.fog)) {
         const bg = !force?.(e) && background?.(e);
-        if (!bg && (force?.(e) || shouldNarrate(e, n))) narrate.push(formatEvent(e));
+        const aside = !force?.(e) && hero && OTHER.includes(e.type) && !hero.has(e); // 聚焦主角：其他角色的行动只作背景
+        if (!bg && !aside && (force?.(e) || shouldNarrate(e, n))) narrate.push(formatEvent(e));
         else if (n.brief || bg) {
             const s = briefEvent(e);
             if (s) brief.push(s);
@@ -265,6 +268,8 @@ export function composeMessage(battle, events, settings, note = '', { force, bac
     if (!narrate.length && !brief.length && !body.length) {
         lines.push('', '（本次战场变化无需描写，请继续推进剧情。）');
     }
+    const view = narrate.length || brief.length || body.length ? focusNote(battle, events, n) : '';
+    if (view) lines.push('', '【叙述聚焦】', view);
     const gauges = gaugeNotes(battle);
     if (gauges.length) lines.push('', '【角色状态（上述行动结束后的情况，已经发生的技能照常成立；描写须与此相符，不要写出数值）】', ...gauges.map(s => `· ${s}`));
     if (note && note.trim()) {

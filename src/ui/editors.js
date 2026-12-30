@@ -67,7 +67,7 @@ function unitForm(app, u) {
             h('b.tsrpg-form-title', u.name),
             h('div.tsrpg-spacer'),
             button('复制', () => {
-                const c = structuredClone(u); c.id = uid('unit'); c.name += '·副本'; c.squad = false;
+                const c = structuredClone(u); c.id = uid('unit'); c.name += '·副本'; c.squad = false; delete c.hero;
                 c.skills.forEach(sk => { sk.id = uid('sk'); });
                 app.data.units.push(c); app.ed.unitId = c.id; app.save(); app.render();
             }, { icon: 'fa-copy' }),

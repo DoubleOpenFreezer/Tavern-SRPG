@@ -1,5 +1,5 @@
 // 场景式描写：从一批战斗事件里挑出重点、合并琐碎经过，并判断现在是不是值得描写的时机
-import { missionOf, enemyKeyTargets, guardTargets, alive, visibleTo, fogOn, SIDE_NAMES } from './engine.js';
+import { missionOf, enemyKeyTargets, guardTargets, alive, visibleTo, fogOn, SIDE_NAMES, ref } from './engine.js';
 import { formatEvent, missionText, shouldNarrate, who } from './narrator.js';
 
 export const LENGTHS = {
@@ -9,7 +9,14 @@ export const LENGTHS = {
     long: ['细致（约 600–900 字）', '600–900 字'],
 };
 
+export const FOCUSES = {
+    hero: '聚焦主角：尽量不写其他角色',
+    balanced: '均衡：谁的行动重要就写谁',
+    global: '聚焦全局：兼顾各处战况',
+};
+
 const MAX_FOCUS = 3;
+const MAX_GLOBAL = 5;
 const DANGER = 0.3; // HP 低于三成视为重伤
 const HEAVY = 0.4; // 一击打掉四成视为重击
 const DEFAULT_QUIET = 3;
@@ -190,15 +197,58 @@ export function eventWeight(b, e) {
     return w;
 }
 
+// ---------------------------------------------------------------- 叙述聚焦
+
+/** 主角：指定的单位；没有指定时，别名写了 {{user}}（其次 {{char}}）的角色。单位资料与棋子都适用 */
+export function findHeroes(units) {
+    const list = (units || []).filter(u => u.side !== 'enemy' && u.kind !== 'object' && !u.object);
+    const tagged = tag => list.filter(u => [u.name, u.aliases, ...(u.wb?.keys || [])].some(x => String(x || '').toLowerCase().includes(tag)));
+    return [list.filter(u => u.hero), tagged('{{user}}'), tagged('{{char}}')].find(x => x.length) || [];
+}
+
+/** 事件是否与这些单位直接有关 */
+function involves(e, uids) {
+    return [e.actor, e.target, e.coveredFor, e.ambush, ...(e.results || []).flatMap(r => [r.target, r.coveredFor])].some(r => r && uids.has(r.uid));
+}
+
+/** 聚焦主角时返回 { units, has(e) }；其他模式、没有主角，或主角早已倒下时为 null（按均衡处理） */
+export function heroView(b, events, n) {
+    if (n.focus !== 'hero') return null;
+    const all = findHeroes(b.units), uids = new Set(all.map(u => u.uid));
+    const has = e => involves(e, uids);
+    const units = all.filter(u => u.hp > 0 || events.some(e => !e.fog && involves(e, new Set([u.uid]))));
+    return units.length ? { units, has } : null;
+}
+
+/** 写进提示词的聚焦要求；均衡时为空 */
+export function focusNote(b, events, n) {
+    if (n.focus === 'global') return '以整个战场为描写对象：兼顾双方阵势与各处战况，在不同角色之间切换，不要只跟着一个人写。';
+    const hero = heroView(b, events, n);
+    if (!hero) return '';
+    return `紧跟主角${hero.units.map(u => who(ref(u))).join('、')}，写其行动、所见与感受。尽量不描写其他角色，只在他们与主角直接交手、配合，或明显影响主角处境时一句带过；列为重点的内容照常写。`;
+}
+
 /** 选出要着重描写的事件（保持发生顺序）：最重要的几件；全是琐事时为空 */
 export function pickFocus(b, events, n, { force, background } = {}) {
     const forced = events.filter(e => force?.(e));
     if (forced.length) return new Set(forced);
+    const hero = heroView(b, events, n);
     const ranked = events
-        .filter(e => !e.fog && !background?.(e) && shouldNarrate(e, n))
+        .filter(e => !e.fog && (!hero || hero.has(e) || e.type === 'result') && !background?.(e) && shouldNarrate(e, n))
         .map((e, i) => ({ e, i, w: eventWeight(b, e) }))
         .filter(x => x.w > 0)
         .sort((a, c) => c.w - a.w || c.i - a.i); // 同样重要时取较晚发生的，离当前局势更近
+    if (n.focus === 'global') {
+        // 先让不同的角色各占一件，再补其余的
+        const notable = ranked.some(x => x.w >= 2) ? ranked.filter(x => x.w >= 2) : ranked.slice(0, MAX_FOCUS);
+        const actors = new Set(), first = [], more = [];
+        for (const x of notable) {
+            const id = x.e.actor?.uid;
+            (id && actors.has(id) ? more : first).push(x);
+            actors.add(id);
+        }
+        return new Set([...first, ...more].slice(0, MAX_GLOBAL).map(x => x.e));
+    }
     const top = ranked.some(x => x.w >= 2) ? ranked.filter(x => x.w >= 2).slice(0, MAX_FOCUS) : ranked.slice(0, 1);
     return new Set(top.map(x => x.e));
 }
@@ -213,7 +263,10 @@ export function onlyMoves(events) {
 export function isKeyMoment(b, events, settings) {
     if (b.result) return true;
     const seen = events.filter(e => !e.fog);
-    if (seen.some(e => e.type === 'mission' || (shouldNarrate(e, settings.narration) && eventWeight(b, e) >= 3))) return true;
+    // 聚焦主角时，别处的转折要到有人倒下这种程度才立刻描写
+    const hero = heroView(b, events, settings.narration);
+    const turning = e => eventWeight(b, e) >= (hero && !hero.has(e) ? 4 : 3);
+    if (seen.some(e => e.type === 'mission' || (shouldNarrate(e, settings.narration) && turning(e)))) return true;
     // 平淡的回合攒够了也写一段，避免聊天长时间没有动静
     const quiet = Number(settings.send.quietTurns ?? DEFAULT_QUIET);
     const turns = seen.map(e => e.turn).filter(Boolean);
@@ -281,18 +334,24 @@ export function sceneSections(b, events, settings, opts = {}) {
     const focus = pickFocus(b, seen, n, opts);
     const NOTICE = ['rewind', 'manual', 'growth'];
     const notice = seen.filter(e => NOTICE.includes(e.type)).map(formatEvent);
-    const rest = seen.filter(e => !focus.has(e) && !NOTICE.includes(e.type) && (n.brief || opts.background?.(e) || shouldNarrate(e, n)));
-    const restLines = summarize(b, rest);
+    const hero = heroView(b, events, n);
+    const others = seen.filter(e => !focus.has(e) && !NOTICE.includes(e.type) && (n.brief || opts.background?.(e) || shouldNarrate(e, n)));
+    // 聚焦主角：与主角无关的只留下转折（倒下、重伤、增援等），其余不提
+    const rest = hero ? others.filter(hero.has) : others;
+    const aside = hero ? others.filter(e => !hero.has(e) && eventWeight(b, e) >= 3) : [];
+    const restLines = summarize(b, rest), asideLines = summarize(b, aside);
     const opening = seen.find(e => e.type === 'mission');
     const over = seen.find(e => e.type === 'result');
-    if (!focus.size && !restLines.length && !notice.length && !opening) return [];
+    const elsewhere = hero && others.some(e => !hero.has(e) && eventWeight(b, e) > 0);
+    if (!focus.size && !restLines.length && !notice.length && !opening && !elsewhere) return [];
 
-    const calm = !over && !opening && ![...focus].some(e => opts.force?.(e) || eventWeight(b, e) >= 2);
+    const calm = !over && !opening && !aside.length && ![...focus].some(e => opts.force?.(e) || eventWeight(b, e) >= 2);
     const size = LENGTHS[n.length]?.[1];
     const ask = [];
     if (opening) ask.push('这是开战后的第一段，先用一两句交代战场与双方的对峙');
     if (over) ask.push('战斗已经分出胜负，写出决定胜负的一刻和随后的余波');
     if (calm) ask.push(`这段时间没有大的变化，${size ? '用一小段' : ''}写出僵持与试探的气氛即可`);
+    if (aside.length && !focus.size && !over) ask.push('主角没有直接交手，写其此刻的处境与反应即可');
     if (size) ask.push(`篇幅 ${calm ? LENGTHS.short[1] : size}`);
 
     const lines = [];
@@ -300,6 +359,7 @@ export function sceneSections(b, events, settings, opts = {}) {
     section('【须知】', [...(opening ? [`任务 ${opening.text}`] : []), ...notice]);
     section('【描写重点】', seen.filter(e => focus.has(e)).map(e => sceneText(b, e)).filter(Boolean));
     section('【其余经过（概括带过，不必逐条写）】', restLines);
+    section('【主角之外（从主角的角度一句带过，或略去）】', asideLines);
     section('【此刻局势】', situation(b).filter(l => !(opening && l.startsWith('任务'))));
     if (ask.length) lines.push('', `【本段要求】${ask.join('；')}。`);
     return lines;
