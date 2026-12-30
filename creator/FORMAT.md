@@ -68,6 +68,10 @@
   - `effects` 可用：heal_pct、cleanse、refresh、atk_up、matk_up、def_up、mdef_up、agi_up、mov_up、vision_up、regen、temp_hp、taunt、atk_down、matk_down、def_down、mdef_down、agi_down、mov_down、vision_down、reveal、poison、stun、seal_defend、seal_counter。
   - 战斗外道具只有 `xp`（给小队中开启成长的角色加经验），用完为止。战斗道具默认每场补满 `uses` 次，`refill: false` 则用完为止。
   - `drops` 掉落池：`[{ "from": "all", "chance": 15 }]`，击败敌人时按概率获得。from 可写 all（所有敌人）、magic（魔法攻击的敌人）、elite（强敌），或敌方单位名、兵种名；符合多条时取最高概率。
+- `gauges` 自定义变量（奥义条、MP 等），只能用于小队里的我方角色（side: player、squad: true），通常只给主角或少数角色。例如：
+  `{ "name": "奥义条", "icon": "🔥", "color": "#e8833a", "max": 100, "start": "zero", "gains": { "attack": 20, "attacked": 10, "kill": 20 }, "units": ["艾琳"] }`
+  - start：zero＝从 0 开始，full＝一开始就是满的。gains 可写 attack（攻击敌人）、attacked（被敌人攻击）、kill（消灭敌人）、support（使用辅助技能）、turn（每回合开始），负数为减少。
+  - 技能写 `"cost": { "gauge": "奥义条", "amount": 100 }` 就会消耗它，不足时不能使用；该单位必须在这个变量的 units 里。
 - 单位的 `portrait` 立绘：`http(s)://` 或 `data:image/…;base64,` 图片地址，或相对于设计文件的本地图片路径（如 `images/艾琳.png`，由命令行工具内嵌进角色卡），`char`＝当前角色卡头像，`user`＝用户头像，`none`＝不显示；省略时按 `{{char}}` / `{{user}}` 别名自动使用头像。没有现成图片就省略，不要编造地址。
 - 单位的 `face` 头像取景：`x` / `y` 是横向 / 纵向位置（0–100，y 越小越靠上），`zoom` 是放大倍数（1–5）。棋子只显示这一块，全身立绘通常需要 `zoom` 2 左右；半身像可以省略。
 - 单位的 `mapReckless: false`：AI 使用 MAP 攻击时会避免误伤同伴。

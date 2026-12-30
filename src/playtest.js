@@ -1,5 +1,6 @@
 // 试玩评估（纯逻辑）：我方也交给内置 AI，用真实的战斗规则快速打若干场，估算地图难度
 import * as E from './engine.js';
+import { syncGauges, applyGauges } from './gauges.js';
 
 const MAX_ROUNDS = 40;
 
@@ -18,15 +19,16 @@ function seeded(seed) {
 export function playOnce(profile, map, seed = 1) {
     const rng = seeded(seed), rules = profile.rules;
     const b = E.createBattle(map, profile.units, profile.terrains, profile.unitTypes);
+    syncGauges(b, profile);
     while (!b.result && b.turn <= MAX_ROUNDS) {
         const group = E.alive(b).filter(u => u.side === 'player' && !u.object), queue = [...group];
         while (queue.length && !b.result) {
             const u = queue.shift();
             if (u.hp <= 0 || u.retreated) continue;
-            E.aiAct(b, u, rules, rng);
+            applyGauges(b, E.aiAct(b, u, rules, rng), profile);
             queue.push(...E.refreshedUnits(b, group, queue));
         }
-        if (!b.result) E.endPlayerPhase(b, rules, rng);
+        if (!b.result) applyGauges(b, E.endPlayerPhase(b, rules, rng), profile);
         b.log.length = 0; b.pending.length = 0;
     }
     const mine = b.units.filter(u => u.side === 'player' && !u.object);

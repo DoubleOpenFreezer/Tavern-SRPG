@@ -13,6 +13,7 @@ import { alive } from '../engine.js';
 import { unitLoreList, buildUnitLore } from '../unit-lore.js';
 import { checkEmbed } from './embed-flow.js';
 import { renderItemsTab } from './items-tab.js';
+import { renderGaugesTab } from './gauges-tab.js';
 import { resumeStory, readyStoryCount, syncStory, syncInfo } from './story-flow.js';
 import * as ST from '../st.js';
 
@@ -24,6 +25,7 @@ const TABS = [
     ['terrains', '地形', 'fa-mountain-sun', renderTerrainsTab],
     ['maps', '地图', 'fa-map', renderMapsTab],
     ['items', '道具', 'fa-suitcase', renderItemsTab],
+    ['gauges', '变量', 'fa-bolt', renderGaugesTab],
     ['design', 'AI 设计', 'fa-wand-magic-sparkles', renderDesignerTab],
     ['settings', '设置', 'fa-gear', renderSettingsTab],
 ];

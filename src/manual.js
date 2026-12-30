@@ -11,7 +11,7 @@ function position(b, x, y, unit) {
 export function applyManualChange(b, change, data) {
     let text = '';
     const u = change.uid ? getUnit(b, change.uid) : null;
-    if (['stat', 'move', 'remove', 'restore'].includes(change.type) && !u) throw new Error('请先选择单位');
+    if (['stat', 'gauge', 'move', 'remove', 'restore'].includes(change.type) && !u) throw new Error('请先选择单位');
     switch (change.type) {
         case 'spawn': {
             const def = data.units.find(d => d.id === change.defId);
@@ -64,6 +64,14 @@ export function applyManualChange(b, change, data) {
             if (key === 'rangeMin') u.rangeMax = Math.max(u.rangeMax, value);
             if (key === 'rangeMax') u.rangeMin = Math.min(u.rangeMin, value);
             text = key === 'typeId' ? `${u.name}的兵种：${before} → ${b.unitTypes?.[value]?.name || '无兵种'}。` : `${u.name}的${key}：${before} → ${value}。`;
+            break;
+        }
+        case 'gauge': {
+            const g = u?.gauges?.find(x => x.id === change.id);
+            if (!g) throw new Error('该单位没有这个变量');
+            if (!Number.isFinite(change.value) || change.value < 0 || change.value > g.max) throw new Error(`${g.name}必须在 0–${g.max} 之间`);
+            text = `${u.name}的${g.name}：${g.value} → ${Math.floor(change.value)}。`;
+            g.value = Math.floor(change.value);
             break;
         }
         case 'restore':

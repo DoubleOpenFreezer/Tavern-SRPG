@@ -173,7 +173,7 @@ function formatEventBody(e) {
             }
             const desc = e.skill.desc ? `（${e.skill.desc}）` : '';
             const mode = e.skill.attackMode === 'mapLine' ? 'MAP直线' : e.skill.attackMode === 'mapArea' ? 'MAP范围' : '';
-            const quick = e.skill.quick ? '（速攻，不消耗行动）' : '';
+            const quick = `${e.skill.quick ? '（速攻，不消耗行动）' : ''}${e.skill.cost ? `（消耗${e.skill.cost.name} ${e.skill.cost.amount}，剩 ${e.skill.cost.left}/${e.skill.cost.max}）` : ''}`;
             return `${who(e.actor)} 释放${mode}${KIND[e.skill.kind]}技能【${e.skill.name}】${desc}${quick}：${parts.join('；') || '范围内没有目标'}。`;
         }
         case 'item': {

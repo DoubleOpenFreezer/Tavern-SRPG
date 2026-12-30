@@ -5,6 +5,7 @@ import { MISSION_NAMES, EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, traitSummary, n
 import { GROWTH_STATS, GROWTH_FOCUS, XP_TRIGGERS, growthConfig, canJoinSquad, inSquad, isGrowing, gainsPerLevel, projectStats, xpToNext, resetGrowth, gainText } from '../growth.js';
 import { TILES, TILE_REGIONS, addRegionTerrains } from '../tiles.js';
 import { faceOf } from '../portraits.js';
+import { gaugesFor } from '../gauges.js';
 import { pickImage, storeImage } from './images.js';
 import * as ST from '../st.js';
 
@@ -15,7 +16,7 @@ const KINDS = [['physical', '物理伤害（ATK vs DEF）'], ['magical', '魔法
 const TARGETS = [['ally', '友方（含自己）'], ['enemy', '敌方'], ['self', '仅自己'], ['tile', '空地（传送自身）']];
 
 export function newEditorUi() {
-    return { unitId: null, skillUnitId: null, skillId: null, typeId: null, terrainId: null, mapId: null, itemId: null, tool: 'paint', brush: 'plain', placeUnit: null, wbBook: null };
+    return { unitId: null, skillUnitId: null, skillId: null, typeId: null, terrainId: null, mapId: null, itemId: null, gaugeId: null, tool: 'paint', brush: 'plain', placeUnit: null, wbBook: null };
 }
 
 /** 编辑器顶部：提示正在编辑哪张资料卡 */
@@ -333,6 +334,7 @@ function skillForm(app, u, sk) {
     const self = support && sk.target === 'self';
     const tile = support && sk.target === 'tile';
     const map = ['mapLine', 'mapArea'].includes(sk.attackMode);
+    const gauges = gaugesFor(app.data, u), cost = gauges.find(g => g.id === sk.cost?.gauge);
     return h('div.tsrpg-skill',
         h('div.tsrpg-grid3',
             field('技能名', textInput(sk.name, set('name', true))),
@@ -365,6 +367,14 @@ function skillForm(app, u, sk) {
             field('冷却回合', numInput(sk.cooldown, set('cooldown'), { min: 0 }), '每 N 回合可用一次；0 或 1＝每回合可用'),
             field('次数', numInput(sk.uses, set('uses'), { min: 0 }), '每场战斗；0＝无限'),
         ),
+        gauges.length ? h('div.tsrpg-row',
+            h('span.tsrpg-label', '消耗变量'),
+            select([['', '不消耗'], ...gauges.map(g => [g.id, g.name])], cost?.id || '', v => {
+                const g = gauges.find(x => x.id === v);
+                if (g) sk.cost = { gauge: g.id, amount: sk.cost?.amount || g.max }; else delete sk.cost;
+                app.save(); app.render();
+            }),
+            cost ? h('label.tsrpg-inline', numInput(sk.cost.amount, v => { sk.cost.amount = Math.max(1, Math.min(cost.max, Math.round(v))); app.save(); app.render(); }, { min: 1, max: cost.max }), h('small', `/ ${cost.max}`)) : null) : null,
         support && sk.target !== 'enemy' ? null : h('div.tsrpg-row',
             h('span.tsrpg-label', '命中修正 %'),
             h('div', { style: { width: '90px' } }, numInput(sk.hitMod, set('hitMod'), { min: -100, max: 100, step: 5 })),

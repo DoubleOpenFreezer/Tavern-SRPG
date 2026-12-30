@@ -305,6 +305,7 @@ export function makeProfile(over = {}) {
         units: [],
         maps: [],
         items: defaultItems(),
+        gauges: [], // 自定义变量（奥义条、MP……），见 gauges.js
         rules: defaultRules(),
         updatedAt: Date.now(),
         ...over,
@@ -325,7 +326,7 @@ export function sampleProfile() {
 }
 
 /** 资料卡里的内容字段 */
-export const PROFILE_KEYS = ['terrains', 'unitTypes', 'units', 'maps', 'items', 'rules'];
+export const PROFILE_KEYS = ['terrains', 'unitTypes', 'units', 'maps', 'items', 'gauges', 'rules'];
 
 export function defaultSettings() {
     return {

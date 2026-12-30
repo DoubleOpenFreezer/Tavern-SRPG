@@ -4,6 +4,7 @@ import { normalizeSkill } from './engine.js';
 import { profileFor } from './profiles.js';
 import { growthConfig } from './growth.js';
 import { normalizeItem } from './items.js';
+import { normalizeGauge } from './gauges.js';
 
 export const ctx = () => SillyTavern.getContext();
 
@@ -68,8 +69,9 @@ export function migrateToProfiles(st) {
 /** 补齐资料卡字段，升级旧格式的技能 / 单位 / 地形 */
 export function normalizeProfile(p) {
     const fresh = makeProfile();
-    for (const k of ['terrains', 'unitTypes', 'units', 'maps', 'items']) if (!Array.isArray(p[k])) p[k] = fresh[k]; // v0.36 新增道具：旧资料卡补上自带道具
+    for (const k of ['terrains', 'unitTypes', 'units', 'maps', 'items', 'gauges']) if (!Array.isArray(p[k])) p[k] = fresh[k]; // v0.36 新增道具：旧资料卡补上自带道具
     p.items = p.items.filter(i => i && typeof i === 'object').map(normalizeItem);
+    p.gauges = p.gauges.filter(g => g && typeof g === 'object').map(normalizeGauge);
     p.unitTypes = p.unitTypes.filter(t => t && typeof t === 'object');
     for (const t of p.unitTypes) {
         t.id ||= uid('type');

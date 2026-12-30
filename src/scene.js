@@ -97,7 +97,7 @@ function sceneSkill(b, e) {
         if (r.counter) bits.push(r.counter.hit === false ? '反击落空' : `反击，${e.actor.name}${hurt(b, e.actor, r.counter)}`);
         if (bits.length) parts.push(`${T}${guard}${bits.join('，')}`);
     }
-    return `${who(e.actor)}施展【${e.skill.name}】${e.skill.desc ? `（${e.skill.desc}）` : ''}${parts.length ? `：${parts.join('；')}` : '，没有命中任何目标'}`;
+    return `${who(e.actor)}${e.skill.cost ? `耗费${e.skill.cost.name}，` : ''}施展【${e.skill.name}】${e.skill.desc ? `（${e.skill.desc}）` : ''}${parts.length ? `：${parts.join('；')}` : '，没有命中任何目标'}`;
 }
 
 function sceneItem(b, e) {

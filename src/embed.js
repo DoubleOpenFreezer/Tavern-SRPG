@@ -19,8 +19,8 @@ export function sameContent(a, b) {
 
 /** 附带内容的指纹：处理过的版本不再重复询问 */
 export function embedStamp(p) {
-    // 旧角色卡没有道具字段：不计入指纹，否则更新扩展后会把处理过的版本当成新版本再问一次
-    const text = JSON.stringify([p.id, p.name, p.desc, ...PROFILE_KEYS.filter(k => k !== 'items' || p.items).map(k => p[k])]);
+    // 旧角色卡没有道具与变量字段：不计入指纹，否则更新扩展后会把处理过的版本当成新版本再问一次
+    const text = JSON.stringify([p.id, p.name, p.desc, ...PROFILE_KEYS.filter(k => !['items', 'gauges'].includes(k) || p[k]).map(k => p[k])]);
     let a = 0x811c9dc5, b = 5381;
     for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b, 33) ^ c; }
     return `${(a >>> 0).toString(36)}${(b >>> 0).toString(36)}`;

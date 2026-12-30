@@ -326,7 +326,15 @@ export function tilesInRange(b, x, y, min, max) {
     return out;
 }
 
-export function skillUsable(skill) {
+/** 技能要消耗的变量；角色没有启用该变量（包括 AI 控制的单位）时为 null，不消耗也不限制 */
+export function gaugeCost(unit, skill) {
+    const gauge = Number(skill?.cost?.amount) > 0 && unit?.gauges?.find(g => g.id === skill.cost.gauge);
+    return gauge ? { gauge, amount: Math.min(gauge.max, Math.round(Number(skill.cost.amount))) } : null;
+}
+
+export function skillUsable(skill, unit = null) {
+    const cost = gaugeCost(unit, skill);
+    if (cost && cost.gauge.value < cost.amount) return false;
     if (skill.uses && !(skill.usesLeft > 0)) return false;
     return !(skill.cdLeft > 0);
 }
@@ -1028,7 +1036,8 @@ export function applyEffects(b, caster, t, effects, rules, rng) {
 }
 
 export function doSkill(b, unit, skill, tx, ty, rules, rng = Math.random, responses = {}) {
-    if (!skillUsable(skill)) throw new Error(skill.cdLeft > 0 ? '技能冷却中' : '技能次数已用尽');
+    const cost = gaugeCost(unit, skill);
+    if (!skillUsable(skill, unit)) throw new Error(skill.cdLeft > 0 ? '技能冷却中' : skill.uses && !(skill.usesLeft > 0) ? '技能次数已用尽' : `${cost.gauge.name}不足`);
     const side = skillTargetSide(skill);
     if (side === 'self') {
         tx = unit.x; ty = unit.y;
@@ -1098,6 +1107,7 @@ export function doSkill(b, unit, skill, tx, ty, rules, rng = Math.random, respon
             results[i].counter = { atkType: target.atkType, ...strike(b, target, unit, target.atkType, 100, hitChance(b, target, unit, rules), rules, rng) };
         }
     }
+    if (cost) cost.gauge.value -= cost.amount;
     if (skill.uses) skill.usesLeft = Math.max(0, (skill.usesLeft ?? skill.uses) - 1);
     const quick = isQuick(skill);
     // 速攻每回合最多一次：冷却至少 1（己方阶段开始时归零）
@@ -1105,7 +1115,7 @@ export function doSkill(b, unit, skill, tx, ty, rules, rng = Math.random, respon
     if (!quick) endAction(b, unit);
     return {
         type: 'skill', turn: b.turn, actor: ref(unit),
-        skill: { name: skill.name, kind: skill.kind, target: side, desc: skill.desc || '', attackMode: skill.attackMode, mapTargets: skill.mapTargets, ...(quick ? { quick: true } : {}) },
+        skill: { name: skill.name, kind: skill.kind, target: side, desc: skill.desc || '', attackMode: skill.attackMode, mapTargets: skill.mapTargets, ...(quick ? { quick: true } : {}), ...(cost ? { cost: { name: cost.gauge.name, amount: cost.amount, left: cost.gauge.value, max: cost.gauge.max } } : {}) },
         area: skillAreaTiles(b, unit, skill, tx, ty),
         at: { x: tx, y: ty }, results,
         ...(teleport ? { teleport } : {}),
@@ -1309,7 +1319,7 @@ function candidatesAt(b, unit, x, y, rules, filter, mode) {
         }
     }
     for (const sk of unit.skills || []) {
-        if (!skillUsable(sk) || (sk.kind === 'support') !== (mode !== 'attack')) continue;
+        if (!skillUsable(sk, unit) || (sk.kind === 'support') !== (mode !== 'attack')) continue;
         // 速攻单独在行动前使用；传送由玩家或 LLM 决定落点，内置 AI 不使用
         if (isQuick(sk) !== (mode === 'quick') || skillTargetSide(sk) === 'tile') continue;
         for (const [tx, ty] of skillTargetTiles(b, unit, sk)) {
@@ -1457,7 +1467,7 @@ function strikeTiles(b, foe, x, y, target = null) {
     const put = ([tx, ty]) => keys.add(`${tx},${ty}`);
     if (!target || canHit(b, foe, target)) tilesInRange(b, x, y, foe.rangeMin, foe.rangeMax).forEach(put);
     for (const sk of foe.skills || []) {
-        if (sk.kind === 'support' || !skillUsable(sk) || (target && !canHit(b, foe, target, sk))) continue;
+        if (sk.kind === 'support' || !skillUsable(sk, foe) || (target && !canHit(b, foe, target, sk))) continue;
         if (sk.attackMode === 'mapLine') {
             const len = Math.max(1, Math.min(100, Math.floor(Number(sk.lineLength) || 3)));
             for (const [dx, dy] of DIRS) for (let n = 1; n <= len && inBounds(b, x + dx * n, y + dy * n); n++) put([x + dx * n, y + dy * n]);
@@ -1479,7 +1489,7 @@ export function threatMap(b, unit, rules) {
         if (f.object || isStunned(f) || !canEverHit(b, f, unit)) continue; // 打不到飞行单位的敌人不构成威胁
         let hit = canHit(b, f, unit) ? calcDamage(b, f, unit, f.atkType, 100, rules, Math.random, true) : 0;
         for (const sk of f.skills || []) {
-            if (sk.kind !== 'support' && skillUsable(sk) && canHit(b, f, unit, sk)) hit = Math.max(hit, calcDamage(b, f, unit, sk.kind, sk.power, rules, Math.random, true));
+            if (sk.kind !== 'support' && skillUsable(sk, f) && canHit(b, f, unit, sk)) hit = Math.max(hit, calcDamage(b, f, unit, sk.kind, sk.power, rules, Math.random, true));
         }
         const zone = new Set();
         const from = f.ai === 'stationary' ? [{ x: f.x, y: f.y }] : reachable(b, f, stat(f, 'mov'), true).values();
@@ -1869,7 +1879,7 @@ export function planValid(b, unit, plan) {
         ok = !!t && attackTargets(b, unit).includes(t);
     } else if (plan.kind === 'skill') {
         const sk = unit.skills.find(x => x.id === plan.skill.id);
-        ok = !!sk && skillUsable(sk) && skillTargetTiles(b, unit, sk).some(([x, y]) => x === plan.tx && y === plan.ty);
+        ok = !!sk && skillUsable(sk, unit) && skillTargetTiles(b, unit, sk).some(([x, y]) => x === plan.tx && y === plan.ty);
     }
     unit.x = ox; unit.y = oy;
     return ok;

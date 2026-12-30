@@ -5,6 +5,7 @@ import { SCHEMA, designRules, existingContent, normalizeDesign, growthFrom, appl
 import { enterCost } from './engine.js';
 import { growthConfig, XP_TRIGGERS, GROWTH_FOCUS, GROWTH_STATS } from './growth.js';
 import { ITEM_EFFECTS, ITEM_WHEN, ITEM_TARGETS, ITEM_AFFECTS, DROP_FROM, normalizeItem } from './items.js';
+import { GAUGE_START, GAUGE_TRIGGERS, normalizeGauge, canUseGauge } from './gauges.js';
 import { TILES, terrainFromTile } from './tiles.js';
 import { isImageUrl, isLocalImage, faceOf, DEFAULT_FACE } from './portraits.js';
 
@@ -20,6 +21,11 @@ const ITEM_SCHEMA = {
     drops: [{ from: '来源', chance: 15 }],
 };
 
+const GAUGE_SCHEMA = {
+    name: '变量名', icon: '🔥', color: '#rrggbb', desc: '说明', max: 100, start: Object.keys(GAUGE_START).join('|'),
+    gains: Object.fromEntries(Object.keys(GAUGE_TRIGGERS).map(k => [k, 0])), units: ['单位名'],
+};
+
 /** 字段模板：AI 设计助手的格式 + 只有创作者能写的字段。值的类型即字段类型，a|b|c 为可选值 */
 export const CREATOR_SCHEMA = (() => {
     const s = JSON.parse(SCHEMA);
@@ -33,7 +39,8 @@ export const CREATOR_SCHEMA = (() => {
             triggers: Object.fromEntries(Object.entries(XP_TRIGGERS).map(([k, d]) => [k, d.xp])),
         },
     });
-    return { format: DESIGN_FORMAT, name: '资料卡名', desc: '一句话简介', rules: RULE_SCHEMA, ...s, items: [ITEM_SCHEMA] };
+    s.units[0].skills[0].cost = { gauge: '变量名', amount: 100 };
+    return { format: DESIGN_FORMAT, name: '资料卡名', desc: '一句话简介', rules: RULE_SCHEMA, ...s, items: [ITEM_SCHEMA], gauges: [GAUGE_SCHEMA] };
 })();
 
 export const isDesign = data => !!data && typeof data === 'object' && data.format === DESIGN_FORMAT;
@@ -75,7 +82,7 @@ function lintTriggers(v, path, errors) {
 }
 
 function lintNames(raw, errors) {
-    for (const k of ['unitTypes', 'terrains', 'units', 'maps', 'items']) {
+    for (const k of ['unitTypes', 'terrains', 'units', 'maps', 'items', 'gauges']) {
         const seen = new Set();
         arr(raw[k]).forEach((x, i) => {
             const name = str(x?.name);
@@ -146,6 +153,35 @@ function buildItems(raw, errors, profile) {
         if (item.when === 'camp' ? !item.xp : !item.damage && !item.damagePct && !effects.length) errors.push(`${at} 没有任何效果（战斗外道具写 xp，战斗道具写 damage、damagePct 或 effects）`);
         return item;
     });
+}
+
+/** 自定义变量，以及技能对它们的消耗（直接写到 profile 的技能上） */
+function buildGauges(raw, errors, profile) {
+    const unit = n => profile.units.find(u => u.name === str(n));
+    const gauges = arr(raw.gauges).filter(r => str(r?.name)).map(r => {
+        const at = `gauges[${str(r.name)}]`;
+        const units = arr(r.units).map(n => {
+            const u = unit(n);
+            if (!u) errors.push(`${at}.units 里的单位「${str(n)}」不存在`);
+            else if (!canUseGauge(u)) errors.push(`${at}.units 里的「${u.name}」不是小队中的我方角色（需要 side: player、squad: true）`);
+            else return u.id;
+            return null;
+        }).filter(Boolean);
+        const g = normalizeGauge({ ...structuredClone(r), id: hashId('gauge', str(r.name)), units });
+        lintChanged(r, g, at, errors);
+        lintChanged(r.gains, g.gains, `${at}.gains`, errors);
+        return g;
+    });
+    for (const r of arr(raw.units)) for (const s of arr(r?.skills)) {
+        if (!s?.cost) continue;
+        const at = `units[${str(r.name)}].skills[${str(s.name)}].cost`, u = unit(r.name), sk = u?.skills.find(x => x.name === str(s.name));
+        const g = gauges.find(x => x.name === str(s.cost.gauge)), amount = s.cost.amount ?? g?.max;
+        if (!g) errors.push(`${at} 的变量「${str(s.cost.gauge)}」没有写在 gauges 里`);
+        else if (!u || !g.units.includes(u.id)) errors.push(`${at}：该单位没有启用「${g.name}」，请加到它的 units 里`);
+        else if (!(amount >= 1 && amount <= g.max)) errors.push(`${at}.amount 应在 1–${g.max} 之间`);
+        else if (sk) sk.cost = { gauge: g.id, amount: Math.round(amount) };
+    }
+    return gauges;
 }
 
 /** 由内容决定的 id：同一份设计反复生成得到相同的 id，更新角色卡时不会打乱已有的绑定和存档 */
@@ -220,6 +256,7 @@ export function buildFromDesign(raw, { id, entries = null } = {}) {
         rules: Object.fromEntries(Object.entries(defaultRules()).map(([k, d]) => [k, typeof rules[k] === typeof d ? rules[k] : d])),
     });
     const profile = stableIds(base);
+    profile.gauges = buildGauges(raw, errors, profile);
     profile.items = buildItems(raw, errors, profile);
     profile.id = id || hashId('profile', profile.name);
     hints.push(...adviceFor(profile));
@@ -310,7 +347,7 @@ export function designFromProfile(p) {
         if (r.portrait && u.face) r.face = faceOf(u);
         if (u.wb?.label) r.wbEntry = u.wb.label;
         if (u.traits?.length) r.traits = u.traits.map(t => ({ name: t.name, desc: t.desc || '', effects: effectsOut(t.effects) }));
-        if (u.skills?.length) r.skills = u.skills.map(s => ({ ...pickKeys(s, S.units[0].skills[0]), effects: effectsOut(s.effects) }));
+        if (u.skills?.length) r.skills = u.skills.map(s => ({ ...pickKeys(s, S.units[0].skills[0]), effects: effectsOut(s.effects), ...(s.cost && name(p.gauges || [], s.cost.gauge) && p.gauges.find(g => g.id === s.cost.gauge).units.includes(u.id) ? { cost: { gauge: name(p.gauges, s.cost.gauge), amount: s.cost.amount } } : {}) }));
         if (u.growth?.enabled) {
             const g = growthConfig(u.growth);
             r.growth = { ...pickKeys(g, S.units[0].growth), triggers: Object.fromEntries(Object.entries(g.triggers).map(([k, t]) => [k, t.on ? t.xp : false])) };
@@ -332,6 +369,10 @@ export function designFromProfile(p) {
             reinforcements: (m.reinforcements || []).filter(alive).map(q => ({ ...spot(q), count: q.count, startTurn: q.startTurn, every: q.every, times: q.times })),
         };
     });
+    if (p.gauges?.length) out.gauges = p.gauges.map(g => ({
+        ...pickKeys(g, GAUGE_SCHEMA), gains: Object.fromEntries(Object.entries(g.gains).filter(([, v]) => v)),
+        units: g.units.map(id => p.units.find(u => u.id === id)).filter(u => u && canUseGauge(u)).map(u => u.name),
+    }));
     const itemOut = i => { const r = pickKeys(i, ITEM_SCHEMA); return { ...r, effects: effectsOut(i.effects), ...(i.drops?.length ? { drops: i.drops.map(d => ({ from: d.from === 'unit' ? name(p.units, d.id) : d.from === 'type' ? name(p.unitTypes || [], d.id) : d.from, chance: d.chance })).filter(d => d.from) } : {}) }; };
     if (JSON.stringify((p.items || []).map(itemOut)) !== JSON.stringify(defaultItems().map(itemOut))) out.items = (p.items || []).map(itemOut);
     return out;
@@ -368,6 +409,10 @@ export function formatGuide() {
         `  - \`effects\` 可用：${Object.keys(ITEM_EFFECTS).join('、')}。`,
         '  - 战斗外道具只有 `xp`（给小队中开启成长的角色加经验），用完为止。战斗道具默认每场补满 `uses` 次，`refill: false` 则用完为止。',
         `  - \`drops\` 掉落池：\`[{ "from": "all", "chance": 15 }]\`，击败敌人时按概率获得。from 可写 ${Object.entries(DROP_FROM).map(([k, v]) => `${k}（${v}）`).join('、')}，或敌方单位名、兵种名；符合多条时取最高概率。`,
+        '- `gauges` 自定义变量（奥义条、MP 等），只能用于小队里的我方角色（side: player、squad: true），通常只给主角或少数角色。例如：',
+        '  `{ "name": "奥义条", "icon": "🔥", "color": "#e8833a", "max": 100, "start": "zero", "gains": { "attack": 20, "attacked": 10, "kill": 20 }, "units": ["艾琳"] }`',
+        `  - start：${Object.entries(GAUGE_START).map(([k, v]) => `${k}＝${v}`).join('，')}。gains 可写 ${Object.entries(GAUGE_TRIGGERS).map(([k, t]) => `${k}（${t.name}）`).join('、')}，负数为减少。`,
+        '  - 技能写 `"cost": { "gauge": "奥义条", "amount": 100 }` 就会消耗它，不足时不能使用；该单位必须在这个变量的 units 里。',
         '- 单位的 `portrait` 立绘：`http(s)://` 或 `data:image/…;base64,` 图片地址，或相对于设计文件的本地图片路径（如 `images/艾琳.png`，由命令行工具内嵌进角色卡），`char`＝当前角色卡头像，`user`＝用户头像，`none`＝不显示；省略时按 `{{char}}` / `{{user}}` 别名自动使用头像。没有现成图片就省略，不要编造地址。',
         '- 单位的 `face` 头像取景：`x` / `y` 是横向 / 纵向位置（0–100，y 越小越靠上），`zoom` 是放大倍数（1–5）。棋子只显示这一块，全身立绘通常需要 `zoom` 2 左右；半身像可以省略。',
         '- 单位的 `mapReckless: false`：AI 使用 MAP 攻击时会避免误伤同伴。',

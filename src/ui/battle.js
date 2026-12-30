@@ -12,6 +12,7 @@ import { playBattleEvents } from './action-process.js';
 import { exchangePreview } from '../exchange.js';
 import { inSquad, syncGrowth, awardGrowth, growthOf, growthReport, reportLine, commitGrowth } from '../growth.js';
 import { itemLeft, itemTiles, itemArea, itemAffected, itemDamage, itemSummary, itemIntoFog, useItem, battleItems, rollDrops, settleItems, commitItems } from '../items.js';
+import { syncGauges, applyGauges, gainSummary } from '../gauges.js';
 import { campPanel } from './camp.js';
 import { recordCheckpoint, rewindBattle, checkpointTitle } from '../history.js';
 
@@ -137,6 +138,7 @@ export function startBattle(app, map) {
     b.profileName = app.data.name;
     b.dropSeed = Math.random().toString(36).slice(2);
     syncGrowth(b, app.data.units);
+    syncGauges(b, app.data);
     b.pending.push({ type: 'mission', turn: 1, text: missionText(b) });
     b.pending.push({ type: 'phase', turn: 1, phase: 'player' });
     recordCheckpoint(b, { chat: ST.chatLength(), kind: 'start' });
@@ -283,7 +285,11 @@ function undo(app) {
 function settleGrowth(app, b, events) {
     const ups = [...awardGrowth(b, events, app.data.units), ...rollDrops(b, itemsOf(app, b), { manual: events.some(e => e.type === 'manual') })];
     b.pending.push(...ups);
-    return { ups, notify: () => ups.forEach(e => toast('success', formatEvent(e))) };
+    const full = applyGauges(b, events, app.data);
+    return { ups, notify: () => {
+        ups.forEach(e => toast('success', formatEvent(e)));
+        full.forEach(({ unit, gauge }) => toast('info', `${unit.name}的${gauge.name}已满`));
+    } };
 }
 
 function afterAction(app, b, events, before) {
@@ -553,6 +559,7 @@ function unitCard(b, u, compact = false, rules = null, mini = false) {
             u.hp <= 0 ? h('span.tsrpg-tag.dead', u.object ? '已摧毁' : '已击败') : null),
         h('div.tsrpg-hp', h('div', { style: { width: `${pct}%` } }), ...tempSegments(u),
             h('span', `HP ${u.hp}/${u.maxHp}${E.tempHp(u) && u.hp > 0 ? ` + 临时 ${E.tempHp(u)}` : ''}`)),
+        (u.gauges || []).map(gaugeBar),
         xpBar(growthOf(b, u)),
         statGrid(u, rules, b),
         (u.traits || []).length ? h('div.tsrpg-statuses', u.traits.map(t =>
@@ -562,12 +569,12 @@ function unitCard(b, u, compact = false, rules = null, mini = false) {
             return h(`span.tsrpg-chip${def.debuff ? '.debuff' : ''}`, { title: def.help || '' }, `${E.effectLabel(st)} · ${st.turns}回合`);
         })) : null,
         mini && u.skills.length ? h('div.tsrpg-statuses', u.skills.map(sk =>
-            h(`span.tsrpg-chip.skill${E.skillUsable(sk) ? '' : '.off'}`, { title: `${skillSummary(sk)}${sk.desc ? `\n${sk.desc}` : ''}` }, `${sk.name}${sk.cdLeft > 0 ? ` ⏳${E.readyTurn(b, u, sk)}回合` : ''}`))) : null,
+            h(`span.tsrpg-chip.skill${E.skillUsable(sk, u) ? '' : '.off'}`, { title: `${skillInfo(u, sk)}${sk.desc ? `\n${sk.desc}` : ''}` }, `${sk.name}${sk.cdLeft > 0 ? ` ⏳${E.readyTurn(b, u, sk)}回合` : ''}`))) : null,
         compact ? null : h('div.tsrpg-muted', u.object
             ? `不会行动 · 位于${t.name}(${u.x + 1},${u.y + 1})`
             : `${KIND[u.atkType]}攻击${u.flying ? ' · 飞行' : ''}${u.side !== 'player' ? ` · ${AI_NAMES[u.ai] || u.ai}` : ''} · 位于${t.name}(${u.x + 1},${u.y + 1})`),
         !compact && u.skills.length ? h('div.tsrpg-skills', u.skills.map(sk =>
-            h('div.tsrpg-muted', `【${sk.name}】${skillSummary(sk)}${sk.cdLeft > 0 ? `（冷却中，第 ${E.readyTurn(b, u, sk)} 回合可用）` : ''}`))) : null,
+            h('div.tsrpg-muted', `【${sk.name}】${skillInfo(u, sk)}${sk.cdLeft > 0 ? `（冷却中，第 ${E.readyTurn(b, u, sk)} 回合可用）` : ''}`))) : null,
         u.wb && !mini ? h('div.tsrpg-muted', h('i.fa-solid.fa-book'), ` ${u.wb.book} › ${u.wb.label}`) : null,
     ));
 }
@@ -625,6 +632,19 @@ function cutIn(b, ui) {
     return u ? h(`div.tsrpg-cutin.side-${u.side}`, { 'aria-hidden': 'true' }, portraitImg(u), h('div.tsrpg-cutin-text', h('small', u.name), h('b', cut.text))) : null;
 }
 
+/** 自定义变量条 */
+function gaugeBar(g) {
+    return h('div.tsrpg-xp.tsrpg-gauge', { title: `${g.desc ? `${g.desc}\n` : ''}${gainSummary(g)}` },
+        h('div', { style: { width: `${Math.round(g.value / g.max * 100)}%`, background: g.color } }),
+        h('span', `${g.icon ? `${g.icon} ` : ''}${g.name} ${g.value}/${g.max}`));
+}
+
+/** 技能说明，附上变量消耗 */
+function skillInfo(u, sk) {
+    const cost = E.gaugeCost(u, sk);
+    return `${skillSummary(sk)}${cost ? ` 消耗${cost.gauge.name} ${cost.amount}` : ''}`;
+}
+
 /** 经验条 */
 function xpBar(st) {
     if (!st) return null;
@@ -666,11 +686,13 @@ function actionPanel(app, b, u) {
     if (E.isStunned(u)) return h('div.tsrpg-warn', '眩晕中，本回合无法行动。');
     const skillButton = sk => {
         const tiles = E.skillTargetTiles(b, u, sk);
-        const ok = E.skillUsable(sk) && tiles.length;
+        const ok = E.skillUsable(sk, u) && tiles.length;
         const side = E.skillTargetSide(sk);
         let label = `${E.isQuick(sk) ? '⚡' : ''}${sk.name}`;
         if (sk.cdLeft > 0) label += E.isQuick(sk) && Number(sk.cooldown) <= 1 ? ' 本回合已用' : ` ⏳第${E.readyTurn(b, u, sk)}回合`;
         else if (sk.uses) label += ` ${sk.usesLeft}/${sk.uses}`;
+        const cost = E.gaugeCost(u, sk);
+        if (cost) label += ` ${cost.gauge.icon || cost.gauge.name}${cost.amount}`;
         // 只作用于自身的技能直接释放
         const onClick = side === 'self'
             ? () => castSkill(app, b, u, sk, u.x, u.y)
@@ -678,7 +700,7 @@ function actionPanel(app, b, u) {
         return button(label, onClick, {
             icon: sk.kind !== 'support' ? 'fa-wand-sparkles' : side === 'tile' ? 'fa-location-arrow' : side === 'enemy' ? 'fa-skull' : sk.effects.some(e => e.type.startsWith('heal')) ? 'fa-heart' : 'fa-shield-heart',
             disabled: !ok, cls: ui.mode === 'skill' && ui.skillId === sk.id ? 'active' : '',
-            title: `${skillSummary(sk)}${sk.desc ? `\n${sk.desc}` : ''}`,
+            title: `${skillInfo(u, sk)}${sk.desc ? `\n${sk.desc}` : ''}`,
         });
     };
     const quick = u.skills.filter(E.isQuick);
@@ -749,6 +771,7 @@ function syncBindings(app, b) {
     }
     // 成长开关与等级：本场还没有获得经验的单位随资料卡更新
     if (syncGrowth(b, app.data.units)) changed = true;
+    if (syncGauges(b, app.data)) changed = true;
     if (!b.unitTypes) { b.unitTypes = E.battleUnitTypes(app.data.unitTypes); changed = true; }
     if (!b.dropSeed) { b.dropSeed = Math.random().toString(36).slice(2); changed = true; }
     if (!b.fog) { b.fog = { enabled: false, ai: true }; changed = true; }
@@ -1193,6 +1216,7 @@ function manualPanel(app, b) {
             h('div.tsrpg-row',
                 button('满血 / 重置行动技能', () => manualChange(app, b, { type: 'restore', uid: u.uid }), { icon: 'fa-heart' }),
                 button('撤除所选单位', () => manualChange(app, b, { type: 'remove', uid: u.uid }), { cls: 'danger' })),
+            u.gauges?.length ? h('div.tsrpg-grid3', u.gauges.map(g => field(g.name, numInput(g.value, value => manualChange(app, b, { type: 'gauge', uid: u.uid, id: g.id, value }), { min: 0, max: g.max })))) : null,
         ] : null,
         itemsOf(app, b).length ? h('div.tsrpg-row',
             select(itemsOf(app, b).map(i => [i.id, `${i.icon} ${i.name} ×${itemLeft(i, b)}`]), ui.cheatItem ||= itemsOf(app, b)[0].id, v => { ui.cheatItem = v; }),

@@ -257,6 +257,7 @@ export function normalizeGrowth(raw, profile, { entries = [], tune = false } = {
             const merged = skillFrom({ ...structuredClone(old), ...fields, name: str(fields.newName) || old.name }, u, warnings);
             if (!merged) return;
             merged.id = old.id;
+            if (old.cost) merged.cost = structuredClone(old.cost); // 变量消耗由玩家设定，AI 不修改
             if (skillKey(merged) !== skillKey(normalizeSkill(structuredClone(old)))) editSkills.push({ id: old.id, before: old, after: merged });
         };
         for (const e of arr(r.editSkills)) {

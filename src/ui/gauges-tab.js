@@ -1,0 +1,54 @@
+// 变量页：自定义奥义条、MP 等，并选择用于哪些角色
+import { h, clear, button, select, field, numInput, textInput, textArea, checkbox, groupSections } from './dom.js';
+import { GAUGE_START, GAUGE_TRIGGERS, GAUGE_PRESETS, makeGauge, normalizeGauge, canUseGauge, gainSummary, removeGauge } from '../gauges.js';
+import { canJoinSquad } from '../growth.js';
+import { listItem, profileNote } from './editors.js';
+
+export function renderGaugesTab(app, root) {
+    clear(root);
+    const list = app.data.gauges, ed = app.ed;
+    const cur = list.find(g => g.id === ed.gaugeId) || list[0] || null;
+    const create = over => { const g = makeGauge(over); list.push(g); ed.gaugeId = g.id; app.save(); app.render(); };
+    root.append(profileNote(app));
+    root.append(h('div.tsrpg-editor',
+        h('div.tsrpg-list', { 'data-scroll': 'gauges-list' },
+            button('新建变量', () => create(), { icon: 'fa-plus' }),
+            Object.values(GAUGE_PRESETS).map(p => button(`${p.icon} ${p.name}模板`, () => create(p), { title: `上限 ${p.max}，${GAUGE_START[p.start]}` })),
+            list.map(g => listItem(g === cur, () => { ed.gaugeId = g.id; app.render(); }, h('span.tsrpg-item-icon', g.icon), h('span', g.name)))),
+        h('div.tsrpg-form', { 'data-scroll': `gauges-form-${cur?.id || ''}` },
+            cur ? gaugeForm(app, cur) : h('div.tsrpg-empty', '变量是角色的专属数值，例如主角的奥义条或法师的 MP：在战斗中增减，技能可以设定为消耗它。只能用于玩家小队里的角色。新建一个，或从模板开始。'))));
+}
+
+function gaugeForm(app, g) {
+    const set = k => v => { g[k] = v; normalizeGauge(g); app.save(); app.render(); };
+    const mine = app.data.units.filter(u => u.side === 'player' && canJoinSquad(u));
+    const users = mine.filter(u => canUseGauge(u) && g.units.includes(u.id));
+    const costly = users.flatMap(u => u.skills.filter(s => s.cost?.gauge === g.id).map(s => `${u.name}的${s.name}（${s.cost.amount}）`));
+    return groupSections(h('div',
+        h('div.tsrpg-row', h('b.tsrpg-form-title', `${g.icon} ${g.name}`), h('div.tsrpg-spacer'),
+            button('删除', () => {
+                if (!confirm(`删除变量「${g.name}」？技能上对它的消耗也会去掉。`)) return;
+                removeGauge(app.data, g);
+                app.save(); app.render();
+            }, { icon: 'fa-trash', cls: 'danger' })),
+        h('div.tsrpg-muted', `上限 ${g.max}，${GAUGE_START[g.start]}；${gainSummary(g)}`),
+        h('div.tsrpg-section-title', '基本'),
+        h('div.tsrpg-grid3',
+            field('名称', textInput(g.name, set('name'))),
+            field('图标', textInput(g.icon, set('icon')), '一个表情或字，可留空'),
+            field('颜色', h('input', { type: 'color', value: g.color, onchange: e => set('color')(e.target.value) })),
+            field('上限', numInput(g.max, set('max'), { min: 1, max: 9999 })),
+            field('战斗开始时', select(Object.entries(GAUGE_START), g.start, set('start')))),
+        field('描述', textArea(g.desc, set('desc'), 2, '会告诉 AI，用于描写')),
+        h('div.tsrpg-section-title', '用于哪些角色'),
+        mine.length ? mine.map(u => canUseGauge(u)
+            ? checkbox(u.name, g.units.includes(u.id), on => set('units')(on ? [...g.units, u.id] : g.units.filter(x => x !== u.id)))
+            : h('div.tsrpg-row', h('span.tsrpg-muted', `${u.name}（不在小队）`), button('编入小队', () => { u.squad = true; app.save(); app.render(); }, { icon: 'fa-user-plus' })))
+            : h('div.tsrpg-muted', '还没有我方角色，请先在「单位」页创建。'),
+        h('small.tsrpg-muted', '只有小队里由玩家操作的角色能使用变量，AI 控制的单位没有。'),
+        h('div.tsrpg-section-title', '什么时候变化'),
+        h('div.tsrpg-grid3', Object.entries(GAUGE_TRIGGERS).map(([k, t]) => field(t.name, numInput(g.gains[k], v => set('gains')({ ...g.gains, [k]: v })), t.help))),
+        h('small.tsrpg-muted', '正数增加，负数减少，0 为不变。'),
+        h('div.tsrpg-section-title', '技能消耗'),
+        h('div.tsrpg-muted', costly.length ? costly.join('、') : '还没有技能消耗它。在「单位」页编辑角色的技能时，可以选择「消耗变量」。')));
+}

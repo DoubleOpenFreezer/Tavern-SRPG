@@ -1,6 +1,6 @@
 // 给 LLM 读取的战场信息：地图网格、单位详情、地形图例、任务、最近战况
 import {
-    SIDE_NAMES, EFFECTS, tempHp, terrainEffectSummary, traitSummary, alive, terrainAt, stat, effectLabel, attackTargets, skillUsable, readyTurn, dist, toughLeft, toughMax, toughApplies, extraActions,
+    SIDE_NAMES, EFFECTS, tempHp, terrainEffectSummary, traitSummary, alive, terrainAt, stat, effectLabel, attackTargets, skillUsable, gaugeCost, readyTurn, dist, toughLeft, toughMax, toughApplies, extraActions,
     fogOn, visibleTo, knownFoes, lastSeen, blocksSight, visionRange, unitTypeName, matchupLabel, isNeutralMatchup, matchup,
 } from './engine.js';
 import { missionText, upcomingWaves, skillSummary } from './narrator.js';
@@ -129,6 +129,8 @@ function unitBlock(b, u, labels, opts) {
     const tough = !toughApplies(u, opts.rules) ? '' : `｜韧性 ${toughLeft(u)}/${toughMax(u)}${toughLeft(u) ? '' : '（耗尽，无法防御或反击）'}`;
     const lines = [`[${labels[u.uid]}] ${u.name}${aliases.length ? `（又名：${aliases.join('、')}）` : ''}｜${tags.join('｜')}｜位于 ${pos(u)} ${t.name}｜HP ${u.hp}/${u.maxHp}${tempHp(u) && u.hp > 0 ? `＋临时HP ${tempHp(u)}（先于HP承受伤害，到期消失）` : ''}${tough}`];
 
+    for (const g of u.gauges || []) lines.push(`  ${g.name}：${g.value}/${g.max}${g.desc ? `（${g.desc}）` : ''}`);
+
     if (opts.stats) {
         const keys = u.object ? ['def', 'mdef'] : ['atk', 'matk', 'def', 'mdef', 'agi', 'mov'];
         const st = keys.map(k => {
@@ -148,8 +150,9 @@ function unitBlock(b, u, labels, opts) {
     }
     if (opts.skills && u.skills?.length) {
         const sk = u.skills.map(s => {
-            const state = skillUsable(s) ? '可用' : s.cdLeft > 0 ? `冷却中，第 ${readyTurn(b, u, s)} 回合可用` : '次数已用尽';
-            return `${s.name}〔${state}〕${skillSummary(s)}`;
+            const state = skillUsable(s, u) ? '可用' : s.cdLeft > 0 ? `冷却中，第 ${readyTurn(b, u, s)} 回合可用` : s.uses && !(s.usesLeft > 0) ? '次数已用尽' : `${gaugeCost(u, s).gauge.name}不足`;
+            const cost = gaugeCost(u, s);
+            return `${s.name}〔${state}〕${skillSummary(s)}${cost ? ` 消耗${cost.gauge.name} ${cost.amount}` : ''}`;
         });
         lines.push(`  技能：${sk.join('；')}`);
     }
