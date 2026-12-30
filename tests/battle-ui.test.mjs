@@ -920,7 +920,8 @@ test('小窗：角色条可选择单位，状态卡显示状态与技能，悬�
     assert.equal(app.bs.sel, hero.uid);
     assert.equal(app.bs.mode, 'move');
     assert.match(slot().textContent, /骑士.*HP 32\/32.*ATK.*DEF.*MDEF/);
-    find(slot(), n => n.classes.has('tsrpg-card-more')).listeners.click();
+    assert.ok(!find(slot(), n => n.tag === 'button'), '会让位的小卡上不放按钮');
+    click('状态');
     const sheet = find(app.panel, n => n.classes.has('tsrpg-unit-dialog'));
     assert.match(sheet.textContent, /骑士.*韧性.*冲锋.*冷却/, '完整资料写出技能说明');
     app.bs.showUnit(foe);
@@ -1114,6 +1115,21 @@ test('角色详情浮在棋盘上，悬停临时切换；确认交战时居中�
             assert.deepEqual([app.bs.engagement, shade(), app.bs.mode], [null, undefined, 'action']);
         }
     }
+    // 「状态」固定在右下角，跟着选中的单位；敌人也能看
+    const status = () => find(root, n => n.classes.has('tsrpg-pinned'));
+    app.settings.ui.layout = 'float';
+    const all = context.chatMetadata[META_KEY].units, me = all.find(x => x.side === 'player'), other = all.find(x => x.side === 'enemy');
+    app.bs.sel = me.uid; app.bs.mode = 'action'; app.render();
+    assert.ok(!status());
+    click('状态');
+    assert.match(status().textContent, /骑士.*韧性.*冲锋.*冷却/);
+    assert.equal(find(root, n => n.classes.has('tsrpg-float-card')).hidden, true, '同一个单位不重复显示');
+    app.bs.showUnit(other);
+    assert.match(status().textContent, /骑士/, '悬停别处时不变');
+    app.bs.sel = other.uid; app.bs.mode = 'idle'; app.render();
+    assert.ok(status().textContent.includes(other.name));
+    click('状态');
+    assert.ok(!status());
     // 棋盘太小放不下时，详情放在棋盘外
     app.cellFor = () => 18; app.bs.sel = context.chatMetadata[META_KEY].units[0].uid; app.render();
     assert.ok(!find(root, n => n.classes.has('tsrpg-float-card')));

@@ -31,7 +31,7 @@ const KIND = { physical: '物理', magical: '魔法', support: '辅助' };
 
 /** 战场交互状态（不持久化） */
 export function newBattleUi() {
-    return { sel: null, mode: 'idle', skillId: null, bag: false, itemId: null, hover: null, undo: [], note: '', setupMap: null, showLog: false, busy: null, keep: null, engagement: null, cancelReaction: null, drawer: null, cheatLeft: false, cheat: false, cheatTool: 'edit', cheatDef: null, cheatTerrain: null };
+    return { sel: null, mode: 'idle', skillId: null, bag: false, itemId: null, hover: null, undo: [], note: '', setupMap: null, showLog: false, busy: null, keep: null, engagement: null, cancelReaction: null, drawer: null, status: null, cheatLeft: false, cheat: false, cheatTool: 'edit', cheatDef: null, cheatTerrain: null };
 }
 
 export function renderBattleTab(app, root) {
@@ -610,13 +610,13 @@ function actionsText(b, u) {
     return more || (E.actionsOf(u) > 1 && !u.acted) ? `还可行动 ${more + 1} 次` : '';
 }
 
-/** 棋盘角落的小卡：只放一眼要看的东西，其余在完整资料里 */
+/** 棋盘角落的小卡：立绘站在属性栏上沿，只放一眼要看的东西，其余在「状态」里 */
 function glanceCard(b, u) {
     const portrait = portraitImg(u), pct = Math.round((u.hp / u.maxHp) * 100), magic = u.atkType === 'magical';
     const sub = [levelOf(b, u) ? `Lv.${levelOf(b, u)}` : '', E.unitTypeName(b, u) || E.SIDE_NAMES[u.side], u.keyTarget ? '★ 关键目标' : '', u.acted && !u.object ? '已行动' : actionsText(b, u)].filter(Boolean).join(' · ');
     const taunt = E.taunters(b, u);
     const nums = u.object ? [['DEF', 'def'], ['MDEF', 'mdef']] : [magic ? ['MATK', 'matk'] : ['ATK', 'atk'], ['DEF', 'def'], ['MDEF', 'mdef']];
-    return h(`div.tsrpg-card.glance.side-${u.side}`, portrait || renderToken(u), h('div.tsrpg-card-body',
+    return [portrait ? h('div.tsrpg-stand', portrait) : null, h(`div.tsrpg-card.glance.side-${u.side}`, portrait ? null : renderToken(u), h('div.tsrpg-card-body',
         h('div.tsrpg-card-title', h('b', { title: u.name }, u.name)),
         h('small.tsrpg-muted', sub),
         h('div.tsrpg-hp', h('div', { style: { width: `${pct}%` } }), ...tempSegments(u),
@@ -625,14 +625,14 @@ function glanceCard(b, u) {
         taunt.length ? h('small.tsrpg-warn', `被嘲讽：只能攻击${taunt.map(t => t.name).join('、')}`) : null,
         gaugeChips(u),
         (u.statuses || []).length ? h('div.tsrpg-statuses', u.statuses.map(st =>
-            h(`span.tsrpg-chip${E.EFFECTS[st.type]?.debuff ? '.debuff' : ''}`, `${E.effectLabel(st)} · ${st.turns}回合`))) : null));
+            h(`span.tsrpg-chip${E.EFFECTS[st.type]?.debuff ? '.debuff' : ''}`, `${E.effectLabel(st)} · ${st.turns}回合`))) : null))];
 }
 
 /** mini：战斗小窗里的固定高度状态卡，立绘在左，其余信息紧凑排列 */
-function unitCard(b, u, compact = false, rules = null, mini = false) {
+function unitCard(b, u, compact = false, rules = null, mini = false, art = true) {
     const t = E.terrainAt(b, u.x, u.y);
     const pct = Math.round((u.hp / u.maxHp) * 100);
-    const portrait = portraitImg(u);
+    const portrait = art ? portraitImg(u) : null;
     return h(`div.tsrpg-card.side-${u.side}${mini ? '.mini' : ''}${portrait ? '.has-portrait' : ''}`, portrait, h('div.tsrpg-card-body',
         h('div.tsrpg-card-title', renderToken(u), h('b', u.name), h('span.tsrpg-tag', E.SIDE_NAMES[u.side]),
             u.squad ? h('span.tsrpg-tag', { title: '小队成员：属于玩家的角色，可以成长' }, '小队') : null,
@@ -802,6 +802,7 @@ function actionPanel(app, b, u) {
         return h('div.tsrpg-actions.tsrpg-command',
             detail || h('div.tsrpg-command-main',
                 button('原地行动', () => { pushUndo(app, b); ui.mode = 'action'; ui.skillBack = null; u.moved = true; app.render(); }, { icon: 'fa-hand' }),
+                statusButton(app, b, u),
                 h('span.tsrpg-muted', '点击蓝色格子移动；再点一次角色也是原地行动')),
             actionGroups(groups.slice(2), card));
     }
@@ -829,6 +830,7 @@ function actionPanel(app, b, u) {
         rows.length ? h('div.tsrpg-act-grid', rows.map(row)) : null,
         h('div.tsrpg-menu-foot',
             plainAct('fa-hourglass', '待机', () => act(app, b, () => E.doWait(b, u))),
+            plainAct('fa-address-card', '状态', () => showStatus(app, b, u), '属性、技能、特质和状态的说明'),
             canUndoMove(ui, u) ? plainAct('fa-rotate-left', '撤销移动', () => undoMove(app, u.uid), '也可以在棋盘上点右键') : null));
 }
 
@@ -856,6 +858,8 @@ function boardStage(app, b, u, board, panel) {
     return stage;
 }
 
+const ART_LEFT = 10; // 与 .tsrpg-stand 的 left 一致
+
 /**
  * 详情卡放在棋盘边缘的空位：避开选中与查看的单位、行动菜单、鼠标所在格，尽量不挡可操作的格子。
  * 卡片不拦截点击；完整版一定会挡住要紧的格子时，换成只有名字和 HP 的一条。
@@ -876,17 +880,23 @@ function placeCard(app, b, stage, board, card, keep, at = null) {
     const avoid = [...weights].map(([i, k]) => [board.children[i].getBoundingClientRect(), k]);
     const menu = stage.querySelector('.tsrpg-act-menu');
     if (menu) avoid.push([menu.getBoundingClientRect(), 60]);
-    stage.closest('.tsrpg-map')?.querySelectorAll('.tsrpg-map-float, .tsrpg-map-bar > *').forEach(el => { if (el.children.length) avoid.push([el.getBoundingClientRect(), 60]); });
+    stage.closest('.tsrpg-map')?.querySelectorAll('.tsrpg-map-float, .tsrpg-map-bar > *, .tsrpg-pinned > *').forEach(el => { if (el.children.length) avoid.push([el.getBoundingClientRect(), 60]); });
+    const art = card.querySelector('.tsrpg-stand');
     const best = () => {
         const { width: w, height: hgt } = card.getBoundingClientRect(), g = 4;
-        const xs = [view.r - w - g, view.l + g, (view.l + view.r - w) / 2], ys = [view.t + g, view.b - hgt - g, (view.t + view.b - hgt) / 2];
+        // 立绘立在卡片上沿，上方要留出位置；它只压住普通格子时影响较小
+        const s = art?.getBoundingClientRect(), sw = s?.width || 0, sh = s?.height || 0, top = view.t + g + sh;
+        if (sh && top + hgt + g > view.b) return { x: view.r - w - g, y: view.b - hgt - g, cost: Infinity };
+        const xs = [view.r - w - g, view.l + g, (view.l + view.r - w) / 2], ys = [view.b - hgt - g, top, (top + view.b - hgt) / 2];
+        const under = (p, r) => sh && p.x + ART_LEFT < r.right && p.x + ART_LEFT + sw > r.left && p.y - sh < r.bottom && p.y > r.top;
         return ys.flatMap(y => xs.map(x => ({ x, y }))).slice(0, 8)
-            .map(p => ({ ...p, cost: avoid.reduce((n, [r, k]) => n + (p.x < r.right && p.x + w > r.left && p.y < r.bottom && p.y + hgt > r.top ? k : 0), 0) }))
+            .map(p => ({ ...p, cost: avoid.reduce((n, [r, k]) => n + (p.x < r.right && p.x + w > r.left && p.y < r.bottom && p.y + hgt > r.top ? k : under(p, r) ? k >= 3 ? k : k / 4 : 0), 0) }))
             .reduce((m, p) => p.cost < m.cost ? p : m);
     };
     card.style.maxHeight = `${Math.max(60, view.b - view.t - 8)}px`;
-    card.classList.remove('slim');
+    card.classList.remove('slim', 'no-art');
     let spot = best();
+    if (art && spot.cost > 12) { card.classList.add('no-art'); spot = best(); }
     if (spot.cost > 8) { card.classList.add('slim'); spot = best(); }
     Object.assign(card.style, { left: `${spot.x - origin.left}px`, top: `${spot.y - origin.top}px`, right: 'auto' });
 }
@@ -895,28 +905,49 @@ function placeCard(app, b, stage, board, card, keep, at = null) {
 function placeTerrain(stage, board, card, box, cell) {
     if (!box.isConnected) return;
     const o = board.getBoundingClientRect(), { width: w, height: hgt } = box.getBoundingClientRect(), g = 8;
-    const avoid = [cell, card.hidden ? null : card, stage.querySelector('.tsrpg-act-menu'), ...stage.closest('.tsrpg-map').querySelectorAll('.tsrpg-map-float, .tsrpg-map-bar > *')].filter(Boolean).map(el => el.getBoundingClientRect());
+    const avoid = [cell, card.hidden ? null : card, stage.querySelector('.tsrpg-act-menu'), ...stage.closest('.tsrpg-map').querySelectorAll('.tsrpg-map-float, .tsrpg-map-bar > *, .tsrpg-pinned > *')].filter(Boolean).map(el => el.getBoundingClientRect());
     const spots = [[o.left + g, o.top + g], [o.right - w - g, o.top + g], [o.left + g, o.bottom - hgt - g], [o.right - w - g, o.bottom - hgt - g]];
     const cost = ([x, y]) => avoid.filter(r => r.width && x < r.right && x + w > r.left && y < r.bottom && y + hgt > r.top).length;
     const [x, y] = spots.reduce((best, s) => cost(s) < cost(best) ? s : best), origin = stage.getBoundingClientRect();
     Object.assign(box.style, { left: `${x - origin.left}px`, top: `${y - origin.top}px` });
 }
 
-/** 完整资料：技能、特质、状态的说明直接写出来，手机上也能看 */
-function unitDialog(app, b, u) {
+/** 「状态」：宽窗口里固定在右下角，再点一次收起；小窗和手机上打开对话框 */
+function showStatus(app, b, u) {
+    if (app.settings.ui.layout === 'compact' || app.panel?.classList.contains('narrow')) return unitDialog(app, b, u);
+    app.bs.status = app.bs.status === u.uid ? null : u.uid;
+    app.render();
+}
+
+const statusButton = (app, b, u) => button('状态', () => showStatus(app, b, u), { icon: 'fa-address-card', cls: app.bs.status === u.uid ? 'active' : '', title: '属性、技能、特质和状态的说明' });
+
+/** 固定在右下角的角色详情：立绘站在上沿，内容可以滚动，不会随鼠标移动 */
+function statusPanel(app, b, u) {
+    const art = portraitImg(u), notes = unitNotes(b, u);
+    return h('div.tsrpg-pinned', art ? h('div.tsrpg-pinned-art', art) : null,
+        h('div.tsrpg-pinned-box', { 'data-scroll': `status-${u.uid}`, role: 'region', 'aria-label': `${u.name}的状态` },
+            button('', () => { app.bs.status = null; app.render(); }, { icon: 'fa-xmark', cls: 'tsrpg-card-more', title: '收起' }),
+            unitCard(b, u, false, app.data.rules, false, false), notes));
+}
+
+/** 技能、特质、状态的说明直接写出来，手机上也能看 */
+function unitNotes(b, u) {
     const lines = [
         ...(u.traits || []).map(t => [`特质：${t.name}`, [t.desc, E.traitSummary(t)].filter(Boolean).join('　')]),
         ...(u.statuses || []).map(st => [`${E.effectLabel(st)} · ${st.turns}回合`, E.EFFECTS[st.type]?.help || '']),
         ...shownSkills(b, u).map(sk => [sk.name, [skillInfo(u, sk), sk.desc].filter(Boolean).join('　')]),
     ];
+    return lines.length ? h('dl.tsrpg-unit-notes', lines.map(([name, text]) => [h('dt', name), h('dd', text)])) : null;
+}
+
+function unitDialog(app, b, u) {
     const close = () => overlay.remove();
     const done = button('关闭', close, { cls: 'primary' });
     const overlay = h('div.tsrpg-overlay', {
         onmousedown: e => { if (e.target === overlay) close(); },
         onkeydown: e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } },
     }, h('div.tsrpg-dialog.tsrpg-unit-dialog', { role: 'dialog', 'aria-modal': 'true', 'aria-label': `${u.name}的资料` },
-        h('div.tsrpg-unit-sheet', unitCard(b, u, false, app.data.rules),
-            lines.length ? h('dl.tsrpg-unit-notes', lines.map(([name, text]) => [h('dt', name), h('dd', text)])) : null),
+        h('div.tsrpg-unit-sheet', unitCard(b, u, false, app.data.rules), unitNotes(b, u)),
         h('div.tsrpg-row', done)));
     app.panel.append(overlay);
     done.focus();
@@ -1109,7 +1140,14 @@ function renderActive(app, root, b) {
     });
     ui.showUnit = null;
     // 宽窗口里行动菜单浮在棋盘上；小窗和窄窗口棋盘太小，会被盖住，改为放在棋盘下方
-    const acts = ui.busy || ui.cheat || ui.engagement ? null : bagPanel(app, b) || actionPanel(app, b, u);
+    const own = ui.busy || ui.cheat || ui.engagement ? null : bagPanel(app, b) || actionPanel(app, b, u);
+    // 敌人、友军和不能行动的角色没有行动菜单，仍可以查看状态
+    const acts = u && !ui.busy && !ui.cheat && !ui.engagement && (!own || own.classList.contains('tsrpg-warn')) ? h('div.tsrpg-actions.tsrpg-command', own, statusButton(app, b, u)) : own;
+    // 固定的状态面板跟着选中的单位走；取消选择后保留，直到收起或该单位离场
+    if (ui.status && u) ui.status = u.uid;
+    const watched = ui.status && shown.find(x => x.uid === ui.status);
+    if (ui.status && !watched && !ui.playback) ui.status = null;
+    const pinned = !small && watched && !ui.busy && !ui.engagement ? watched : null;
     const stage = boardStage(app, b, u, refs.board, small && acts?.classList.contains('tsrpg-act-menu') ? null : acts);
     const panel = !small && acts?.classList.contains('tsrpg-act-menu') ? null : acts;
 
@@ -1120,12 +1158,13 @@ function renderActive(app, root, b) {
     // 宽窗口：地形小框和详情卡分在左右两个角落
     if (roomy && !small) stage.append(h('div.tsrpg-terrain-box', refs.hoverInfo));
     const showCard = (v, at) => {
-        const hidden = !v || ui.busy || ui.engagement;
+        const hidden = !v || ui.busy || ui.engagement || v === pinned;
         refs.slot.hidden = !!hidden;
         clear(refs.slot);
         if (hidden) return;
-        refs.slot.append(roomy ? glanceCard(b, v) : unitCard(b, v, true, app.data.rules, true),
-            button('', () => unitDialog(app, b, v), { icon: 'fa-circle-info', cls: 'tsrpg-card-more', title: '查看完整资料' }));
+        // 浮动的小卡会给鼠标让位，所以上面不放按钮；详情从「状态」打开
+        add(refs.slot, roomy ? glanceCard(b, v) : [unitCard(b, v, true, app.data.rules, true),
+            button('', () => unitDialog(app, b, v), { icon: 'fa-circle-info', cls: 'tsrpg-card-more', title: '查看完整资料' })]);
         if (roomy) placeCard(app, b, stage, refs.board, refs.slot, [v, u], at);
     };
     // 操作提示贴在选中单位对面的边上，伤害预测贴在鼠标对面的边上，都不挡正在看的格子
@@ -1192,6 +1231,7 @@ function renderActive(app, root, b) {
     add(root, h('div.tsrpg-map',
         h('div.tsrpg-board-wrap', stage, cutIn(b, ui)),
         upper, lower,
+        pinned ? statusPanel(app, b, pinned) : null,
         h('div.tsrpg-map-float.left', { 'data-scroll': 'map-left' }, growthPanel(app, b), cheating && ui.cheatLeft ? cheatFloat() : null),
         h('div.tsrpg-map-float.right', { 'data-scroll': 'map-right' }, cheating && !ui.cheatLeft ? cheatFloat() : null, drawer)));
 }
