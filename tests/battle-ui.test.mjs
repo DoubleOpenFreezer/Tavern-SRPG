@@ -159,12 +159,12 @@ test('速攻技能在移动前即可使用，不消耗行动，结算后仍可�
     const board = find(root, n => n.classes.has('tsrpg-board'));
     board.listeners.mousedown({ button: 0, target: { closest: () => board.children[unit.y * b.w + unit.x] } });
     assert.equal(app.bs.mode, 'move');
-    await click('⚡鼓舞');
+    await find(root, n => n.classes.has('tsrpg-act') && n.textContent.includes('鼓舞')).listeners.click();
     assert.ok(E.hasStatus(unit, 'atk_up'));
     assert.equal(unit.acted, false);
     assert.equal(app.bs.sel, unit.uid, '仍然选中');
     assert.equal(app.bs.mode, 'move', '回到移动步骤');
-    assert.ok(find(root, n => n.tag === 'button' && n.textContent === '⚡鼓舞 本回合已用'));
+    assert.ok(find(root, n => n.classes.has('tsrpg-act') && n.disabled && /鼓舞.*本回合已用/.test(n.textContent)));
     click('原地行动');
     click('待机');
     assert.equal(unit.acted, true);
@@ -871,4 +871,25 @@ test('items can be used without selecting a unit, keep the selection and are und
     click('撤销');
     assert.equal(b().units.find(u => u.uid === unit.uid).hp, 5);
     assert.equal(b().itemsUsed, undefined);
+});
+
+test('技能按类型分组，选中后显示完整说明并可返回；不能用时写明原因', t => {
+    const { app, root, context, click } = setup(t);
+    const hero = app.data.units.find(u => u.side === 'player' && u.kind !== 'object');
+    hero.skills = [
+        makeSkill({ id: 'a', name: '横扫', kind: 'physical', power: 120, rangeMin: 1, rangeMax: 9, radius: 1, desc: '一刀横扫' }),
+        makeSkill({ id: 'b', name: '守势', kind: 'support', target: 'self', effects: [{ type: 'def_up', value: 30, turns: 2 }] }),
+    ];
+    app.render();
+    click('开始战斗');
+    const b = context.chatMetadata[META_KEY], unit = b.units.find(u => u.defId === hero.id);
+    unit.skills[1].cdLeft = 2;
+    app.bs.sel = unit.uid; app.bs.mode = 'action'; app.render();
+    assert.match(root.textContent, /伤害技能.*横扫.*物理 120% · 射程 1-9 · 范围 1.*辅助技能.*守势.*第 3 回合可用/);
+    assert.ok(!root.textContent.includes('速攻'));
+    find(root, n => n.classes.has('tsrpg-act') && n.textContent.includes('横扫')).listeners.click();
+    assert.equal(app.bs.mode, 'skill');
+    assert.match(find(root, n => n.classes.has('tsrpg-act-detail')).textContent, /【横扫】点击高亮的格子使用.*一刀横扫/);
+    click('返回');
+    assert.deepEqual([app.bs.mode, app.bs.skillId], ['action', null]);
 });

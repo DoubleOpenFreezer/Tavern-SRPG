@@ -684,42 +684,97 @@ function actionPanel(app, b, u) {
     const ui = app.bs;
     if (ui.busy || !u || u.side !== 'player' || u.object || b.phase !== 'player' || b.result) return null;
     if (E.isStunned(u)) return h('div.tsrpg-warn', '眩晕中，本回合无法行动。');
-    const skillButton = sk => {
-        const tiles = E.skillTargetTiles(b, u, sk);
-        const ok = E.skillUsable(sk, u) && tiles.length;
-        const side = E.skillTargetSide(sk);
-        let label = `${E.isQuick(sk) ? '⚡' : ''}${sk.name}`;
-        if (sk.cdLeft > 0) label += E.isQuick(sk) && Number(sk.cooldown) <= 1 ? ' 本回合已用' : ` ⏳第${E.readyTurn(b, u, sk)}回合`;
-        else if (sk.uses) label += ` ${sk.usesLeft}/${sk.uses}`;
-        const cost = E.gaugeCost(u, sk);
-        if (cost) label += ` ${cost.gauge.icon || cost.gauge.name}${cost.amount}`;
+    const pick = sk => {
         // 只作用于自身的技能直接释放
-        const onClick = side === 'self'
-            ? () => castSkill(app, b, u, sk, u.x, u.y)
-            : () => { ui.skillBack = ui.mode === 'move' ? 'move' : 'action'; ui.mode = 'skill'; ui.skillId = sk.id; app.render(); };
-        return button(label, onClick, {
-            icon: sk.kind !== 'support' ? 'fa-wand-sparkles' : side === 'tile' ? 'fa-location-arrow' : side === 'enemy' ? 'fa-skull' : sk.effects.some(e => e.type.startsWith('heal')) ? 'fa-heart' : 'fa-shield-heart',
-            disabled: !ok, cls: ui.mode === 'skill' && ui.skillId === sk.id ? 'active' : '',
-            title: `${skillInfo(u, sk)}${sk.desc ? `\n${sk.desc}` : ''}`,
+        if (E.skillTargetSide(sk) === 'self') return castSkill(app, b, u, sk, u.x, u.y);
+        ui.skillBack = ui.mode === 'move' || ui.skillBack === 'move' ? 'move' : 'action';
+        ui.mode = 'skill'; ui.skillId = sk.id;
+        app.render();
+    };
+    const card = sk => {
+        const block = skillBlock(b, u, sk), cost = E.gaugeCost(u, sk);
+        return actionCard({
+            icon: skillIcon(sk), title: sk.name, note: skillBrief(sk), tags: block ? [] : [
+                cost ? `${cost.gauge.icon || `${cost.gauge.name} `}${cost.amount}` : null, sk.uses ? `剩 ${sk.usesLeft}/${sk.uses}` : null],
+            block, active: ui.mode === 'skill' && ui.skillId === sk.id, onClick: () => pick(sk),
+            hint: `${skillInfo(u, sk)}${sk.desc ? `\n${sk.desc}` : ''}`,
         });
     };
-    const quick = u.skills.filter(E.isQuick);
+    const quick = u.skills.filter(E.isQuick), slow = u.skills.filter(sk => !E.isQuick(sk));
+    const groups = [
+        ['伤害技能', slow.filter(sk => sk.kind !== 'support')],
+        ['辅助技能', slow.filter(sk => sk.kind === 'support')],
+        ['速攻', quick, '不消耗行动，每回合一次'],
+    ];
+    const chosen = ui.mode === 'skill' && u.skills.find(sk => sk.id === ui.skillId);
+    const detail = chosen ? actionDetail(`【${chosen.name}】点击高亮的格子使用`, `${skillInfo(u, chosen)}${chosen.desc ? `。${chosen.desc}` : ''}`,
+        () => { ui.mode = ui.skillBack || 'action'; ui.skillId = null; ui.skillBack = null; app.render(); }) : null;
     if (ui.mode === 'move' || (ui.mode === 'skill' && ui.skillBack === 'move')) {
-        return h('div.tsrpg-actions',
-            h('div.tsrpg-muted', `点击蓝色格子移动（点击自身＝原地行动）。${quick.length ? '⚡速攻技能不消耗行动，可以先用。' : ''}`),
-            button('原地行动', () => { pushUndo(app, b); ui.mode = 'action'; ui.skillBack = null; u.moved = true; app.render(); }, { icon: 'fa-hand' }),
-            quick.map(skillButton),
-        );
+        return h('div.tsrpg-actions.tsrpg-command',
+            detail || h('div.tsrpg-command-main',
+                button('原地行动', () => { pushUndo(app, b); ui.mode = 'action'; ui.skillBack = null; u.moved = true; app.render(); }, { icon: 'fa-hand' }),
+                h('span.tsrpg-muted', '或点击蓝色格子移动')),
+            actionGroups(groups.slice(2), card));
     }
     if (!['action', 'attack', 'skill'].includes(ui.mode)) return null;
     const targets = E.attackTargets(b, u);
-    return h('div.tsrpg-actions',
-        button(`攻击${targets.length ? `(${targets.length})` : ''}`, () => { ui.mode = 'attack'; app.render(); },
-            { icon: 'fa-khanda', disabled: !targets.length, cls: ui.mode === 'attack' ? 'active' : '' }),
-        u.skills.map(skillButton),
-        button('待机', () => act(app, b, () => E.doWait(b, u)), { icon: 'fa-hourglass' }),
-        button('撤销移动', () => undo(app), { icon: 'fa-rotate-left', disabled: !ui.undo.length }),
-    );
+    return h('div.tsrpg-actions.tsrpg-command',
+        detail || h('div.tsrpg-command-main',
+            button(`攻击${targets.length ? `(${targets.length})` : ''}`, () => { ui.mode = 'attack'; ui.skillId = null; ui.skillBack = null; app.render(); },
+                { icon: 'fa-khanda', disabled: !targets.length, cls: ui.mode === 'attack' ? 'active' : '', title: targets.length ? `${targets.length} 个目标` : '射程内没有敌人' }),
+            button('待机', () => act(app, b, () => E.doWait(b, u)), { icon: 'fa-hourglass' }),
+            h('div.tsrpg-spacer'),
+            button('撤销移动', () => undo(app), { icon: 'fa-rotate-left', cls: 'ghost', disabled: !ui.undo.length })),
+        actionGroups(groups, card));
+}
+
+/** 技能现在不能用的原因；可以使用时为空 */
+function skillBlock(b, u, sk) {
+    if (sk.cdLeft > 0) return E.isQuick(sk) && Number(sk.cooldown) <= 1 ? '本回合已用' : `第 ${E.readyTurn(b, u, sk)} 回合可用`;
+    if (sk.uses && !(sk.usesLeft > 0)) return '次数用完';
+    const cost = E.gaugeCost(u, sk);
+    if (cost && cost.gauge.value < cost.amount) return `${cost.gauge.name} ${cost.gauge.value}/${cost.amount}`;
+    return E.skillTargetTiles(b, u, sk).length ? '' : '没有目标';
+}
+
+function skillIcon(sk) {
+    const side = E.skillTargetSide(sk);
+    return sk.kind === 'physical' ? 'fa-khanda' : sk.kind !== 'support' ? 'fa-wand-sparkles' : side === 'tile' ? 'fa-location-arrow' : side === 'enemy' ? 'fa-skull'
+        : sk.effects.some(e => e.type.startsWith('heal')) ? 'fa-heart' : 'fa-shield-heart';
+}
+
+/** 技能卡片的第二行：只写最要紧的几项，完整说明在选中后显示 */
+function skillBrief(sk) {
+    const side = E.skillTargetSide(sk);
+    if (side === 'self' || side === 'tile') return [side === 'self' ? '自身' : `传送 ${sk.rangeMax} 格`, ...sk.effects.map(effectBrief)].join(' · ');
+    const range = sk.attackMode === 'mapLine' ? `直线 ${sk.lineLength || 3}` : `射程 ${sk.rangeMin === sk.rangeMax ? sk.rangeMax : `${sk.rangeMin}-${sk.rangeMax}`}`;
+    const radius = sk.attackMode === 'mapArea' ? Math.max(1, Number(sk.radius) || 1) : sk.attackMode === 'mapLine' ? 0 : Number(sk.radius) || 0;
+    const what = sk.kind === 'support' ? sk.effects.map(effectBrief).join('、') : `${KIND[sk.kind]} ${sk.power}%`;
+    return [what, range, radius ? `范围 ${radius}` : null].filter(Boolean).join(' · ');
+}
+
+/** 效果的简短写法 */
+const effectBrief = e => e.type === 'heal_pct' ? `恢复 ${e.value}%HP` : e.type === 'heal' ? `恢复 MATK×${e.value}%` : E.effectLabel(e);
+
+/** 技能 / 道具卡片：名称＋简要，右侧是消耗与次数；不能用时改为写明原因 */
+function actionCard({ icon, emoji, title, note, tags = [], block = '', active = false, onClick, hint }) {
+    return h(`button.menu_button.tsrpg-btn.tsrpg-act${active ? '.active' : ''}`, { type: 'button', onclick: onClick, disabled: !!block, title: hint || '', 'aria-pressed': active ? 'true' : 'false' },
+        h('span.tsrpg-act-icon', emoji || h(`i.fa-solid.${icon}`)),
+        h('span.tsrpg-act-text',
+            h('span.tsrpg-act-head', h('b', title), block ? h('small.tsrpg-act-tag.block', block) : tags.filter(Boolean).map(t => h('small.tsrpg-act-tag', t))),
+            h('small.tsrpg-act-note', note)));
+}
+
+function actionGroups(groups, card) {
+    const shown = groups.filter(([, list]) => list.length);
+    return shown.length ? h('div.tsrpg-act-groups', { 'data-scroll': 'actions' }, shown.map(([name, list, note]) => [
+        h('div.tsrpg-act-title', name, note ? h('small', ` ${note}`) : null),
+        h('div.tsrpg-act-grid', list.map(card))])) : null;
+}
+
+/** 选中技能 / 道具后的完整说明与返回 */
+function actionDetail(title, text, back) {
+    return h('div.tsrpg-act-detail', h('div', h('b', title), h('small', text)), button('返回', back, { icon: 'fa-xmark' }));
 }
 
 /** 「道具」按钮：道具不属于某个角色，不选单位也能用 */
@@ -737,14 +792,25 @@ function bagPanel(app, b) {
     const ui = app.bs;
     if (!ui.bag || ui.busy || b.result || b.phase !== 'player') return null;
     const cur = activeItem(app, b);
-    return h('div.tsrpg-actions.tsrpg-bag',
-        itemsOf(app, b).filter(i => i.when === 'battle').map(i => {
-            const left = itemLeft(i, b), usable = left > 0 && itemTiles(b, i).length > 0;
-            return button(`${i.icon} ${i.name} ×${left}`, () => { ui.itemId = i === cur ? null : i.id; app.render(); },
-                { cls: i === cur ? 'active' : '', disabled: !usable, title: `${i.desc}\n${itemSummary(i)}${left && !usable ? '\n现在没有可用的目标' : ''}` });
-        }),
-        button('收起', () => { ui.bag = false; ui.itemId = null; app.render(); }, { icon: 'fa-xmark' }),
-        h('div.tsrpg-muted', cur ? `${app.settings.ui.layout === 'compact' ? '' : `${itemSummary(cur)}。`}点击高亮的格子使用${cur.name}。` : '选择要使用的道具，不消耗角色的行动。'));
+    const card = i => {
+        const left = itemLeft(i, b);
+        return actionCard({
+            emoji: i.icon || '•', title: i.name, note: itemBrief(i), tags: [`×${left}`], block: !left ? '用完' : itemTiles(b, i).length ? '' : '没有目标',
+            active: i === cur, onClick: () => { ui.itemId = i === cur ? null : i.id; app.render(); }, hint: `${i.desc}\n${itemSummary(i)}`,
+        });
+    };
+    return h('div.tsrpg-actions.tsrpg-command.tsrpg-bag',
+        cur ? actionDetail(`【${cur.name}】点击高亮的格子使用`, itemSummary(cur), () => { ui.itemId = null; app.render(); })
+            : h('div.tsrpg-command-main', h('span.tsrpg-muted', '选择道具，不消耗角色的行动'), h('div.tsrpg-spacer'),
+                button('收起', () => { ui.bag = false; app.render(); }, { icon: 'fa-xmark', cls: 'ghost' })),
+        actionGroups([['道具', itemsOf(app, b).filter(i => i.when === 'battle')]], card));
+}
+
+/** 道具卡片的第二行 */
+function itemBrief(i) {
+    const dmg = [i.damage || null, i.damagePct ? `${i.damagePct}%HP` : null].filter(Boolean).join('+');
+    const what = [dmg ? `伤害 ${dmg}` : null, ...i.effects.map(effectBrief)].filter(Boolean).join('、');
+    return [what, i.range ? `${i.range} 格内` : null, i.target === 'tile' && i.radius ? `范围 ${i.radius}` : null].filter(Boolean).join(' · ');
 }
 
 /** 战斗中允许修改世界书绑定：把单位定义里的绑定同步到战场单位 */

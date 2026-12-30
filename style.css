@@ -513,6 +513,30 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 .tsrpg-side > .tsrpg-actions { padding: 10px 12px; border-radius: var(--tsrpg-radius); border: 1px solid color-mix(in srgb, var(--tsrpg-accent) 40%, transparent); background: var(--tsrpg-surface); }
 .tsrpg-side > .tsrpg-warn { padding: 8px 12px; border-radius: var(--tsrpg-radius); border: 1px solid color-mix(in srgb, var(--tsrpg-warn-color) 45%, transparent); background: color-mix(in srgb, var(--tsrpg-warn-color) 10%, transparent); }
 .tsrpg-actions > .tsrpg-muted { width: 100%; }
+.tsrpg-command { flex-flow: column nowrap; align-items: stretch; gap: 8px; }
+.tsrpg-command-main { display: flex; align-items: center; gap: 6px; }
+.tsrpg-panel .tsrpg-btn.ghost { background: transparent; border-color: transparent; color: var(--tsrpg-muted); }
+.tsrpg-act-groups { display: flex; flex-direction: column; gap: 4px; }
+.tsrpg-act-title { font-size: 11.5px; font-weight: 600; color: var(--tsrpg-muted); }
+.tsrpg-act-title:not(:first-child) { margin-top: 4px; }
+.tsrpg-act-title small { font-weight: 400; }
+.tsrpg-act-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 5px; }
+.tsrpg-panel .tsrpg-btn.tsrpg-act { display: flex; width: 100%; min-width: 0; height: auto; min-height: 42px; padding: 4px 8px !important; gap: 8px; justify-content: flex-start; text-align: left; white-space: normal; }
+.tsrpg-act-icon { flex: none; width: 1.3em; text-align: center; color: var(--tsrpg-accent); }
+.tsrpg-act-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
+.tsrpg-act-head { display: flex; align-items: center; gap: 5px; }
+.tsrpg-act-head > b { flex: 1; }
+.tsrpg-act-head > b, .tsrpg-act-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tsrpg-act-text .tsrpg-act-note { font-size: 11px; color: var(--tsrpg-muted); }
+.tsrpg-act-tag { flex: none; padding: 1px 6px; border-radius: 8px; font-size: 11px; background: var(--tsrpg-surface-2); white-space: nowrap; }
+.tsrpg-panel .tsrpg-btn.tsrpg-act[disabled] { opacity: 1; background: transparent; border-style: dashed; }
+.tsrpg-act[disabled] .tsrpg-act-icon, .tsrpg-act[disabled] b, .tsrpg-act[disabled] .tsrpg-act-note { opacity: 0.45; }
+.tsrpg-act-tag.block { background: none; padding: 0; color: var(--tsrpg-warn-color); }
+.tsrpg-act-detail { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--tsrpg-radius-sm); background: var(--tsrpg-accent-soft); font-size: 12.5px; }
+.tsrpg-act-detail > div { flex: 1; min-width: 0; }
+.tsrpg-act-detail small { display: block; color: var(--tsrpg-muted); }
+.tsrpg-act-detail > .tsrpg-btn { flex: none; }
+.tsrpg-panel.compact .tsrpg-act-groups { max-height: 206px; overflow-y: auto; scrollbar-width: thin; }
 .tsrpg-preview:empty, .tsrpg-hoverinfo:empty { display: none; }
 .tsrpg-preview { padding: 7px 10px; border-radius: var(--tsrpg-radius-sm); background: var(--tsrpg-accent-soft); border: 1px solid color-mix(in srgb, var(--tsrpg-accent) 30%, transparent); font-size: 13px; }
 .tsrpg-hoverinfo { display: flex; flex-direction: column; gap: 4px; }
