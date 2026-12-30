@@ -1,0 +1,283 @@
+// 场景式描写：从一批战斗事件里挑出重点、合并琐碎经过，并判断现在是不是值得描写的时机
+import { missionOf, enemyKeyTargets, guardTargets, alive, visibleTo, fogOn, SIDE_NAMES } from './engine.js';
+import { formatEvent, missionText, shouldNarrate, who } from './narrator.js';
+
+export const LENGTHS = {
+    short: ['简短（约 150–250 字）', '150–250 字'],
+    medium: ['适中（约 300–500 字）', '300–500 字'],
+    long: ['细致（约 600–900 字）', '600–900 字'],
+    free: ['不限（由预设决定）', ''],
+};
+
+const MAX_FOCUS = 3;
+const DANGER = 0.3; // HP 低于三成视为重伤
+const HEAVY = 0.4; // 一击打掉四成视为重击
+const DEFAULT_QUIET = 3;
+
+// ---------------------------------------------------------------- 数字 → 伤势
+
+const unitOf = (b, r) => b.units?.find(u => u.uid === r?.uid);
+/** 单位已不在场上时，用当时的 HP 估算 */
+const maxHpOf = (b, r, hit) => Math.max(1, unitOf(b, r)?.maxHp || 0, hit?.hpBefore || 0, hit?.hpAfter || 0);
+
+function condition(ratio, object) {
+    if (object) return ratio <= DANGER ? '摇摇欲坠' : ratio <= 0.6 ? '破损明显' : '仍然稳固';
+    return ratio <= 0.15 ? '濒临倒下' : ratio <= DANGER ? '身受重伤' : ratio <= 0.6 ? '已经带伤' : '仍有余力';
+}
+
+/** 一次伤害的后果，例如「被重创，身受重伤」 */
+function hurt(b, r, hit) {
+    if (hit.killed) return r.object ? '被摧毁' : '被击败';
+    const lost = hit.hpBefore - hit.hpAfter;
+    if (lost <= 0) return hit.absorbed > 0 ? '被护盾挡下，没有受伤' : '几乎毫发无损';
+    const max = maxHpOf(b, r, hit), p = lost / max;
+    const word = p < 0.1 ? '只受了点擦伤' : p < 0.25 ? '受了轻伤' : p < HEAVY ? '结实地挨了一下' : '被重创';
+    return `${word}，${condition(hit.hpAfter / max, r.object)}`;
+}
+
+/** 效果名去掉数值：【防御力上升50%】→【防御力上升】 */
+const plain = label => String(label).replace(/临时HP/g, '护盾').replace(/[+\-−×]?\d+(\.\d+)?\s*(%|格|点)?/g, '').trim();
+
+function effectWords(effects) {
+    const out = [];
+    for (const ef of effects || []) {
+        if (ef.heal != null || ef.failed) continue;
+        if (ef.type === 'cleanse') { if (ef.removed?.length) out.push(`摆脱了${ef.removed.map(x => `【${plain(x)}】`).join('')}`); }
+        else if (ef.type === 'cover_area') out.push(`由${ef.holder}护住周围的同伴`);
+        else if (ef.type === 'refresh') out.push('重新振作，可以再次行动');
+        else if (ef.type === 'recall') out.push(`被召回到${ef.terrain}${landing(ef)}`);
+        else if (ef.type === 'temp_hp') out.push('获得护盾');
+        else out.push(`${ef.debuff ? '陷入' : '获得'}【${plain(ef.label)}】`);
+    }
+    return out;
+}
+
+/** 落脚地形的后果（移动、传送、召回） */
+function landing(e) {
+    const bits = [];
+    if (e.terrainDamage) bits.push(e.terrainDamage.killed ? `倒在了${e.terrainDamage.terrain}中` : `被${e.terrainDamage.terrain}所伤`);
+    if (e.terrainEffect) bits.push(...effectWords(e.terrainEffect.effects));
+    return bits.length ? `，${bits.join('，')}` : '';
+}
+
+function bracing(e, name) {
+    if (e.reaction === 'defend') return `${name}摆出防御架势，`;
+    if (e.exhausted) return `${name}已无力招架，`;
+    if (e.endured) return `${name}选择硬接，`;
+    if (e.sealed) return `${name}的防御被封住，`;
+    return '';
+}
+
+function sceneAttack(b, e) {
+    const A = who(e.actor), T = who(e.target);
+    const how = e.atkType === 'magical' ? '以魔法攻击' : '攻击';
+    const out = [];
+    if (e.firstStrike) out.push(e.firstStrike.hit === false ? `${T}抢先出手但落空` : `${T}抢先出手，${A}${hurt(b, e.actor, e.firstStrike)}`);
+    if (!e.cancelled) {
+        const aim = e.coveredFor ? `${A}${how}${who(e.coveredFor)}，${T}挺身挡在前面` : `${A}${how}${T}`;
+        out.push(`${aim}，${bracing(e, e.target.name)}${e.hit === false ? `被${e.target.name}闪开` : `${e.target.name}${hurt(b, e.target, e)}`}`);
+        if (e.counter) out.push(e.counter.hit === false ? `${e.target.name}反击落空` : `${e.target.name}反击，${e.actor.name}${hurt(b, e.actor, e.counter)}`);
+    }
+    return out.join('；');
+}
+
+function sceneSkill(b, e) {
+    const parts = [];
+    if (e.teleport) parts.push(`瞬移到${e.teleport.terrain}${landing(e.teleport)}`);
+    for (const r of e.results) {
+        const T = who(r.target);
+        const guard = r.coveredFor ? `挺身护住${r.coveredFor.name}，` : '';
+        const bits = [];
+        if (r.missed) bits.push('闪开了');
+        else {
+            if (r.damage != null) bits.push(`${bracing(r, '')}${hurt(b, r.target, r)}`);
+            if (r.heal > 0) bits.push(`伤势${r.heal / maxHpOf(b, r.target, r) >= HEAVY ? '大为好转' : '有所缓解'}`);
+            bits.push(...effectWords(r.effects));
+        }
+        if (r.counter) bits.push(r.counter.hit === false ? '反击落空' : `反击，${e.actor.name}${hurt(b, e.actor, r.counter)}`);
+        if (bits.length) parts.push(`${T}${guard}${bits.join('，')}`);
+    }
+    return `${who(e.actor)}施展【${e.skill.name}】${e.skill.desc ? `（${e.skill.desc}）` : ''}${parts.length ? `：${parts.join('；')}` : '，没有命中任何目标'}`;
+}
+
+/** 不含坐标与数值的一句话；返回空表示不值得一提 */
+export function sceneText(b, e) {
+    const text = sceneBody(b, e);
+    return text && e.intent ? `${text}（意图：${e.intent}）` : text;
+}
+
+function sceneBody(b, e) {
+    const A = e.actor?.name ? who(e.actor) : '';
+    switch (e.type) {
+        case 'phase': case 'wait': case 'statusEnd': case 'terrainHeal': case 'mission': return '';
+        case 'attack': return sceneAttack(b, e);
+        case 'skill': return sceneSkill(b, e);
+        case 'move':
+            if (e.ambush) return `${A}在迷雾中撞上埋伏的${who(e.ambush)}，被迫停在${e.terrain}${landing(e)}`;
+            if (e.fogIn) return `${A}从迷雾中现身，出现在${e.terrain}${landing(e)}`;
+            if (e.fogOut) return `${A}退入迷雾，失去踪影`;
+            return `${A}来到${e.terrain}${landing(e)}`;
+        case 'fogActivity': return '迷雾中传来敌军活动的动静，看不清动向';
+        case 'levelup': return `${A}在战斗中有所突破，身手更胜从前`;
+        case 'terrainDamage': return e.killed ? `${A}倒在了${e.terrain}中` : `${A}被${e.terrain}所伤`;
+        case 'terrainEffect': {
+            const bits = [...(e.effects.some(x => x.heal > 0) ? ['伤势有所缓解'] : []), ...effectWords(e.effects)];
+            return bits.length ? `${A}踏入${e.terrain}，${bits.join('，')}` : '';
+        }
+        case 'dot': return e.effect === 'poison' ? `${A}受毒素侵蚀，${hurt(b, e.actor, { ...e, killed: e.hpAfter <= 0 })}` : '';
+        case 'stunned': return `${A}眩晕，动弹不得`;
+        case 'reinforce': return e.units.length ? `${SIDE_NAMES[e.side]}增援从${e.terrain}赶到：${e.units.map(who).join('、')}` : `${SIDE_NAMES[e.side]}的增援被堵在${e.terrain}外，没能赶到`;
+        case 'result': return e.result === 'victory' ? `战斗结束，我方胜利（${e.reason || '所有敌人都被击败'}）` : `战斗结束，我方战败${e.reason ? `（${e.reason}）` : ''}`;
+        default: return formatEvent(e);
+    }
+}
+
+// ---------------------------------------------------------------- 重点与时机
+
+/** 事件中每个受伤的单位：[单位引用, 伤害结果] */
+function hits(e) {
+    const out = [];
+    if (e.type === 'attack') {
+        if (e.firstStrike && e.firstStrike.hit !== false) out.push([e.actor, e.firstStrike]);
+        if (e.hit !== false && !e.cancelled) out.push([e.target, e]);
+        if (e.counter && e.counter.hit !== false) out.push([e.actor, e.counter]);
+    } else if (e.type === 'skill') {
+        for (const r of e.results) {
+            if (r.damage != null && !r.missed) out.push([r.target, r]);
+            if (r.counter && r.counter.hit !== false) out.push([e.actor, r.counter]);
+        }
+        if (e.teleport?.terrainDamage) out.push([e.actor, e.teleport.terrainDamage]);
+    } else if (e.type === 'terrainDamage') out.push([e.actor, e]);
+    else if (e.type === 'move' && e.terrainDamage) out.push([e.actor, e.terrainDamage]);
+    else if (e.type === 'dot' && e.effect === 'poison') out.push([e.actor, { ...e, killed: e.hpAfter <= 0 }]);
+    return out;
+}
+
+/** 重要程度：3 以上是转折（值得立刻描写），2 是看点，1 是普通交锋，0 是走位等琐事 */
+export function eventWeight(b, e) {
+    if (e.type === 'result') return 5;
+    if (e.type === 'reinforce') return e.units.length ? 3 : 1;
+    if (e.type === 'move' && e.ambush) return 3;
+    let w = e.type === 'attack' ? (e.coveredFor ? 2 : 1)
+        : e.type === 'skill' ? (e.skill.kind === 'support' ? 1 : 2) : 0;
+    for (const [r, hit] of hits(e)) {
+        const ours = r.side !== 'enemy';
+        if (hit.killed) w = Math.max(w, (ours && !r.object) || r.keyTarget ? 4 : 3);
+        else {
+            const max = maxHpOf(b, r, hit);
+            const fell = hit.hpBefore / max > DANGER && hit.hpAfter / max <= DANGER;
+            if (fell && (r.side === 'player' || r.keyTarget)) w = Math.max(w, 3);
+            else if (fell || (hit.hpBefore - hit.hpAfter) / max >= HEAVY) w = Math.max(w, 2);
+        }
+    }
+    return w;
+}
+
+/** 选出要着重描写的事件（保持发生顺序）：最重要的几件；全是琐事时为空 */
+export function pickFocus(b, events, n, { force, background } = {}) {
+    const forced = events.filter(e => force?.(e));
+    if (forced.length) return new Set(forced);
+    const ranked = events
+        .filter(e => !e.fog && !background?.(e) && shouldNarrate(e, n))
+        .map((e, i) => ({ e, i, w: eventWeight(b, e) }))
+        .filter(x => x.w > 0)
+        .sort((a, c) => c.w - a.w || c.i - a.i); // 同样重要时取较晚发生的，离当前局势更近
+    const top = ranked.some(x => x.w >= 2) ? ranked.filter(x => x.w >= 2).slice(0, MAX_FOCUS) : ranked.slice(0, 1);
+    return new Set(top.map(x => x.e));
+}
+
+/** 结束回合后是否应该发送描写 */
+export function isKeyMoment(b, events, settings) {
+    if (b.result) return true;
+    const seen = events.filter(e => !e.fog);
+    if (seen.some(e => e.type === 'mission' || (shouldNarrate(e, settings.narration) && eventWeight(b, e) >= 3))) return true;
+    // 平淡的回合攒够了也写一段，避免聊天长时间没有动静
+    const quiet = Number(settings.send.quietTurns ?? DEFAULT_QUIET);
+    const turns = seen.map(e => e.turn).filter(Boolean);
+    return quiet > 0 && turns.length > 0 && b.turn - Math.min(...turns) >= quiet;
+}
+
+// ---------------------------------------------------------------- 其余经过
+
+const idOf = r => r.uid || r.name;
+
+/** 合并琐碎事件：走位只留最终位置，同一对单位的多次交锋并成一条 */
+function summarize(b, events) {
+    const lines = [], moves = new Map(), duels = new Map();
+    for (const e of events) {
+        if (e.type === 'move' && !e.ambush && !e.fogIn && !e.fogOut && !e.terrainDamage && !e.terrainEffect) {
+            moves.set(idOf(e.actor), `${who(e.actor)}到了${e.terrain}`);
+            continue;
+        }
+        if (e.type === 'attack' && !e.firstStrike && !e.coveredFor) {
+            const key = `${idOf(e.actor)}>${idOf(e.target)}`;
+            const known = duels.get(key);
+            if (known) { known.list.push(e); continue; }
+            const duel = { list: [e] };
+            duels.set(key, duel);
+            lines.push(duel);
+            continue;
+        }
+        const text = sceneText(b, e);
+        if (text && !lines.includes(text)) lines.push(text);
+    }
+    const out = lines.map(l => typeof l === 'string' ? l : l.list.length === 1 ? sceneText(b, l.list[0]) : duelText(b, l.list));
+    if (moves.size) out.push(`走位：${[...moves.values()].join('，')}`);
+    return out;
+}
+
+function duelText(b, list) {
+    const { actor, target } = list[0];
+    const total = hs => hs.length ? { hpBefore: hs[0].hpBefore, hpAfter: hs.at(-1).hpAfter, killed: hs.some(h => h.killed), absorbed: hs.reduce((n, h) => n + (h.absorbed || 0), 0) } : null;
+    const dealt = total(list.filter(e => e.hit !== false));
+    const back = total(list.map(e => e.counter).filter(c => c && c.hit !== false));
+    let s = `${who(actor)}接连攻击${who(target)}，${dealt ? `${target.name}${hurt(b, target, dealt)}` : '全部落空'}`;
+    if (back) s += `；${target.name}反击，${actor.name}${hurt(b, actor, back)}`;
+    return s;
+}
+
+/** 一两句当前局势：只包含我方看得见的单位 */
+function situation(b) {
+    if (!b.units?.length || b.result) return [];
+    const seen = alive(b).filter(u => visibleTo(b, 'P', u));
+    const count = side => seen.filter(u => u.side === side && !u.object).length;
+    const sides = [`我方 ${count('player')} 人`, ...(count('ally') ? [`友军 ${count('ally')} 人`] : []), `${fogOn(b, 'P') ? '看得见的敌人' : '敌方'} ${count('enemy')} 人`];
+    const keys = new Set([...guardTargets(b), ...enemyKeyTargets(b)]);
+    const weak = seen.filter(u => u.hp / u.maxHp <= DANGER || (keys.has(u) && u.hp / u.maxHp <= 0.6));
+    const lines = [`仍在场：${sides.join('，')}${weak.length ? `。${weak.map(u => `${u.name}${condition(u.hp / u.maxHp, u.object)}`).join('，')}` : ''}`];
+    if (missionOf(b).type !== 'annihilate' || Number(missionOf(b).turns)) lines.push(`任务 ${missionText(b)}`);
+    return lines;
+}
+
+// ---------------------------------------------------------------- 组装
+
+/** 场景式消息的正文（不含开头指令与战场标题）；没有可写的内容时返回空数组 */
+export function sceneSections(b, events, settings, opts = {}) {
+    const n = settings.narration;
+    const seen = events.filter(e => !e.fog);
+    const focus = pickFocus(b, seen, n, opts);
+    const NOTICE = ['rewind', 'manual', 'growth'];
+    const notice = seen.filter(e => NOTICE.includes(e.type)).map(formatEvent);
+    const rest = seen.filter(e => !focus.has(e) && !NOTICE.includes(e.type) && (n.brief || opts.background?.(e) || shouldNarrate(e, n)));
+    const restLines = summarize(b, rest);
+    const opening = seen.find(e => e.type === 'mission');
+    const over = seen.find(e => e.type === 'result');
+    if (!focus.size && !restLines.length && !notice.length && !opening) return [];
+
+    const calm = !over && !opening && ![...focus].some(e => opts.force?.(e) || eventWeight(b, e) >= 2);
+    const size = LENGTHS[n.length || 'medium']?.[1];
+    const ask = [];
+    if (opening) ask.push('这是开战后的第一段，先用一两句交代战场与双方的对峙');
+    if (over) ask.push('战斗已经分出胜负，写出决定胜负的一刻和随后的余波');
+    if (calm) ask.push('这段时间没有大的变化，用一小段写出僵持与试探的气氛即可');
+    if (size) ask.push(`篇幅 ${calm ? LENGTHS.short[1] : size}`);
+
+    const lines = [];
+    const section = (title, list) => { if (list.length) lines.push('', title, ...list.map(s => `· ${s}`)); };
+    section('【须知】', [...(opening ? [`任务 ${opening.text}`] : []), ...notice]);
+    section('【描写重点】', seen.filter(e => focus.has(e)).map(e => sceneText(b, e)).filter(Boolean));
+    section('【其余经过（概括带过，不必逐条写）】', restLines);
+    section('【此刻局势】', situation(b).filter(l => !(opening && l.startsWith('任务'))));
+    if (ask.length) lines.push('', `【本段要求】${ask.join('；')}。`);
+    return lines;
+}

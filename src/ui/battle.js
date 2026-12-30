@@ -2,6 +2,7 @@
 import { h, add, clear, toast, button, select, renderBoard, renderToken, setTokenPreview, tempSegments, textArea, textDialog, field, numInput, checkbox } from './dom.js';
 import * as E from '../engine.js';
 import { composeMessage, formatEvent, shouldNarrate, missionText, upcomingWaves, skillSummary } from '../narrator.js';
+import { isKeyMoment, pickFocus } from '../scene.js';
 import * as ST from '../st.js';
 import { runAiPhases, previewProposals, acceptProposals, rejectProposals } from './llm-flow.js';
 import { COMMANDS } from '../commands.js';
@@ -280,6 +281,8 @@ function afterAction(app, b, events, before) {
         growth.notify();
         if (b.result) toast(b.result === 'victory' ? 'success' : 'error', b.result === 'victory' ? '战斗胜利！' : '战斗失败……');
         else if (!E.alive(b).some(u => u.side === 'player' && !u.acted)) toast('info', '我方单位均已行动，可以结束回合。');
+        // 在我方回合分出胜负后不会再有「结束回合」，这里直接描写；选了「生成描写」时由调用方发送
+        if (b.result && !app.bs.narrating) autoNarrate(app, b);
     };
     app.render();
     const completed = [...events, ...results, ...growth.ups].filter(Boolean);
@@ -677,8 +680,9 @@ function renderActive(app, root, b) {
     }
 
     const pending = b.pending.filter(e => e.type !== 'phase' || b.pending.length > 1);
+    const focus = s.narration.style === 'detail' ? new Set() : pickFocus(b, pending, s.narration);
     const pendingList = h('div.tsrpg-events', pending.length
-        ? pending.map(e => h(`div.tsrpg-event${shouldNarrate(e, s.narration) ? '' : '.muted'}`, formatEvent(e)))
+        ? pending.map(e => h(`div.tsrpg-event${focus.has(e) ? '.focus' : shouldNarrate(e, s.narration) ? '' : '.muted'}`, formatEvent(e)))
         : h('div.tsrpg-muted', '暂无待发送的行动。'));
 
     const noteBox = textArea(ui.note, v => { ui.note = v; }, 2, '补充要求（可选）：例如“着重描写骑士的心理”。会和战斗结果一起发送。');
@@ -718,7 +722,7 @@ function renderActive(app, root, b) {
                 refs.preview,
                 refs.hoverInfo,
                 h('div.tsrpg-side-card',
-                    h('div.tsrpg-section-title', h('i.fa-solid.fa-scroll'), ' 待发送的行动', h('small.tsrpg-muted', `${pending.length ? ` ${pending.length} 条` : ''}（灰色＝按设置不描写）`)),
+                    h('div.tsrpg-section-title', h('i.fa-solid.fa-scroll'), ' 待发送的行动', h('small.tsrpg-muted', `${pending.length ? ` ${pending.length} 条` : ''}（${s.narration.style === 'detail' ? '' : '左侧有竖线＝描写重点，'}灰色＝按设置不描写）`)),
                     pendingList,
                     noteBox,
                     h('div.tsrpg-row',
@@ -869,7 +873,9 @@ export async function performEngagement(app, b, narrate = false) {
         app.bs.engagement = null; app.render(); return toast('warning', '战场已变化，请重新选择攻击。');
     }
     app.bs.engagement = null;
-    const events = await act(app, b, () => {
+    const ui = app.bs;
+    ui.narrating = narrate;
+    const events = await Promise.resolve(act(app, b, () => {
         // 对方的反应：被援护时由援护者防御
         const react = t => {
             const c = E.coverFor(b, actor, t, skill || null);
@@ -879,7 +885,7 @@ export async function performEngagement(app, b, narrate = false) {
         if (!skill) return E.doAttack(b, actor, target, app.data.rules, Math.random, react(target)[1]);
         const responses = Object.fromEntries(E.skillAffected(b, actor, skill, plan.x, plan.y).map(react));
         return E.doSkill(b, actor, skill, plan.x, plan.y, app.data.rules, Math.random, responses);
-    });
+    })).finally(() => { ui.narrating = false; });
     if (narrate) sendEngagementNarration(app, b, events);
 }
 
@@ -1080,7 +1086,16 @@ async function endTurn(app, b, quiet = false) {
     if (b.result) toast(b.result === 'victory' ? 'success' : 'error', b.result === 'victory' ? '战斗胜利！' : '战斗失败……');
     if (narratedActors.size) {
         sendEngagementNarration(app, b, events.filter(e => narratedActors.has(e.actor?.uid) && ['attack', 'skill', 'move'].includes(e.type)));
-    } else if (!quiet && app.settings.send.autoOnEndTurn) dispatch(app, b);
+    } else if (!quiet) autoNarrate(app, b);
+}
+
+/** 自动描写：按设置每回合发送，或只在关键时刻发送；平淡的回合继续累积 */
+function autoNarrate(app, b) {
+    const { send } = app.settings;
+    if (!send.autoOnEndTurn || !b.pending.length) return;
+    const asked = app.bs.note.trim() || (send.includeInput && ST.readMainInput().trim());
+    if (send.timing === 'turn' || asked || isKeyMoment(b, b.pending, app.settings)) dispatch(app, b);
+    else toast('info', '本回合没有关键变化，已并入下一次描写（可随时手动发送）。');
 }
 
 /** 我方看不到的敌方行动不进入待发送列表；只留一句「迷雾中有动静」 */

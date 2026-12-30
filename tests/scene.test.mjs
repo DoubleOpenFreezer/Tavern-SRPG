@@ -1,0 +1,99 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { flatDefaults as defaultSettings, DEFAULT_HEADER, DETAIL_HEADER, headerFor } from '../src/defaults.js';
+import * as E from '../src/engine.js';
+import { composeMessage } from '../src/narrator.js';
+import { eventWeight, isKeyMoment, pickFocus } from '../src/scene.js';
+import { battleMessageTitle } from '../src/ui/chat-messages.js';
+
+const S = defaultSettings();
+const setup = () => {
+    const b = E.createBattle(S.maps[0], S.units, S.terrains);
+    const [knight, archer, gob] = b.units;
+    return { b, knight, archer, gob };
+};
+const ref = u => ({ uid: u.uid, name: u.name, side: u.side, object: !!u.object, keyTarget: !!u.keyTarget });
+const hit = (a, t, from, to, more = {}) => ({ type: 'attack', turn: 1, actor: ref(a), target: ref(t), atkType: 'physical', hit: true, damage: from - to, hpBefore: from, hpAfter: to, killed: to === 0, counter: null, ...more });
+const move = (u, x, y, terrain) => ({ type: 'move', turn: 1, actor: ref(u), from: { x: 0, y: 0 }, to: { x, y }, terrain, fromTerrain: '平原' });
+const body = msg => msg.slice(msg.indexOf('〔战场'));
+
+test('场景描写：击败列为重点，走位只留最终位置，正文没有坐标、HP 和回合切换', () => {
+    const { b, knight, archer, gob } = setup();
+    const msg = body(composeMessage(b, [
+        move(archer, 1, 1, '平原'), move(archer, 2, 1, '森林'),
+        { type: 'phase', turn: 1, phase: 'enemy' },
+        { type: 'wait', turn: 1, actor: ref(archer), terrain: '森林' },
+        hit(knight, gob, 9, 0),
+    ], S));
+    const [focus, rest] = msg.split('【描写重点】')[1].split('【其余经过');
+    assert.match(focus, /骑士.*攻击哥布林A.*被击败/);
+    assert.match(rest, /走位：法师\S*到了森林/);
+    assert.doesNotMatch(msg, /到了平原|待命|阶段|\(\d+,\d+\)|HP|点伤害/);
+});
+
+test('场景描写：最多三个重点，同一对单位的多次交锋合并', () => {
+    const { b, knight, archer, gob } = setup();
+    gob.maxHp = 100;
+    const chip = [hit(archer, gob, 100, 97), hit(archer, gob, 97, 94), hit(archer, gob, 94, 94, { hit: false, damage: 0 })];
+    const big = Array.from({ length: 5 }, () => hit(knight, gob, 90, 40));
+    assert.equal(pickFocus(b, [...chip, ...big], S.narration).size, 3);
+    const calm = body(composeMessage(b, chip, S));
+    assert.equal(pickFocus(b, chip, S.narration).size, 1, '没有看点时只取一件');
+    assert.match(calm, /没有大的变化[\s\S]*150–250 字/);
+    const msg = body(composeMessage(b, [...chip, ...big], S));
+    assert.match(msg, /接连攻击哥布林A，哥布林A只受了点擦伤/);
+    assert.match(msg, /300–500 字/);
+});
+
+test('伤势描述与实际结果一致：护盾、濒危、未命中', () => {
+    const { b, knight, gob } = setup();
+    const text = e => body(composeMessage(b, [e], S));
+    assert.match(text(hit(gob, knight, 32, 32, { absorbed: 5 })), /被护盾挡下/);
+    assert.match(text(hit(gob, knight, 32, 3)), /被重创，濒临倒下/);
+    assert.match(text(hit(gob, knight, 32, 32, { hit: false, damage: 0 })), /闪开/);
+});
+
+test('关键时刻：击败、我方重伤、增援、胜负触发；普通交锋累积到设定的回合数', () => {
+    const { b, knight, archer, gob } = setup();
+    b.turn = 2;
+    const key = events => isKeyMoment(b, events, S);
+    assert.equal(key([hit(knight, gob, 18, 15)]), false);
+    assert.equal(key([hit(knight, gob, 9, 0)]), true);
+    assert.equal(key([hit(gob, knight, 12, 5)]), true, '跌破三成');
+    assert.equal(key([hit(gob, knight, 5, 4)]), false, '已经重伤时不反复触发');
+    assert.equal(key([{ ...hit(knight, gob, 9, 0), fog: true }]), false, '迷雾中的行动不泄露');
+    assert.ok(eventWeight(b, hit(gob, archer, 5, 0)) > eventWeight(b, hit(archer, gob, 5, 0)));
+    b.turn = 4;
+    assert.equal(key([hit(knight, gob, 18, 15)]), true);
+    const s = structuredClone(S); s.send.quietTurns = 0;
+    assert.equal(isKeyMoment(b, [hit(knight, gob, 18, 15)], s), false);
+});
+
+test('关闭的类别不会成为重点；不简要告知时完全省略', () => {
+    const { b, knight, gob } = setup();
+    const s = structuredClone(S);
+    s.narration.enemy = false;
+    const events = [hit(gob, knight, 32, 3), hit(knight, gob, 18, 15)];
+    assert.match(composeMessage(b, events, s).split('【其余经过')[1], /哥布林A攻击骑士/);
+    s.narration.brief = false;
+    assert.doesNotMatch(composeMessage(b, events, s), /哥布林A攻击骑士/);
+});
+
+test('实际战斗的事件都能写成场景，不漏出数值，也会折叠成卡片', () => {
+    const { b } = setup();
+    const events = [{ type: 'mission', turn: 1, text: '歼灭战' }];
+    for (let i = 0; i < 6 && !b.result; i++) events.push(...E.endPlayerPhase(b, S.rules, () => 0.5));
+    const msg = composeMessage(b, events, S);
+    assert.doesNotMatch(body(msg), /undefined|NaN|null|\d→\d|\(\d+,\d+\)/);
+    assert.ok(battleMessageTitle({ is_user: true, mes: msg }));
+});
+
+test('默认开头跟随描写方式切换，自定义开头保留', () => {
+    const s = structuredClone(S);
+    s.send.header = DETAIL_HEADER; // 旧版本存下的默认值
+    assert.equal(headerFor(s), DEFAULT_HEADER);
+    s.narration.style = 'detail';
+    assert.equal(headerFor(s), DETAIL_HEADER);
+    s.send.header = '我的开头';
+    assert.equal(headerFor(s), '我的开头');
+});

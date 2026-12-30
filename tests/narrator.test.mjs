@@ -6,6 +6,7 @@ import { composeMessage } from '../src/narrator.js';
 import { buildBattleContext, defaultContextOptions } from '../src/context.js';
 
 const S = defaultSettings();
+S.narration.style = 'detail'; // 这里检查逐条描写的文本；场景描写见 scene.test.mjs
 
 function battleWithEvents() {
     const b = E.createBattle(S.maps[0], S.units, S.terrains);

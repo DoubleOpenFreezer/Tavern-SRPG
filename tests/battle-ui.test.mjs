@@ -67,6 +67,7 @@ function setup(t) {
     setGlobal('document', {
         createElement: tag => new TestNode(tag),
         createTextNode: text => new TestNode('', text),
+        getElementById: () => null,
     });
     setGlobal('window', { toastr: { success() {} } });
     setGlobal('SillyTavern', { getContext: () => context });
@@ -427,10 +428,10 @@ test('战斗并生成描写详细描写本次交战，先前待发送行动作�
     board.listeners.mousedown({ button: 0, target: { closest: () => board.children[1] } });
     await click('战斗并生成描写');
     assert.equal(sent.length, 1);
-    const [need, bg = ''] = sent[0].split('【背景信息');
-    assert.match(need, /勇者.*兽人.*20 点伤害.*反击/);
-    assert.ok(!need.includes('任务：'), '先前的行动不要求详细描写');
-    assert.ok(bg.includes('任务：'), '先前的行动作为背景附上');
+    const focus = sent[0].split('【描写重点】')[1].split('【')[0];
+    assert.match(focus, /勇者攻击兽人.*反击/);
+    assert.ok(!focus.includes('任务'), '先前的行动不要求详细描写');
+    assert.match(sent[0].split('【描写重点】')[0], /任务 歼灭/, '先前的行动作为须知附上');
     assert.deepEqual(b.pending, []);
     assert.equal(b.log.length, oldPending.length + 1);
 
@@ -444,9 +445,9 @@ test('战斗并生成描写详细描写本次交战，先前待发送行动作�
     click('待机');
     click('发送给 LLM');
     assert.equal(sent.length, 2);
-    assert.ok(!sent[1].includes('20 点伤害'), '不重复已描写的交战');
+    assert.ok(!sent[1].includes('勇者攻击兽人'), '不重复已描写的交战');
     assert.ok(!sent[1].includes('任务：'));
-    assert.match(sent[1], /原地待命/);
+    assert.match(sent[1], /本次战场变化无需描写/);
 });
 
 for (const response of ['反击', '防御']) {
@@ -581,10 +582,10 @@ for (const reaction of ['反击', '防御']) {
         find(app.panel, n => n.tag === 'button' && n.textContent === `${reaction}并生成描写`).listeners.click();
         await run;
         assert.equal(sent.length, 1, '不再额外自动发送整个回合');
-        const [need, bg = ''] = sent[0].split('【背景信息');
-        assert.match(need, /兽人.*勇者/);
-        assert.equal(need.includes('任务：'), false);
-        assert.ok(oldPending.some(e => e.type === 'mission') && bg.includes('任务：'));
+        const focus = sent[0].split('【描写重点】')[1].split('【')[0];
+        assert.match(focus, /兽人.*勇者/);
+        assert.equal(focus.includes('任务'), false);
+        assert.ok(oldPending.some(e => e.type === 'mission') && sent[0].includes('· 任务 '));
         assert.equal(b.units[0].hp, reaction === '反击' ? 80 : 90);
         assert.deepEqual(b.pending, [], '已发送的行动不会留到下次');
         assert.equal(app.bs.busy, null);
@@ -759,4 +760,49 @@ test('单位编辑器：成长开关、时机与自定义侧重点', async t => 
     app.ed.unitId = 'unit_sample_goblin'; app.render();
     assert.ok(!root.textContent.includes('允许这个角色成长'));
     assert.ok(!root.textContent.includes('编入小队'), '敌人不能编入小队');
+});
+
+test('关键时刻才自动描写：平淡回合累积，补充要求或攒够回合时发送', async t => {
+    const { app, context, click } = setupExchange(t);
+    app.settings.ui.confirmDefense = false;
+    app.settings.send.autoOnEndTurn = true;
+    app.settings.send.mode = 'send';
+    const sent = [], input = { value: '', dispatchEvent() {} };
+    document.getElementById = id => id === 'send_textarea' ? input : id === 'send_but' ? { click: () => { sent.push(input.value); input.value = ''; } } : null;
+    const b = context.chatMetadata[META_KEY], [hero, foe] = b.units;
+    hero.maxHp = hero.hp = foe.maxHp = foe.hp = 1000;
+    const end = async () => { hero.acted = true; await click('结束回合'); };
+    await end();
+    assert.equal(sent.length, 1, '开战的第一回合会描写');
+    assert.match(sent[0], /开战后的第一段/);
+    await end();
+    assert.equal(sent.length, 1, '普通交锋不触发描写');
+    assert.ok(b.pending.length, '行动保留到下一次');
+    app.bs.note = '写写勇者的心情';
+    await end();
+    assert.equal(sent.length, 2, '写了补充要求时发送');
+    for (let i = 0; i < 3; i++) await end();
+    assert.equal(sent.length, 3, '平淡三回合后描写一次');
+    app.settings.send.timing = 'turn';
+    await end();
+    assert.equal(sent.length, 4, '每回合模式照常发送');
+});
+
+test('在我方回合打赢时立即描写，且只发送一次', async t => {
+    for (const label of ['战斗', '战斗并生成描写']) {
+        const { app, root, context, click } = setupExchange(t);
+        app.settings.send.autoOnEndTurn = true;
+        app.settings.send.mode = 'send';
+        const sent = [], input = { value: '', dispatchEvent() {} };
+        document.getElementById = id => id === 'send_textarea' ? input : id === 'send_but' ? { click: () => { sent.push(input.value); input.value = ''; } } : null;
+        const b = context.chatMetadata[META_KEY];
+        b.units[1].hp = 1;
+        const pick = i => { const board = find(root, n => n.classes.has('tsrpg-board')); board.listeners.mousedown({ button: 0, target: { closest: () => board.children[i] } }); };
+        pick(0); click('原地行动'); pick(1);
+        await click(label);
+        assert.equal(b.result, 'victory');
+        assert.equal(sent.length, 1, label);
+        assert.match(sent[0], /兽人被击败/);
+        assert.match(sent[0], /分出胜负/);
+    }
 });

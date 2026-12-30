@@ -4,7 +4,7 @@ import { ctx, isEnabledForChat } from '../st.js';
 export function battleMessageTitle(message) {
     if (!message?.is_user || message.is_system || typeof message.mes !== 'string') return null;
     const title = message.mes.match(/^〔战场：(.+)｜(第 \d+(?:–\d+)? 回合)〕$/m);
-    if (!title || !/【需要描写的行动】|【背景信息（无需详细描写，一笔带过或略过即可）】|（本次战场变化无需描写，请继续推进剧情。）/.test(message.mes)) return null;
+    if (!title || !/【需要描写的行动】|【描写重点】|【其余经过（概括带过，不必逐条写）】|【须知】|【背景信息（无需详细描写，一笔带过或略过即可）】|（本次战场变化无需描写，请继续推进剧情。）/.test(message.mes)) return null;
     return `${title[1]} · ${title[2]}`;
 }
 

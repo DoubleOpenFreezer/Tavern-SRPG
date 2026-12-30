@@ -520,6 +520,7 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 .tsrpg-event { padding: 4px 0; border-bottom: 1px solid var(--tsrpg-line); }
 .tsrpg-event:last-child { border-bottom: none; }
 .tsrpg-event.muted { opacity: 0.45; }
+.tsrpg-event.focus { border-left: 3px solid var(--tsrpg-accent); padding-left: 6px; }
 .tsrpg-log summary { color: var(--tsrpg-muted); }
 .tsrpg-busy { padding: 8px 10px; border-radius: var(--tsrpg-radius-sm); background: var(--tsrpg-accent-soft); border: 1px solid color-mix(in srgb, var(--tsrpg-accent) 35%, transparent); font-weight: 600; }
 .tsrpg-process-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

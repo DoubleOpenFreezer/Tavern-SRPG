@@ -5,6 +5,7 @@ import * as E from '../src/engine.js';
 import { composeMessage, missionText } from '../src/narrator.js';
 
 const S = defaultSettings();
+S.narration.style = 'detail'; // 这里检查逐条描写的文本；场景描写见 scene.test.mjs
 const rules = { ...S.rules, variance: 0 };
 const fixed = () => 0.5;
 

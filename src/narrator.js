@@ -1,11 +1,13 @@
 // 把战斗事件 / 战场状态翻译成给 LLM 的文本
 import { gainText } from './growth.js';
+import { headerFor } from './defaults.js';
+import { sceneSections } from './scene.js';
 import { SIDE_NAMES, MISSION_NAMES, missionOf, guardTargets, enemyKeyTargets, nextWaveTurn, effectLabel, defendLossLimit, matchupLabel } from './engine.js';
 
 const pos = p => `(${p.x + 1},${p.y + 1})`;
 const KIND = { physical: '物理', magical: '魔法', support: '辅助', heal: '治疗' };
 
-function who(r) {
+export function who(r) {
     // 附带故事中的名字或世界书关键词，让 LLM 对上号，也方便触发世界书条目
     const alias = r.alias || r.wbKey;
     return alias && alias !== r.name ? `${r.name}〈${alias}〉` : r.name;
@@ -209,7 +211,8 @@ function briefEvent(e) {
 }
 
 /**
- * 组装发送给 LLM 的用户消息
+ * 组装发送给 LLM 的用户消息。
+ * narration.style 为 detail 时逐条列出全部行动；否则只列重点、合并其余经过（见 scene.js）
  * @param {object} battle
  * @param {object[]} events 待发送事件
  * @param {object} settings 插件设置
@@ -220,9 +223,10 @@ function briefEvent(e) {
  */
 export function composeMessage(battle, events, settings, note = '', { force, background } = {}) {
     const n = settings.narration;
+    const scene = n.style !== 'detail';
     const narrate = [], brief = [];
     // 战争迷雾中我方看不到的行动不告诉 LLM
-    for (const e of events.filter(e => !e.fog)) {
+    if (!scene) for (const e of events.filter(e => !e.fog)) {
         const bg = !force?.(e) && background?.(e);
         if (!bg && (force?.(e) || shouldNarrate(e, n))) narrate.push(formatEvent(e));
         else if (n.brief || bg) {
@@ -231,7 +235,8 @@ export function composeMessage(battle, events, settings, note = '', { force, bac
         }
     }
     const lines = [];
-    if (settings.send.header) lines.push(settings.send.header.trim());
+    const header = headerFor(settings);
+    if (header) lines.push(header);
     const first = Math.min(battle.turn, ...events.map(e => e.turn || battle.turn));
     lines.push(`〔战场：${battle.mapName}｜${first < battle.turn ? `第 ${first}–${battle.turn} 回合` : `第 ${battle.turn} 回合`}〕`);
     if (narrate.length) {
@@ -242,7 +247,9 @@ export function composeMessage(battle, events, settings, note = '', { force, bac
         lines.push('', '【背景信息（无需详细描写，一笔带过或略过即可）】');
         brief.forEach(s => lines.push(`· ${s}`));
     }
-    if (!narrate.length && !brief.length) {
+    const body = scene ? sceneSections(battle, events, settings, { force, background }) : [];
+    lines.push(...body);
+    if (!narrate.length && !brief.length && !body.length) {
         lines.push('', '（本次战场变化无需描写，请继续推进剧情。）');
     }
     if (note && note.trim()) {

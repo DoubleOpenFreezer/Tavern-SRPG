@@ -229,7 +229,22 @@ function sampleData() {
     return { units: [knight, mage, scout, goblin, archer, gate, crystal], maps: [map, defend, assault, fogMap] };
 }
 
-export const DEFAULT_HEADER = '【SRPG 战斗系统】以下行动结果已由战斗系统计算完成，请据此生动地描写战斗过程。严格遵循给出的数值与结果（伤害、击败、位置），不要自行改变或追加判定。';
+/** 「逐条描写」的默认开头，也是 v0.31 及更早版本的默认值 */
+export const DETAIL_HEADER = '【SRPG 战斗系统】以下行动结果已由战斗系统计算完成，请据此生动地描写战斗过程。严格遵循给出的数值与结果（伤害、击败、位置），不要自行改变或追加判定。';
+
+/** 「场景描写」的默认开头 */
+export const DEFAULT_HEADER = `【SRPG 战斗系统】战斗系统已经结算了下面的行动。请据此写一段连贯的战斗场景，不要写成行动记录。
+- 笔墨集中在「描写重点」：写动作、声响、痛感，以及人物的神情、念头和只言片语。「其余经过」只用来衔接，合并成一两句或略去，不必逐条交代。
+- 不要在正文里写伤害数字、HP、坐标、格数、回合数和系统术语，把它们化成看得见的伤势、距离与气势。
+- 命中与否、伤势轻重、谁被击败、谁在哪里，都以下文为准；不要追加新的伤害、击败或行动，没有写明被击败的人仍在战斗。
+- 承接上文，换一个切入点：不重复上一段用过的开头、句式和比喻，也不要在结尾总结战况。写到此刻为止，下一步留给用户。`;
+
+/** 实际使用的消息开头：没有自定义过时，跟随描写方式切换默认文案 */
+export function headerFor(settings) {
+    const text = String(settings.send.header || '').trim();
+    if (text !== DEFAULT_HEADER && text !== DETAIL_HEADER) return text;
+    return settings.narration.style === 'detail' ? DETAIL_HEADER : DEFAULT_HEADER;
+}
 
 export function defaultRules() {
     return {
@@ -288,6 +303,8 @@ export function defaultSettings() {
         bindings: {}, // 'char:<头像文件名>' | 'group:<群组 id>' -> 资料卡 id
         declinedEmbeds: {}, // 不再询问导入的角色卡内置资料卡
         narration: {
+            style: 'scene', // scene: 挑重点写成场景 ; detail: 逐条列出全部行动
+            length: 'medium', // 场景描写的篇幅，见 scene.js 的 LENGTHS
             move: true, // 描写移动
             attack: true, // 描写普通攻击
             skill: true, // 描写技能
@@ -300,7 +317,9 @@ export function defaultSettings() {
         },
         send: {
             mode: 'preview', // send: 直接发送 ; fill: 填入输入框 ; preview: 预览后发送
-            autoOnEndTurn: true, // 结束回合时自动整理消息
+            autoOnEndTurn: true, // 结束回合 / 战斗分出胜负时自动整理消息
+            timing: 'key', // key: 只在关键时刻 ; turn: 每回合
+            quietTurns: 3, // 关键时刻模式下，平淡的回合累积到这么多时也描写一次；0 = 一直等
             header: DEFAULT_HEADER,
             includeInput: true, // 把主输入框已有的文字作为补充要求一起发送
         },

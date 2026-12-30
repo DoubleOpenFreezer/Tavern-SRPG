@@ -6,7 +6,8 @@ import { MACROS } from '../llm.js';
 import { COMMANDS } from '../commands.js';
 import { getBattle } from '../st.js';
 import * as ST from '../st.js';
-import { DEFAULT_HEADER, defaultSettings } from '../defaults.js';
+import { DEFAULT_HEADER, defaultSettings, headerFor } from '../defaults.js';
+import { LENGTHS } from '../scene.js';
 import { allPayload, profilesFromPayload, addProfiles, GLOBAL_KEYS } from '../profiles.js';
 import { normalizeProfile } from '../st.js';
 import { downloadJson, pickJson, today } from './files.js';
@@ -46,7 +47,11 @@ export function renderSettingsTab(app, root) {
 
     add(root,
         h('div.tsrpg-section-title', h('i.fa-solid.fa-feather'), ' ', '描写模式'),
-        h('div.tsrpg-muted', '控制哪些战场变化需要 LLM 描写。关闭的项目不会出现在“需要描写”的列表中。'),
+        h('div.tsrpg-grid2',
+            field('描写方式', select([['scene', '场景描写：挑重点，其余合并带过（推荐）'], ['detail', '逐条描写：列出全部行动与数值']], s.narration.style, on(s.narration, 'style', () => app.render())),
+                '场景描写每次最多挑 3 个重点（击败、重伤、技能、重击、援护、伏击、增援、胜负），走位和普通交锋合并成概况，坐标与 HP 换成伤势描述'),
+            s.narration.style !== 'detail' ? field('每段篇幅', select(Object.entries(LENGTHS).map(([k, [label]]) => [k, label]), s.narration.length, on(s.narration, 'length')), '平淡的回合固定使用「简短」') : h('div')),
+        h('div.tsrpg-muted', '勾选可以详细描写的战场变化。取消的项目不会成为重点，也不会触发自动描写。'),
         h('div.tsrpg-checks',
             checkbox('描写移动 / 待机', s.narration.move, on(s.narration, 'move')),
             checkbox('描写普通攻击', s.narration.attack, on(s.narration, 'attack')),
@@ -67,12 +72,16 @@ export function renderSettingsTab(app, root) {
                 ['fill', '只填入输入框，由我手动发送'],
             ], s.send.mode, on(s.send, 'mode'))),
             h('div',
-                checkbox('结束回合时自动整理发送', s.send.autoOnEndTurn, on(s.send, 'autoOnEndTurn')),
+                field('自动描写的时机', select([['key', '只在关键时刻（推荐）'], ['turn', '每回合结束'], ['off', '不自动，由我手动发送']],
+                    s.send.autoOnEndTurn ? s.send.timing : 'off',
+                    v => { s.send.autoOnEndTurn = v !== 'off'; if (v !== 'off') s.send.timing = v; app.save(); app.render(); }),
+                '关键时刻：开战、有单位被击败、我方角色或关键目标重伤、遭遇伏击、增援赶到、分出胜负，或者你写了补充要求。其他回合的行动会累积到下一次描写。'),
+                s.send.autoOnEndTurn && s.send.timing === 'key' ? field('平淡几回合后也描写一次', numInput(s.send.quietTurns, on(s.send, 'quietTurns'), { min: 0, max: 20 }), '0＝一直等到关键时刻') : null,
                 checkbox('附带主输入框中的文字作为补充要求', s.send.includeInput, on(s.send, 'includeInput')),
             ),
         ),
         field('消息开头（给 LLM 的指令）', h('div',
-            textArea(s.send.header, on(s.send, 'header'), 3),
+            textArea(headerFor(s), on(s.send, 'header'), 6),
             button('恢复默认', () => { s.send.header = DEFAULT_HEADER; app.save(); app.render(); }, { icon: 'fa-rotate-left' }))),
 
         h('div.tsrpg-section-title', h('i.fa-solid.fa-scale-balanced'), ' ', '战斗规则', h('small.tsrpg-muted', `（属于当前资料卡「${app.data.name}」）`)),
