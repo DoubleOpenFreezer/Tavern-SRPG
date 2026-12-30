@@ -89,18 +89,19 @@ function renderSetup(app, root) {
     const placed = map.placements.filter(p => unitDefs.has(p.unitId));
     const all = placed.map(p => ({ ...unitDefs.get(p.unitId), x: p.x, y: p.y, badge: mapLevel(map.levels, unitDefs.get(p.unitId), p.level) }));
     const counts = side => all.filter(u => u.side === side && u.kind !== 'object').length;
-    const problems = E.validateMission(map, app.data.units);
+    const problems = E.validateMission(map, app.data.units, app.data.terrains);
     const lock = lockedBy(app.data, map), clear = clearOf(app.data, map), reward = rewardLines(app.data, rewardFor(app.data, map));
     if (lock) problems.unshift(`还没有解锁：需要先通过「${lock.name}」`);
     const progress = app.data.ordered || clearedCount(app.data) ? `已通过 ${clearedCount(app.data)}/${app.data.maps.length}` : '';
-    const clearText = clear ? `✓ 已通过${clear.times > 1 ? ` ${clear.times} 次` : ''}${clear.turn ? `，最快 ${clear.turn} 回合` : ''}` : '';
+    const clearText = clear ? `✓ 已通过${clear.minor ? '（次要目标）' : ''}${clear.times > 1 ? ` ${clear.times} 次` : ''}${clear.turn ? `，最快 ${clear.turn} 回合` : ''}` : '';
     const rewardText = reward.length ? `${clear ? '再次通过' : '通过'}奖励：${reward.join('、')}` : clear && map.reward ? '通过奖励已领取' : '';
     // 用一个临时战场生成任务说明与增援预告
     const preview = E.createBattle(map, app.data.units, app.data.terrains, app.data.unitTypes);
     // 战争迷雾：开战前只显示我方视野内的敌人
-    const units = preview.fog.enabled ? preview.units.filter(u => E.visibleTo(preview, 'P', u)).map(u => ({ ...u, badge: u.level })) : all;
+    const units = preview.fog.enabled ? preview.units.filter(u => E.visibleTo(preview, 'P', u)).map(u => ({ ...u, badge: u.level })) : all.map((u, i) => ({ ...u, look: preview.units[i].look }));
     const marks = fogMarks(preview);
     for (const w of map.reinforcements || []) (marks.get(`${w.x},${w.y}`) || marks.set(`${w.x},${w.y}`, []).get(`${w.x},${w.y}`)).push('m-spawn');
+    zoneMarks(preview, (x, y, cls) => { const k = `${x},${y}`; marks.set(k, [...(marks.get(k) || []), cls]); });
 
     if (s.ui.layout === 'compact') {
         add(root,
@@ -140,7 +141,7 @@ function renderSetup(app, root) {
 export function startBattle(app, map) {
     if (ST.boundProfile()?.id !== app.data.id) return toast('warning', '请先使用当前聊天绑定的资料卡。');
     const s = app.settings;
-    const problems = E.validateMission(map, app.data.units);
+    const problems = E.validateMission(map, app.data.units, app.data.terrains);
     if (problems.length) return toast('warning', problems.join('；'));
     const b = E.createBattle(map, app.data.units, app.data.terrains, app.data.unitTypes);
     b.airRule = app.data.rules.airTarget === 'antiAir';
@@ -216,6 +217,17 @@ function visibleFoeIds(b) {
     return new Set(E.alive(b).filter(u => E.team(u) === 'E' && E.visibleTo(b, 'P', u)).map(u => u.uid));
 }
 
+/** 目标区域与潜入战的警戒范围；占领战用颜色区分据点现在由谁控制（迷雾中的敌人不透露） */
+function zoneMarks(b, add) {
+    for (const [x, y, cls] of E.watchMarks(b, u => E.visibleTo(b, 'P', u))) add(x, y, cls);
+    if (!b.zone || !E.ZONE_MISSIONS.has(E.missionOf(b).type)) return;
+    if (E.missionOf(b).type !== 'capture') { for (const p of b.zone) add(p.x, p.y, 'm-zone'); return; }
+    for (const { tiles, units } of E.pointStates(b)) {
+        const seen = units.filter(u => E.visibleTo(b, 'P', u)), ours = seen.some(u => u.side !== 'enemy'), foes = seen.some(u => u.side === 'enemy');
+        for (const p of tiles) { add(p.x, p.y, 'm-zone'); if (ours !== foes) add(p.x, p.y, ours ? 'm-zone-ours' : 'm-zone-foe'); }
+    }
+}
+
 function computeMarks(b, ui, item = null) {
     const marks = fogMarks(b, ui);
     const add = (x, y, cls) => {
@@ -223,6 +235,7 @@ function computeMarks(b, ui, item = null) {
         if (!marks.has(k)) marks.set(k, []);
         marks.get(k).push(cls);
     };
+    zoneMarks(b, add);
     // 增援出现点：本回合结束时就会出现的用更醒目的样式
     for (const w of b.reinforcements || []) {
         const t = E.nextWaveTurn(b, w);
@@ -331,6 +344,11 @@ function settleGrowth(app, b, events) {
     } };
 }
 
+/** 提示任务已经转入次要目标 */
+function notifyShift(events) {
+    for (const e of events) if (e?.type === 'shift') toast('warning', formatEvent(e));
+}
+
 function afterAction(app, b, events, before) {
     for (const ev of events) if (ev) b.pending.push(ev);
     const results = E.commit(b, null);
@@ -346,6 +364,7 @@ function afterAction(app, b, events, before) {
     const notify = () => {
         if (ST.getBattle() !== b || b.paused) return;
         growth.notify();
+        notifyShift(completed);
         if (b.result) toast(b.result === 'victory' ? 'success' : 'error', b.result === 'victory' ? '战斗胜利！' : '战斗失败……');
         else if (!E.alive(b).some(u => u.side === 'player' && !u.acted)) toast('info', '我方单位均已行动，可以结束回合。');
         // 在我方回合分出胜负后不会再有「结束回合」，这里直接描写；选了「生成描写」时由调用方发送
@@ -1713,6 +1732,7 @@ async function endTurn(app, b, quiet = false) {
     app.render();
     if (ST.getBattle() !== b || b.paused) return;
     growth.notify();
+    notifyShift(events);
     if (b.result) toast(b.result === 'victory' ? 'success' : 'error', b.result === 'victory' ? '战斗胜利！' : '战斗失败……');
     if (narratedActors.size) {
         // 上一段还没写完时先等一下，不丢掉这次描写

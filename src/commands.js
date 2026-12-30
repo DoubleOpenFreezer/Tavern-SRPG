@@ -1,7 +1,7 @@
 // 战场指令：剧情同步时，插件 LLM 从剧情中读出的战场变化（damage E1 250 落石 …）
 // 解析 → 校验 → 应用。全部是纯逻辑，不依赖 SillyTavern。
 import {
-    EFFECTS, alive, getUnit, loseHp, grantTempHp, terrainAt, enterCost, unitAt, inBounds, effectLabel, makeBattleUnit, checkResult,
+    EFFECTS, alive, getUnit, loseHp, grantTempHp, terrainAt, enterCost, unitAt, inBounds, effectLabel, makeBattleUnit, checkResult, setResult,
 } from './engine.js';
 import { unitLabels, unitAliases } from './context.js';
 import { atLevel, mapLevel } from './growth.js';
@@ -209,14 +209,11 @@ export function applyCommand(b, c, opt) {
     }
 }
 
-/** 自动胜负判定（例如指令让最后一个敌人撤退） */
+/** 自动胜负判定（例如指令让最后一个敌人撤退），返回产生的事件 */
 export function settle(b) {
-    if (b.result) return null;
-    const r = checkResult(b);
-    if (!r) return null;
-    b.result = r.result;
-    b.resultReason = r.reason;
-    return { type: 'result', turn: b.turn, result: r.result, reason: r.reason };
+    const events = [];
+    setResult(b, checkResult(b), events);
+    return events;
 }
 
 /**

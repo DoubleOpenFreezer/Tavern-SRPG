@@ -1,6 +1,6 @@
 // DOM 小工具 + 棋盘渲染
 import { analyzeImage, autoFrame, DEFAULT_FACE } from '../portraits.js';
-import { tempHp, terrainEffectSummary } from '../engine.js';
+import { createBattle, usesZone, watchMarks, tempHp, terrainEffectSummary } from '../engine.js';
 import { TILES, isTile, tileFrame, tileUrl, tileBlends, edgeUrl } from '../tiles.js';
 
 /**
@@ -234,6 +234,17 @@ export const terrainSwatch = t => paintTerrain(h('span.tsrpg-swatch'), t, 0, 0, 
  * @param {string} [o.selected] 选中单位 uid
  * @param {Map<string,number>} [o.preview] 预计 HP（uid -> 结算后 HP），在棋子血条上闪烁显示损失
  */
+/** 开战前的地图标记：增援点、目标区域、潜入战的警戒范围；looks 是各个放置单位的朝向 */
+export function previewMarks(map, units, terrains) {
+    const marks = new Map(), add = (x, y, cls) => marks.set(`${x},${y}`, [...(marks.get(`${x},${y}`) || []), cls]);
+    for (const w of map.reinforcements || []) add(w.x, w.y, 'm-spawn');
+    if (usesZone(map.mission)) for (const p of map.zone || []) add(p.x, p.y, 'm-zone');
+    if (map.mission?.type !== 'stealth') return { marks, looks: [] };
+    const b = createBattle(map, units, terrains);
+    watchMarks(b).forEach(m => add(...m));
+    return { marks, looks: b.units.map(u => u.look) };
+}
+
 export function renderBoard(o) {
     const grid = h(`div.tsrpg-board${tilesOn ? '.pixel' : ''}`, {
         style: { gridTemplateColumns: `repeat(${o.w}, ${o.cell}px)`, gridAutoRows: `${o.cell}px`, '--cell': `${o.cell}px` },
@@ -328,6 +339,7 @@ export function renderToken(u, selected = false, fx = {}) {
     if (u.kind === 'object' || u.object) el.classList.add('object');
     if (u.ghost) el.classList.add('ghost');
     if (u.keyTarget) el.append(h('span.tsrpg-key', { title: '关键目标' }, '★'));
+    if (u.look) el.append(h(`span.tsrpg-look.${u.look}`, { title: '朝向：只看得见面前 3 格宽的范围' }));
     if (u.badge) el.append(h('span.tsrpg-lv', { title: `等级 ${u.badge}` }, String(u.badge)));
     const st = u.statuses || [];
     if (st.length) {

@@ -1,6 +1,7 @@
 // 调整玩法体验（纯逻辑）：让 AI 修改已有的战斗规则、单位和地图；提示词、校验、预览、应用与撤销
 import { defaultRules } from './defaults.js';
-import { validateMission, MISSION_NAMES, TOUGH_MODES, AIR_RULES } from './engine.js';
+import { setZone, zoneFromRects, zoneText } from './zone.js';
+import { validateMission, MISSION_NAMES, usesZone, TOUGH_MODES, AIR_RULES } from './engine.js';
 import { SCHEMA, designRules, existingContent, placer, waveFrom, missionFrom, levelsFrom, arr, str, bool, num } from './designer.js';
 import { unitSheet, normalizeGrowth, applyGrowth, revertGrowth, GROWTH_SCHEMA } from './story.js';
 import { designFromProfile } from './creator.js';
@@ -28,7 +29,8 @@ const TUNE_SCHEMA = `{
   "units": ${GROWTH_SCHEMA.replace(/\n/g, '\n  ')},
   "maps": [{
     "map": "要修改的已有地图名", "reason": "为什么这样改",
-    "mission": { "type": "annihilate|defend|assault", "turns": 0, "lossLimit": 1 },
+    "mission": { "type": "annihilate|defend|assault|escape|escort|capture|chase|stealth", "turns": 0, "lossLimit": 1, "need": 1, "hold": 2, "fallback": { 次要目标，格式同下方 maps[].mission.fallback；写 null 取消，不改就省略 } },
+    "zone": [ 完整的目标区域，会取代原来的；格式同下方 maps[].zone；不改就省略 ],
     "fog": { "enabled": false, "ai": true },
     "levels": { "enemy": 0, "ally": 0 },
     "reinforcements": [ 完整的增援列表，会取代原来的；格式同下方 maps[].reinforcements；不改就省略 ],
@@ -103,6 +105,10 @@ function mapUpdate(r, map, profile, design, warnings) {
     const nameOf = id => units.find(u => u.id === id)?.name || '？';
     const at = p => `${nameOf(p.unitId)}(${p.x + 1},${p.y + 1})`;
     if (r.mission && typeof r.mission === 'object') after.mission = missionFrom({ ...map.mission, ...r.mission });
+    if (Array.isArray(r.zone) && usesZone(after.mission)) {
+        setZone(after, zoneFromRects(r.zone, map.w, map.h));
+        if (zoneText(after.zone) !== zoneText(map.zone)) lines.push(`目标区域：${zoneText(after.zone) || '取消'}`);
+    }
     if (r.fog != null) after.fog = { enabled: bool(r.fog?.enabled ?? (typeof r.fog === 'object' ? map.fog?.enabled : r.fog), !!map.fog?.enabled), ai: bool(r.fog?.ai, map.fog?.ai !== false) };
     if (r.levels && typeof r.levels === 'object') {
         const next = levelsFrom({ ...map.levels, ...r.levels });
@@ -127,7 +133,8 @@ function mapUpdate(r, map, profile, design, warnings) {
         if (waveKey(after.reinforcements) === waveKey(map.reinforcements)) after.reinforcements = structuredClone(map.reinforcements || []);
         else lines.push(`增援：${after.reinforcements.map(w => `第 ${w.startTurn} 回合 ${nameOf(w.unitId)}×${w.count}${w.every ? `，每 ${w.every} 回合${w.times ? `，共 ${w.times} 次` : ''}` : ''}`).join('；') || '取消'}`);
     }
-    const mission = m => `${MISSION_NAMES[m?.type] || MISSION_NAMES.annihilate}${Number(m?.turns) ? ` ${m.turns} 回合` : ''}${m?.type === 'defend' && Number(m.lossLimit) > 1 ? `，失守 ${m.lossLimit} 个算失败` : ''}`;
+    const goal = m => `${MISSION_NAMES[m?.type] || MISSION_NAMES.annihilate}${Number(m?.turns) ? ` ${m.turns} 回合` : ''}${['defend', 'escort', 'chase'].includes(m?.type) && Number(m.lossLimit) > 1 ? `，${{ defend: '失守', escort: '倒下', chase: '逃脱' }[m.type]} ${m.lossLimit} 个算失败` : ''}${['escape', 'stealth'].includes(m?.type) ? `，${(m.need ?? 1) ? `${m.need ?? 1} 人` : '全员'}抵达` : ''}${m?.type === 'capture' ? `，控制 ${m.hold ?? 2} 回合` : ''}`;
+    const mission = m => `${goal(m)}${m?.fallback ? `；失败后转入${goal(m.fallback)}${m.fallback.noReward ? '（不发奖励）' : ''}` : ''}`;
     if (mission(after.mission) !== mission(map.mission)) lines.unshift(`任务：${mission(map.mission)} → ${mission(after.mission)}`);
     else after.mission = structuredClone(map.mission);
     if (!!after.fog?.enabled !== !!map.fog?.enabled) lines.push(`战争迷雾：${after.fog.enabled ? '开启' : '关闭'}`);
@@ -135,8 +142,8 @@ function mapUpdate(r, map, profile, design, warnings) {
     const lv = (m, k) => m.levels?.[k] ? `Lv.${m.levels[k]}` : '资料卡数值';
     for (const [k, label] of [['enemy', '敌人'], ['ally', '友军']]) if (lv(map, k) !== lv(after, k)) lines.push(`${label}等级：${lv(map, k)} → ${lv(after, k)}`);
     if (!lines.length) return null;
-    const old = new Set(validateMission(map, units));
-    const broken = validateMission(after, units).filter(p => !old.has(p));
+    const old = new Set(validateMission(map, units, profile.terrains));
+    const broken = validateMission(after, units, profile.terrains).filter(p => !old.has(p));
     if (broken.length) { warnings.push(`${label}的修改会让地图无法正常开战，已忽略：${broken.join('；')}`); return null; }
     return { id: `map:${map.id}`, mapId: map.id, name: map.name, reason: str(r.reason), lines, after, before: JSON.stringify(map) };
 }
@@ -203,10 +210,11 @@ export function applyTune(profile, t, chosen) {
     Object.assign(undo, { units: res.before, newIds: res.newIds });
     for (const m of maps) {
         const now = profile.maps.find(x => x.id === m.mapId);
-        const { mission, fog, placements, reinforcements, levels } = now;
-        undo.maps.push({ id: now.id, old: structuredClone({ mission, fog, placements, reinforcements, levels }) });
-        for (const k of ['mission', 'fog', 'placements', 'reinforcements', 'levels']) now[k] = structuredClone(m.after[k]);
+        const { mission, fog, placements, reinforcements, levels, zone } = now;
+        undo.maps.push({ id: now.id, old: structuredClone({ mission, fog, placements, reinforcements, levels, zone }) });
+        for (const k of ['mission', 'fog', 'placements', 'reinforcements', 'levels', 'zone']) now[k] = structuredClone(m.after[k]);
         if (!now.levels) delete now.levels;
+        if (!now.zone) delete now.zone;
         lines.push(`${m.name}：${m.lines.join('、')}`);
     }
     return { lines, ids: [...take], undo };
@@ -215,7 +223,7 @@ export function applyTune(profile, t, chosen) {
 /** 撤销一次调整；角色之后获得的等级和经验保留 */
 export function revertTune(profile, undo) {
     Object.assign(profile.rules, undo.rules);
-    for (const { id, old } of undo.maps) { const m = profile.maps.find(x => x.id === id); if (m) { Object.assign(m, structuredClone(old)); if (!m.levels) delete m.levels; } }
+    for (const { id, old } of undo.maps) { const m = profile.maps.find(x => x.id === id); if (m) { Object.assign(m, structuredClone(old)); if (!m.levels) delete m.levels; if (!m.zone) delete m.zone; } }
     revertGrowth(profile, undo.units, undo.newIds);
     for (const old of undo.units) {
         const u = profile.units.find(x => x.id === old.id);

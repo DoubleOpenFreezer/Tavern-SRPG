@@ -51,8 +51,7 @@ export function applyCommands(app, b, cmds, mesId) {
             errors.push(`${c.raw}：${err.message || err}`);
         }
     }
-    const r = settle(b);
-    if (r) events.push(r);
+    events.push(...settle(b));
     events.push(...awardGrowth(b, events, app.data.units), ...rollDrops(b, battleItems(app.settings, b, app.data)));
     b.log.push(...events.map(formatEvent).filter(Boolean));
     const st = llmState(b);
@@ -128,6 +127,7 @@ async function askCommander(app, b, side, group) {
     const story = ST.recentChat(6, null, 4000);
     const context = [app.battleContext(), story ? `## 最近的剧情\n${story}` : ''].filter(Boolean).join('\n\n');
     const { prompt, options } = buildCommanderPrompt(b, side, group, app.data.rules, { limit: s.llm.options, context, intent: s.llm.intent });
+    if (!options.size) return { picks: new Map(), options }; // 例如潜入战还没被发现：没有可选行动
     app.bs.busy = `${E.SIDE_NAMES[side]}指挥官（LLM）正在思考……`;
     app.render();
     try {

@@ -102,7 +102,7 @@ test('还原：资料卡 → 设计 → 资料卡，内容不变', () => {
     assert.deepEqual(strip(again.profile).maps[0].placements, a.maps[0].placements);
     const sample = buildFromDesign(designFromProfile(normalizeProfile(sampleProfile())));
     assert.deepEqual(sample.errors, []);
-    assert.equal(sample.profile.maps.length, 4);
+    assert.equal(sample.profile.maps.length, 6);
 });
 
 test('角色卡 PNG：同时更新 chara 与 ccv3，图片和其他数据块原样保留', () => {

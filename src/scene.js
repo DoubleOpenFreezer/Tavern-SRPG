@@ -1,6 +1,6 @@
 // 场景式描写：从一批战斗事件里挑出重点、合并琐碎经过，并判断现在是不是值得描写的时机
-import { missionOf, enemyKeyTargets, guardTargets, alive, visibleTo, fogOn, SIDE_NAMES, ref } from './engine.js';
-import { formatEvent, missionText, shouldNarrate, who } from './narrator.js';
+import { MISSION_NAMES, missionOf, enemyKeyTargets, guardTargets, alive, visibleTo, fogOn, SIDE_NAMES, ref } from './engine.js';
+import { formatEvent, missionText, missionBrief, shouldNarrate, who } from './narrator.js';
 import { specialWord } from './gauges.js';
 
 export const LENGTHS = {
@@ -133,7 +133,7 @@ export function sceneText(b, e) {
 function sceneBody(b, e) {
     const A = e.actor?.name ? who(e.actor) : '';
     switch (e.type) {
-        case 'phase': case 'wait': case 'statusEnd': case 'terrainHeal': case 'mission': return '';
+        case 'phase': case 'wait': case 'look': case 'statusEnd': case 'terrainHeal': case 'mission': return '';
         case 'attack': return sceneAttack(b, e);
         case 'skill': return sceneSkill(b, e);
         case 'item': return sceneItem(b, e);
@@ -153,6 +153,9 @@ function sceneBody(b, e) {
         case 'dot': return e.effect === 'poison' ? `${A}受毒素侵蚀，${hurt(b, e.actor, { ...e, killed: e.hpAfter <= 0 })}` : '';
         case 'stunned': return `${A}眩晕，动弹不得`;
         case 'reinforce': return e.units.length ? `${SIDE_NAMES[e.side]}增援从${e.terrain}赶到：${e.units.map(who).join('、')}` : `${SIDE_NAMES[e.side]}的增援被堵在${e.terrain}外，没能赶到`;
+        case 'shift': return `${e.reason}，${MISSION_NAMES[e.from]}失败；局势急转，现在的目标是${missionBrief({ type: e.to })}`;
+        case 'escape': return `${A}冲出战场，逃脱了`;
+        case 'hold': return `我方守住了${e.points > 1 ? '全部' : ''}据点`;
         case 'result': return e.result === 'victory' ? `战斗结束，我方胜利（${e.reason || '所有敌人都被击败'}）` : `战斗结束，我方战败${e.reason ? `（${e.reason}）` : ''}`;
         default: return formatEvent(e);
     }
@@ -184,6 +187,8 @@ function hits(e) {
 /** 重要程度：3 以上是转折（值得立刻描写），2 是看点，1 是普通交锋，0 是走位等琐事 */
 export function eventWeight(b, e) {
     if (e.type === 'result') return 5;
+    if (e.type === 'escape' || e.type === 'shift') return 4;
+    if (e.type === 'hold') return 1;
     if (e.type === 'reinforce') return e.units.length ? 3 : 1;
     if (e.type === 'move' && e.ambush) return 3;
     let w = e.type === 'attack' ? (e.coveredFor ? 2 : 1)
@@ -268,7 +273,7 @@ function pickEvents(b, events, n, { force, background } = {}) {
     if (forced.length) return new Set(forced);
     const hero = heroView(b, events, n);
     const ranked = events
-        .filter(e => !e.fog && (!hero || hero.has(e) || e.type === 'result') && !background?.(e) && shouldNarrate(e, n))
+        .filter(e => !e.fog && (!hero || hero.has(e) || ['result', 'shift'].includes(e.type)) && !background?.(e) && shouldNarrate(e, n))
         .map((e, i) => ({ e, i, w: eventWeight(b, e) }))
         .filter(x => x.w > 0)
         .sort((a, c) => c.w - a.w || c.i - a.i); // 同样重要时取较晚发生的，离当前局势更近
@@ -289,7 +294,7 @@ function pickEvents(b, events, n, { force, background } = {}) {
 
 /** 只有走位、待命和回合切换：没有值得描写的内容 */
 export function onlyMoves(events) {
-    return events.every(e => ['phase', 'mission', 'wait', 'fogActivity'].includes(e.type)
+    return events.every(e => ['phase', 'mission', 'wait', 'fogActivity', 'hold', 'look'].includes(e.type)
         || (e.type === 'move' && !e.ambush && !e.terrainDamage && !e.terrainEffect));
 }
 

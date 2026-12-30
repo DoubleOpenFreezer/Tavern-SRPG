@@ -26,7 +26,7 @@ export function makeUnit(over = {}) {
         id: uid('unit'),
         name: '新单位',
         kind: 'unit', // unit: 角色 ; object: 建筑物 / 目标物（不会行动）
-        keyTarget: false, // 关键目标：守城战中需要保护，进攻战中需要破坏
+        keyTarget: false, // 关键目标：守城、护送中需要保护，进攻、追击中需要击败，突围中必须抵达
         side: 'player',
         icon: '',
         color: '',
@@ -91,7 +91,7 @@ export function makeMap(over = {}) {
         tiles: new Array(w * h).fill('plain'),
         desc: '',
         placements: [],
-        mission: { type: 'annihilate', turns: 0 }, // annihilate 歼灭 / defend 守城 / assault 进攻；turns 见设置说明
+        mission: { type: 'annihilate', turns: 0 }, // annihilate 歼灭 / defend 守城 / assault 进攻 / escape 突围 / escort 护送 / capture 占领 / chase 追击；后四种另有 zone（见 zone.js）
         fog: { enabled: false, ai: true }, // 战争迷雾；ai：敌方 AI 也只知道视野内的单位
         reinforcements: [],
         ...over,
@@ -230,7 +230,46 @@ function sampleData() {
             { unitId: archer.id, x: 10, y: 1 },
         ] });
 
-    return { units: [knight, mage, scout, goblin, archer, gate, crystal], maps: [map, defend, assault, fogMap] };
+    // 突围战示例：身后追兵不断，至少两人冲到东边的谷口就能脱身
+    const ew = 14, eh = 7;
+    const etiles = new Array(ew * eh).fill('plain');
+    const eset = (x, y, t) => { etiles[y * ew + x] = t; };
+    for (let x = 0; x < ew; x++) { eset(x, 0, 'mountain'); eset(x, eh - 1, 'mountain'); }
+    [[4, 1], [4, 2], [8, 4], [8, 5], [12, 1], [12, 5]].forEach(([x, y]) => eset(x, y, 'mountain'));
+    [[3, 4], [6, 2], [6, 3], [10, 3], [10, 4]].forEach(([x, y]) => eset(x, y, 'forest'));
+    const escape = makeMap({ id: 'map_sample_escape', name: '冲出峡谷', w: ew, h: eh, tiles: etiles,
+        desc: '小队在峡谷中遭到围堵，追兵正从西边不断涌来。只要冲到东边的谷口就能脱身，不必恋战。',
+        mission: { type: 'escape', turns: 8, need: 2 },
+        zone: [2, 3, 4].map(y => ({ x: 13, y })),
+        placements: [
+            { unitId: knight.id, x: 2, y: 3 },
+            { unitId: mage.id, x: 1, y: 2 },
+            { unitId: scout.id, x: 1, y: 4 },
+            { unitId: goblin.id, x: 7, y: 3 },
+            { unitId: goblin.id, x: 9, y: 2 },
+            { unitId: archer.id, x: 11, y: 3 },
+        ],
+        reinforcements: [makeWave({ id: 'wave_sample_esc', unitId: goblin.id, x: 0, y: 3, count: 1, startTurn: 2, every: 2, times: 3 })] });
+
+    // 潜入战示例：避开巡逻的守卫摸进营地；被发现就转为歼灭战
+    const sw = 13, sh = 8;
+    const stiles = new Array(sw * sh).fill('plain');
+    const sset = (x, y, t) => { stiles[y * sw + x] = t; };
+    [[6, 0], [6, 3], [6, 4], [6, 7], [9, 0], [9, 1]].forEach(([x, y]) => sset(x, y, 'wall'));
+    [[2, 2], [2, 5], [5, 2], [5, 5], [7, 2], [7, 5], [10, 6]].forEach(([x, y]) => sset(x, y, 'forest'));
+    const stealth = makeMap({ id: 'map_sample_stealth', name: '潜入营地', w: sw, h: sh, tiles: stiles,
+        desc: '哥布林的营地里只有几名守卫在来回巡逻。趁夜色摸进东北角的仓库，尽量不要惊动他们。',
+        mission: { type: 'stealth', turns: 0, need: 2, fallback: { type: 'annihilate', turns: 0 } },
+        zone: [{ x: 11, y: 0 }, { x: 12, y: 0 }, { x: 11, y: 1 }, { x: 12, y: 1 }],
+        placements: [
+            { unitId: scout.id, x: 0, y: 3 },
+            { unitId: mage.id, x: 0, y: 4 },
+            { unitId: goblin.id, x: 4, y: 1, look: 'down', patrol: 'walk', leg: 5 },
+            { unitId: goblin.id, x: 8, y: 6, look: 'up', patrol: 'walk', leg: 4 },
+            { unitId: archer.id, x: 11, y: 5, look: 'left', patrol: 'turn' },
+        ] });
+
+    return { units: [knight, mage, scout, goblin, archer, gate, crystal], maps: [map, defend, assault, fogMap, escape, stealth] };
 }
 
 /** 「逐条描写」的默认开头，也是 v0.31 及更早版本的默认值 */

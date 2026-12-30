@@ -1,12 +1,13 @@
 // 单位 / 地形 / 地图 编辑器
-import { h, clear, toast, button, select, field, numInput, textInput, textArea, checkbox, renderBoard, renderToken, paintTerrain, terrainAt, terrainSwatch, contrast, groupSections } from './dom.js';
+import { previewMarks, h, clear, toast, button, select, field, numInput, textInput, textArea, checkbox, renderBoard, renderToken, paintTerrain, terrainAt, terrainSwatch, contrast, groupSections } from './dom.js';
 import { makeUnit, makeTrait, makeSkill, makeMap, makeWave, makeUnitType, unitTypePreset, uid } from '../defaults.js';
-import { actionsOf, MAX_ACTIONS, MISSION_NAMES, EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, traitSummary, normalizeSkill, matchup, matchupLabel, isNeutralMatchup, battleUnitTypes, blocksSight, DEFAULT_VISION } from '../engine.js';
+import { actionsOf, MAX_ACTIONS, MISSION_NAMES, ZONE_MISSIONS, LOOKS, LOOK_NAMES, usesZone, guardSettings, EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, traitSummary, normalizeSkill, matchup, matchupLabel, isNeutralMatchup, battleUnitTypes, blocksSight, DEFAULT_VISION } from '../engine.js';
 import { GROWTH_STATS, GROWTH_FOCUS, XP_TRIGGERS, growthConfig, canJoinSquad, inSquad, isGrowing, gainsPerLevel, projectStats, xpToNext, resetGrowth, gainText, canSetLevel, boostText, removeBoosts, cleanLevel, levelConfig, levelBonus, mapLevel } from '../growth.js';
 import { TILES, TILE_REGIONS, addRegionTerrains } from '../tiles.js';
 import { gaugesFor } from '../gauges.js';
 import { portraitSection } from './portrait-editor.js';
 import { stageLabel, stageNo, lockedBy, clearOf, clearedCount, markCleared, resetCleared, setReward, rewardLines } from '../campaign.js';
+import { zoneParts, setZone } from '../zone.js';
 import * as ST from '../st.js';
 
 const SIDES = [['player', '我方'], ['ally', '友军'], ['enemy', '敌方']];
@@ -103,8 +104,8 @@ function unitForm(app, u) {
             checkbox('编入小队', !!u.squad, set('squad', true), '小队成员才是属于玩家的角色；其他友军和可操作角色只是临时参战'),
             h('small.tsrpg-muted', '小队成员是属于玩家的角色，只有他们能成长；其他我方 / 友军角色照常参战，但不获得经验')) : null,
         h('div.tsrpg-row',
-            checkbox('★ 关键目标', u.keyTarget, set('keyTarget', true), '守城战：我方/友军的关键目标是敌人进攻的对象，被摧毁即失败；进攻战：敌方的关键目标全部被摧毁即胜利'),
-            h('small.tsrpg-muted', u.side === 'enemy' ? '敌方关键目标：进攻战中需要破坏它' : '我方关键目标：守城战中敌人会直奔它，被摧毁即失败'),
+            checkbox('★ 关键目标', u.keyTarget, set('keyTarget', true), '守城战、护送战：我方/友军的关键目标需要保护；突围战：必须抵达目标区域；追击战：敌方的关键目标会逃跑，要在逃脱前击败；进攻战：敌方的关键目标全部被摧毁即胜利'),
+            h('small.tsrpg-muted', u.side === 'enemy' ? '敌方关键目标：进攻战中需要破坏它，追击战中他会逃跑' : '我方关键目标：守城战、护送战中敌人会直奔它，倒下即失败；突围战中必须抵达'),
         ),
         portraitSection(app, u),
         h('div.tsrpg-section-title', h('i.fa-solid.fa-chart-simple'), ' ', '基础数值'),
@@ -652,8 +653,9 @@ function terrainForm(app, t) {
 // ================================================================ 地图
 
 let painting = false;
+let afterPaint = null; // 松开鼠标后要做的事（目标区域画完后刷新下方的格数）
 let lastPaint = null;
-window.addEventListener('mouseup', () => { painting = false; lastPaint = null; });
+window.addEventListener('mouseup', () => { painting = false; lastPaint = null; const done = afterPaint; afterPaint = null; done?.(); });
 
 export function renderMapsTab(app, root) {
     clear(root);
@@ -680,22 +682,37 @@ function resizeMap(m, w, h2, fill) {
     m.tiles = tiles; m.w = w; m.h = h2;
     m.placements = m.placements.filter(p => p.x < w && p.y < h2);
     m.reinforcements = (m.reinforcements || []).filter(r => r.x < w && r.y < h2);
+    if (m.zone) setZone(m, m.zone);
 }
 
 const TURNS_LABEL = {
     annihilate: ['回合限制', '0＝不限；超过回合数仍未歼灭敌人即失败'],
     defend: ['坚守回合数', '坚守到该回合结束即胜利；0＝必须击退所有敌人'],
     assault: ['回合限制', '0＝不限；超过回合数仍未摧毁关键目标即失败'],
+    escape: ['回合限制', '0＝不限；超过回合数仍未抵达即失败'],
+    stealth: ['回合限制', '0＝不限；超过回合数仍未抵达即失败'],
+    escort: ['回合限制', '0＝不限；超过回合数仍未送到即失败'],
+    capture: ['回合限制', '0＝不限；超过回合数仍未占满即失败'],
+    chase: ['回合限制', '0＝不限；超过回合数仍未击败目标即失败'],
 };
 const MISSION_HELP = {
     annihilate: '击败所有敌人（包括后续增援）。敌人会寻找最近的角色攻击。',
     defend: '放置我方/友军的「★ 关键目标」（如城门、平民）。敌人会朝它们前进并攻击，只在被挡住时攻击挡路的角色。被摧毁的数量达到下方设置即失败。',
     assault: '放置至少一个敌方「★ 关键目标」（如水晶、旗帜），全部摧毁即胜利。可配合增援让敌人源源不断。',
+    escape: '我方角色停在目标区域里（行动结束后）算抵达，人数够了就胜利，不必击败所有敌人。勾选了「★ 关键目标」的我方角色必须抵达，倒下即失败。可配合增援制造追兵。',
+    stealth: '不被发现地让我方角色停进目标区域。被发现之前，敌人不会攻击，只按固定规律巡逻，并且只看得见面前 3 格宽、深度等于「视野」的矩形；墙会挡住视线，树丛等隐蔽地形只在近处被看见。我方行动结束时站在警戒范围里，或攻击敌人却没有击倒，就算被发现。',
+    escort: '放置一名我方/友军的「★ 关键目标」角色，全部送到目标区域即胜利。友军会自己前进，敌人会优先攻击他们；AI 行为设为「逃跑」或「远程游击」时会先躲开危险，前面安全了才走，其他行为会直接往前走。',
+    capture: '每回合结束时，全部据点里都有我方或友军、并且没有敌人，就累计一回合，中断后不清零。相连的格子算一处，画成分开的几块就是多处据点。敌人也会分人来抢。',
+    chase: '放置一名敌方的「★ 关键目标」角色，他会朝目标区域逃跑，进入就算逃脱。全部击败即胜利，其他敌人不必理会。站在他的路上可以挡住去路。',
 };
 
-function guardCount(app, m) {
+const ZONE_HELP = '在地图上方选「目标区域」工具，点击或拖动画出格子，再点一次取消。';
+const LOSS_LABEL = { defend: '被摧毁几个算失败', escort: '倒下几人算失败', chase: '逃脱几人算失败' };
+
+function guardCount(app, m, ms) {
+    const chase = ms.type === 'chase';
     const defs = new Map(app.data.units.map(u => [u.id, u]));
-    return (m.placements || []).filter(p => { const d = defs.get(p.unitId); return d && d.side !== 'enemy' && d.keyTarget; }).length;
+    return (m.placements || []).filter(p => { const d = defs.get(p.unitId); return d && (d.side === 'enemy') === chase && d.keyTarget; }).length;
 }
 
 function fogEditor(app, m) {
@@ -747,21 +764,81 @@ function levelsEditor(app, m) {
             }))) : null];
 }
 
+/** 任务的目标与数值；主要任务和次要目标共用 */
+function goalFields(app, m, ms, types, pickType, main = true) {
+    const [label, hint] = TURNS_LABEL[ms.type] || TURNS_LABEL.annihilate;
+    return h('div.tsrpg-grid3',
+            field(main ? '任务类型' : '失败后转入', select(types, ms.type, pickType)),
+            field(label, numInput(ms.turns, v => { ms.turns = Math.max(0, v); app.save(); }, { min: 0 }), main ? hint : `从转入时算起。${hint}`),
+            ['escape', 'stealth'].includes(ms.type) ? field('需要抵达的人数', numInput(ms.need ?? 1, v => { ms.need = Math.max(0, Math.floor(v) || 0); app.save(); app.render(); }, { min: 0 }), '0＝所有还活着的我方角色') : null,
+            ms.type === 'capture' ? field('需要控制几回合', numInput(ms.hold ?? 2, v => { ms.hold = Math.max(1, Math.floor(v) || 1); app.save(); app.render(); }, { min: 1 }), '累计计算，中断后不清零') : null,
+            LOSS_LABEL[ms.type] ? field(LOSS_LABEL[ms.type], numInput(Math.max(1, Number(ms.lossLimit) || 1), v => { ms.lossLimit = Math.max(1, Math.floor(v) || 1); app.save(); }, { min: 1 }),
+                `1＝任意一个就失败；大于等于关键目标数量时，全部才算失败。当前地图有 ${guardCount(app, m, ms)} 个${ms.type === 'chase' ? '敌方' : '我方/友军'}关键目标`) : null,
+        );
+}
+
+/** 主要任务失败后转入的次要目标 */
+function fallbackEditor(app, m) {
+    const ms = m.mission, f = ms.fallback, save = () => { app.save(); app.render(); };
+    const types = Object.entries(MISSION_NAMES).filter(([k]) => k !== ms.type && k !== 'stealth');
+    const pickType = v => {
+        if (v) ms.fallback = { type: v, turns: Number(f?.turns) || 0, ...(f?.noReward ? { noReward: true } : {}) }; else delete ms.fallback;
+        if (ZONE_MISSIONS.has(v) && !m.zone) app.ed.tool = 'zone';
+        save();
+    };
+    return [
+        h('div.tsrpg-section-title', h('i.fa-solid.fa-code-branch'), ' 次要目标'),
+        h('div.tsrpg-muted', '主要任务失败时不判负，而是转入这里的目标，完成了仍算胜利。我方全灭时照常战败。'),
+        f ? goalFields(app, m, f, [['', '不设置'], ...types], pickType, false)
+            : h('div.tsrpg-grid3', field('失败后转入', select([['', '不设置（直接战败）'], ...types], '', pickType))),
+        f ? h('div.tsrpg-muted', MISSION_HELP[f.type]) : null,
+        f && m.reward ? checkbox('靠次要目标获胜时不发放通过奖励', f.noReward, on => { if (on) f.noReward = true; else delete f.noReward; save(); }, '仍会标记为已通过；之后完成主要任务可以再领取') : null];
+}
+
+const PATROLS = [['still', '原地不动'], ['turn', '每回合顺时针转身'], ['walk', '来回巡逻']];
+
+/** 潜入战：每个敌人的朝向与巡逻规律 */
+function guardEditor(app, m) {
+    if (m.mission.type !== 'stealth') return null;
+    const defs = new Map(app.data.units.map(u => [u.id, u]));
+    const placed = m.placements.map(p => ({ p, d: defs.get(p.unitId) })).filter(x => x.d?.side === 'enemy');
+    const change = (p, over) => {
+        const next = guardSettings({ ...p, ...over });
+        for (const k of ['look', 'patrol', 'leg']) delete p[k];
+        Object.assign(p, next); app.save(); app.render();
+    };
+    return [
+        h('div.tsrpg-section-title', h('i.fa-solid.fa-eye'), ' 敌人的朝向与巡逻'),
+        h('div.tsrpg-muted', '红色斜纹是现在的警戒范围，橙色圆点是下一回合的警戒范围，箭头是下一步的去向。巡逻的敌人每回合沿朝向走最多 2 格，走完路线或被挡住时用一回合掉头。增援的敌人面向地图中央，原地不动。'),
+        placed.length ? h('div.tsrpg-levels', placed.map(({ p, d }) => h('div.tsrpg-guard-row', renderToken({ ...d, maxHp: 0 }),
+            h('span', `${d.name} (${p.x + 1},${p.y + 1})`),
+            select([...(p.look ? [] : [['', '自动朝向']]), ...Object.keys(LOOKS).map(k => [k, LOOK_NAMES[k]])], p.look || '', v => change(p, { look: v })),
+            d.kind === 'object' ? null : select(PATROLS, p.patrol || 'still', v => change(p, { patrol: v })),
+            p.patrol === 'walk' ? h('label.tsrpg-muted', { title: '从起点往前走几格后回头，0＝走到被挡住为止' }, '路线 ', numInput(p.leg || 0, v => change(p, { leg: v }), { min: 0, max: 40 }), ' 格') : null)))
+            : h('div.tsrpg-muted', '还没有放置敌人。')];
+}
+
 function missionEditor(app, m) {
     const s = app.settings;
     const ms = m.mission;
-    const [label, hint] = TURNS_LABEL[ms.type] || TURNS_LABEL.annihilate;
+    const pickType = v => {
+        ms.type = v;
+        if (v === 'stealth') ms.fallback ||= { type: 'annihilate', turns: 0 }; // 被发现后默认转入歼灭战
+        if (ms.fallback?.type === v) delete ms.fallback;
+        if (ZONE_MISSIONS.has(v) && !m.zone) app.ed.tool = 'zone';
+        app.save(); app.render();
+    };
     const unitOpts = app.data.units.map(u => [u.id, `${u.name}（${SIDES.find(x => x[0] === u.side)?.[1]}）`]);
     const num = (w, k, min = 0, offset = 0) => numInput((Number(w[k]) || 0) + offset, v => { w[k] = Math.max(min, v - offset); app.save(); app.render(); }, { min: min + offset });
     return [
         h('div.tsrpg-section-title', h('i.fa-solid.fa-bullseye'), ' 任务'),
-        h('div.tsrpg-grid3',
-            field('任务类型', select(Object.entries(MISSION_NAMES), ms.type, v => { ms.type = v; app.save(); app.render(); })),
-            field(label, numInput(ms.turns, v => { ms.turns = Math.max(0, v); app.save(); }, { min: 0 }), hint),
-            ms.type === 'defend' ? field('被摧毁几个算失败', numInput(Math.max(1, Number(ms.lossLimit) || 1), v => { ms.lossLimit = Math.max(1, Math.floor(v) || 1); app.save(); }, { min: 1 }),
-                `1＝任意一个被摧毁即失败；大于等于关键目标数量时，全部被摧毁才失败。当前地图有 ${guardCount(app, m)} 个我方/友军关键目标`) : null,
-        ),
+        goalFields(app, m, ms, Object.entries(MISSION_NAMES), pickType),
         h('div.tsrpg-muted', MISSION_HELP[ms.type]),
+        usesZone(ms) ? h('div.tsrpg-row',
+            h('span', { class: m.zone ? 'tsrpg-muted' : 'tsrpg-warn' }, m.zone ? `目标区域：${m.zone.length} 格${ms.type === 'capture' ? `，${zoneParts(m.zone).length} 处据点` : ''}。` : `还没有目标区域。${ZONE_HELP}`),
+            m.zone ? button('清除目标区域', () => { setZone(m, null); app.save(); app.render(); }, { icon: 'fa-eraser' }) : null) : null,
+        guardEditor(app, m),
+        fallbackEditor(app, m),
         levelsEditor(app, m),
         fogEditor(app, m),
         h('div.tsrpg-section-title', h('i.fa-solid.fa-people-group'), ' 增援', h('div.tsrpg-spacer'),
@@ -806,7 +883,7 @@ function campaignEditor(app, m) {
             h('span.tsrpg-muted', !p.ordered ? '目前可以任意选择地图；开启后按地图列表的顺序逐关解锁。' : no ? `第 ${no} 关${lock ? `，通过「${lock.name}」后解锁` : ''}` : '随时可以挑战')),
         h('div.tsrpg-row',
             checkbox('已通过', clear, on => { markCleared(p, m.id, on); done(); }, '获胜并结束战斗后自动标记；手动勾选不会发放奖励'),
-            clear?.turn ? h('span.tsrpg-muted', `通过 ${clear.times} 次，最快 ${clear.turn} 回合`) : null,
+            clear?.turn ? h('span.tsrpg-muted', `${clear.minor ? '靠次要目标' : ''}通过 ${clear.times} 次，最快 ${clear.turn} 回合`) : null,
             clearedCount(p) ? button('重置全部通过记录', () => { if (!confirm('清除所有地图的通过记录？已经得到的经验和道具不会收回，首次通过奖励可以再次领取。')) return; resetCleared(p); done(); }, { icon: 'fa-rotate-left' }) : null),
         h('div.tsrpg-section-title', h('i.fa-solid.fa-gift'), ' 通过奖励'),
         h('div.tsrpg-muted', m.reward ? `${rewardLines(p, m.reward).join('、') || '（奖励的道具已删除）'}${r.repeat ? '；每次通过都发放' : '；只在首次通过时发放'}` : '还没有奖励。获胜并结束战斗时发放。'),
@@ -829,6 +906,9 @@ function mapForm(app, m) {
     m.mission ||= { type: 'annihilate', turns: 0 };
     m.reinforcements ||= [];
     if (!app.data.terrains.some(t => t.id === ed.brush)) ed.brush = app.data.terrains[0]?.id;
+    const zoned = usesZone(m.mission);
+    if (ed.tool === 'zone' && !zoned) ed.tool = 'paint';
+    let zoneAdd = true; // 目标区域工具：这次拖动是画上还是擦掉
     if (!app.data.units.some(u => u.id === ed.placeUnit)) ed.placeUnit = app.data.units[0]?.id || null;
     const terrains = new Map(app.data.terrains.map(t => [t.id, t]));
     const terr = id => terrains.get(id) || { name: id, color: '#999' };
@@ -850,6 +930,14 @@ function mapForm(app, m) {
             app.save();
             return false;
         }
+        if (ed.tool === 'zone') {
+            const rest = (m.zone || []).filter(p => p.x !== x || p.y !== y);
+            setZone(m, zoneAdd ? [...rest, { x, y }] : rest);
+            afterPaint = () => app.render();
+            cell?.classList[zoneAdd ? 'add' : 'remove']('m-zone');
+            app.save();
+            return false;
+        }
         if (ed.tool === 'spawn') {
             if (ed.placeUnit) m.reinforcements.push(makeWave({ unitId: ed.placeUnit, x, y }));
             app.save();
@@ -860,19 +948,19 @@ function mapForm(app, m) {
         app.save();
         return true;
     };
-    const marks = new Map();
-    for (const w of m.reinforcements) marks.set(`${w.x},${w.y}`, ['m-spawn']);
+    const { marks, looks } = previewMarks(m, app.data.units, app.data.terrains);
 
     const board = renderBoard({
         w: m.w, h: m.h, tiles: m.tiles, terrain: terr, cell: Math.min(48, app.cellFor(m.w, 192)), marks,
-        units: m.placements.filter(p => unitDefs.has(p.unitId)).map(p => ({ ...unitDefs.get(p.unitId), x: p.x, y: p.y, maxHp: 0, badge: mapLevel(m.levels, unitDefs.get(p.unitId), p.level) })),
+        units: m.placements.filter(p => unitDefs.has(p.unitId)).map((p, i) => ({ ...unitDefs.get(p.unitId), x: p.x, y: p.y, maxHp: 0, look: looks[i], badge: mapLevel(m.levels, unitDefs.get(p.unitId), p.level) })),
         onCell: (x, y, e) => {
-            painting = ed.tool === 'paint';
+            painting = ed.tool === 'paint' || ed.tool === 'zone';
+            zoneAdd = !(m.zone || []).some(p => p.x === x && p.y === y);
             lastPaint = [x, y];
             if (apply(x, y, e.target.closest('.tsrpg-cell'))) app.render();
         },
         onHover: (x, y, e) => {
-            if (!painting || ed.tool !== 'paint') return;
+            if (!painting || !['paint', 'zone'].includes(ed.tool)) return;
             // 鼠标移动过快时补齐中间跳过的格子
             const [lx, ly] = lastPaint || [x, y];
             const steps = Math.max(Math.abs(x - lx), Math.abs(y - ly));
@@ -918,6 +1006,7 @@ function mapForm(app, m) {
             toolBtn('place', '放置单位', 'fa-chess-pawn'),
             toolBtn('erase', '移除单位', 'fa-eraser'),
             toolBtn('spawn', '增援点', 'fa-flag'),
+            zoned ? toolBtn('zone', '目标区域', 'fa-location-crosshairs') : null,
             ed.tool === 'paint' ? button('全图填充', () => {
                 if (!confirm(`用「${terr(ed.brush).name}」填满整张地图？`)) return;
                 m.tiles.fill(ed.brush); app.save(); app.render();
@@ -929,7 +1018,7 @@ function mapForm(app, m) {
         ['place', 'spawn'].includes(ed.tool) ? h('div.tsrpg-palette', app.data.units.map(u =>
             h(`div.tsrpg-palette-item${u.id === ed.placeUnit ? '.active' : ''}`, { onclick: () => { ed.placeUnit = u.id; app.render(); } },
                 renderToken({ ...u, maxHp: 0 }), u.name))) : null,
-        h('div.tsrpg-muted', ed.tool === 'spawn'
+        h('div.tsrpg-muted', ed.tool === 'zone' ? '点击或拖动画出目标区域，从已画的格子开始则是擦除。金色格子就是目标区域。' : ed.tool === 'spawn'
             ? '点击地图添加一个增援点（使用上面选中的单位），右键删除该格的增援点。红色虚线 ⚑ 为增援出现点，详细设置在地图下方。'
             : '提示：按住鼠标拖动可连续绘制地形；右键格子可移除单位。同一单位可放置多次（自动编号 A、B、C…）。'),
         h('div.tsrpg-board-wrap', board),

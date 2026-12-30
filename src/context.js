@@ -1,6 +1,7 @@
 // 给 LLM 读取的战场信息：地图网格、单位详情、地形图例、任务、最近战况
+import { zoneText } from './zone.js';
 import { gaugeBuffText, gaugeWord } from './gauges.js';
-import {
+import { missionOf, ZONE_MISSIONS, LOOK_NAMES,
     actionsOf, SIDE_NAMES, EFFECTS, tempHp, terrainEffectSummary, traitSummary, alive, terrainAt, stat, effectLabel, attackTargets, skillUsable, specialReady, gaugeCost, readyTurn, dist, toughLeft, toughMax, toughApplies, extraActions,
     fogOn, visibleTo, knownFoes, lastSeen, blocksSight, visionRange, unitTypeName, matchupLabel, isNeutralMatchup, matchup,
 } from './engine.js';
@@ -102,6 +103,7 @@ function mapSection(b, labels) {
     }
     lines.push(`网格中 P＝我方、A＝友军、E＝敌方单位，其余字符为地形（见图例）。`);
     const spawns = (b.reinforcements || []).map(w => `(${w.x + 1},${w.y + 1})`);
+    if (b.zone && ZONE_MISSIONS.has(missionOf(b).type)) lines.push(`目标区域：${zoneText(b.zone)}`);
     if (spawns.length) lines.push(`增援出现点：${[...new Set(spawns)].join('、')}`);
     return lines;
 }
@@ -124,7 +126,8 @@ function unitBlock(b, u, labels, opts) {
     if (u.squad) tags.push('小队成员');
     if (levelOf(b, u)) tags.push(`Lv.${levelOf(b, u)}`);
     if (u.object) tags.push('建筑');
-    if (u.keyTarget) tags.push(u.side === 'enemy' ? '★关键目标（摧毁它）' : '★关键目标（保护它）');
+    if (u.look) tags.push(`面向${LOOK_NAMES[u.look]}`);
+    if (u.keyTarget) tags.push(`★关键目标（${u.side === 'enemy' ? (missionOf(b).type === 'chase' ? '阻止它逃走' : '摧毁它') : { escort: '护送它', escape: '必须突围', stealth: '必须抵达' }[missionOf(b).type] || '保护它'}）`);
     if (u.flying) tags.push(b.airRule ? '飞行（只能被对空攻击打到）' : '飞行');
     if (b.airRule && u.antiAir && !u.flying) tags.push('普通攻击可对空');
     if (actionsOf(u) > 1) tags.push(`每回合可行动 ${actionsOf(u)} 次`);

@@ -57,4 +57,7 @@ description: 为 SillyTavern 角色卡编写 Tavern-SRPG 战棋内容（单位�
 - 棋盘是正俯视：房间用墙围起来并留门，河流要有桥或浅滩，除非有意让它隔断。
 - 双方开局相距 4–7 格；用掩体、狭口、高地制造选择，不要一片空地。
 - 守城（defend）需要我方的 `keyTarget` 单位并设定 `turns`；进攻（assault）需要敌方的 `keyTarget` 单位；歼灭战不要放无限增援。
+- 突围（escape）、护送（escort）、占领（capture）、追击（chase）、潜入（stealth）要写 `zone` 目标区域；护送需要我方或友军的 `keyTarget` 角色，追击需要敌方的 `keyTarget` 角色。一段战役里混用几种任务，比每关都歼灭更有变化。
+- 苛刻的任务可以写 `mission.fallback` 次要目标：失败后不判负，而是转入它。潜入战一般都要写，例如被发现后转 `annihilate`。
+- 潜入战的敌人在 `placements` 里写 `look`（朝向）和 `patrol`（still / turn / walk），被发现前只看得见面前 3 格宽的矩形。开战位置不能在警戒范围内，并要留出能躲的空档。
 - 地图的 `name` 和 `desc` 写清地点与起因，第一张图最好能接上开场白。

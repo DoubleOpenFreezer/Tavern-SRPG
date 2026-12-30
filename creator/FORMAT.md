@@ -27,9 +27,11 @@
     "notes": "" }],
   "maps": [{ "name": "地图名", "desc": "战场概况", "w": 12, "h": 8,
     "legend": { "字符": "地形名" }, "rows": ["每行正好 w 个字符，共 h 行"],
-    "placements": [{ "unit": "单位名", "x": 1, "y": 1, "level": 0 }],
+    "placements": [{ "unit": "单位名", "x": 1, "y": 1, "level": 0, "look": "up|right|down|left", "patrol": "still|turn|walk", "leg": 0 }],
     "levels": { "enemy": 0, "ally": 0 },
-    "mission": { "type": "annihilate|defend|assault", "turns": 0, "lossLimit": 1 },
+    "mission": { "type": "annihilate|defend|assault|escape|escort|capture|chase|stealth", "turns": 0, "lossLimit": 1, "need": 1, "hold": 2,
+      "fallback": { "type": "annihilate|defend|assault|escape|escort|capture|chase", "turns": 0, "lossLimit": 1, "need": 1, "hold": 2, "noReward": false } },
+    "zone": [{ "x": 12, "y": 3, "w": 1, "h": 3 }],
     "fog": { "enabled": false, "ai": true },
     "reinforcements": [{ "unit": "单位名", "x": 12, "y": 4, "count": 1, "startTurn": 2, "every": 0, "times": 0, "level": 0 }] }]
 }
@@ -41,8 +43,11 @@
 - 数值量级（开局强度）：HP 普通敌人 600–900、我方 1000–1500、首领 2000–3500；ATK / MATK 350–600；DEF / MDEF 50–400；AGI 3–11（只影响命中，不随量级放大）；MOV 4–6。资料卡里已有单位时，以它们的数值为准。
 - 韧性 tough：每次防御或反击消耗 1 点；视野 vision：战争迷雾中能看到几格（默认 4，侦察兵 6–8，建筑 0）。
 - 每回合行动次数 actions：默认 1，可以省略。每次都能移动并攻击，设为 2 相当于战力翻倍；只给需要突出的主角或首领用，不要给普通单位。
-- 建筑（kind=object，如城门、水晶）只有 hp / def / mdef，不会行动；keyTarget=true 的是关键目标（守城战要保护的我方目标、进攻战要摧毁的敌方目标）。
-- 任务 mission.type：annihilate 歼灭（turns 为回合限制，0 不限）；defend 守城（需要我方关键目标，turns 为坚守回合）；assault 进攻（需要敌方关键目标）。
+- 建筑（kind=object，如城门、水晶）只有 hp / def / mdef，不会行动；keyTarget=true 的是关键目标（守城战、护送战要保护的我方目标，突围战、潜入战必须抵达的我方角色，追击战要拦下的敌人，进攻战要摧毁的敌方目标）。
+- 任务 mission.type：annihilate 歼灭（turns 为回合限制，0 不限）；defend 守城（需要我方关键目标，turns 为坚守回合）；assault 进攻（需要敌方关键目标）；escape 突围（need 名我方角色抵达 zone 即胜利，0＝全员）；escort 护送（我方/友军的关键角色抵达 zone，友军会自己走过去）；capture 占领（每回合结束时控制 zone 的全部据点，累计 hold 回合）；chase 追击（敌方的关键角色会逃向 zone，要在逃脱前击败）；stealth 潜入（need 名我方角色不被发现地抵达 zone，0＝全员）。lossLimit：守城、护送、追击中损失或逃脱几个算失败，默认 1。
+- 目标区域 zone：只有 escape、escort、capture、chase、stealth 需要（主要任务或 fallback 用到都要写，两者共用），用矩形列表表示，x、y 是左上角（从 1 开始），w、h 是宽高；相连的格子算一处，占领战用分开的矩形做 1–3 处据点。要画在能走到的格子上，不能包含相关角色的起始位置，并与起点隔开足够的距离：突围、护送约 2–4 回合路程；追击时逃跑者离 zone 约 3–5 回合路程，我方要有机会追上或截住。其他任务省略 zone。
+- 次要目标 mission.fallback（可省略）：主要任务失败、但我方还有人时，不判负而是转入它，完成了仍算胜利。字段与 mission 相同，turns 从转入时算起；类型要与主要任务不同，且不能是 stealth。适合苛刻的任务，例如潜入被发现后转 annihilate 或 escape，追击让目标逃脱后转 annihilate，守城失守后转 escape。noReward=true 时靠次要目标获胜不发通过奖励。没有合理的后备就省略，不要每关都加。
+- 潜入战：被发现之前，敌人不会攻击，只看得见面前 3 格宽、深度等于 vision 的矩形，不看背后和两侧；墙挡住视线，conceal 地形只在近处被看见。placements 里的敌人用 look 写初始朝向，patrol 写行动规律：still 不动，turn 每回合顺时针转 90 度，walk 每回合沿朝向走最多 2 格，走到 leg 格（0＝遇到障碍为止）或被挡住时用一回合掉头。我方行动结束时站在警戒范围里、或攻击敌人却没有击倒就会被发现。设计时用墙和树丛留出能躲的地方，让守卫的范围有空档，起始位置不能在警戒范围内，守卫 vision 3–4 为宜；一般都要写 fallback。look、patrol、leg 只在潜入战里有效，其他任务省略。
 - AI 行为 ai：aggressive 主动出击、defensive 原地迎击、stationary 固守不动、ranged 远程游击、flee 逃跑。
 - 技能 kind=support 为辅助，target 决定作用对象（tile＝传送到空地）；伤害技能的 power 为威力百分比。cooldown 为冷却回合。
 - 技能效果 type 只能从以下预设中选：heal（恢复HP，数值单位：% MATK，立即生效）；heal_pct（恢复HP（按比例），数值单位：% 最大HP，立即生效）；cleanse（驱散减益，立即生效）；refresh（额外行动，立即生效）；recall（召回到身边，立即生效）；atk_up（攻击力上升，数值单位：%）；matk_up（魔攻上升，数值单位：%）；def_up（防御力上升，数值单位：%）；mdef_up（魔防上升，数值单位：%）；agi_up（敏捷上升，数值单位：%）；mov_up（移动力上升，数值单位：格）；vision_up（视野上升，数值单位：格）；regen（持续恢复，数值单位：% 最大HP / 回合）；temp_hp（临时HP，数值单位：% 最大HP）；taunt（嘲讽，数值单位：格（0＝全图））；cover（援护）；cover_area（范围援护，数值单位：格）；atk_down（攻击力下降，数值单位：%）；matk_down（魔攻下降，数值单位：%）；def_down（防御力下降，数值单位：%）；mdef_down（魔防下降，数值单位：%）；agi_down（敏捷下降，数值单位：%）；mov_down（移动力下降，数值单位：格）；vision_down（视野下降，数值单位：格）；reveal（暴露行踪）；poison（中毒，数值单位：% 最大HP / 回合）；stun（眩晕）；seal_defend（封印防御）；seal_counter（封印反击）。

@@ -1,6 +1,6 @@
 // 闯关：地图的挑战顺序、通过记录与通过奖励（纯逻辑，便于测试）
 // 顺序就是资料卡里地图的排列顺序；profile.ordered 开启后要逐关通过，map.free 的地图不受限制。
-// 通过记录在 profile.cleared[地图 id] = { times, turn }（turn：最快回合），和成长、道具库存一样跟着资料卡走。
+// 通过记录在 profile.cleared[地图 id] = { times, turn, minor }（turn：最快回合；minor：只靠次要目标通过过），和成长、道具库存一样跟着资料卡走。
 // 奖励 map.reward = { xp, items: [{ item: 道具 id, count }], text, repeat }；没有时不保留字段，已有角色卡的指纹不变。
 import { giveXp, isGrowing } from './growth.js';
 
@@ -38,7 +38,7 @@ export function normalizeCampaign(p) {
         setReward(m, m.reward);
     }
     const old = p.cleared && typeof p.cleared === 'object' ? p.cleared : {};
-    setCleared(p, Object.fromEntries(p.maps.filter(m => old[m.id]).map(m => [m.id, { times: int(old[m.id].times, 1, 1, 9999), turn: int(old[m.id].turn, 0, 0, 9999) }])));
+    setCleared(p, Object.fromEntries(p.maps.filter(m => old[m.id]).map(m => [m.id, { times: int(old[m.id].times, 1, 1, 9999), turn: int(old[m.id].turn, 0, 0, 9999), ...(old[m.id].minor ? { minor: true } : {}) }])));
 }
 
 function setCleared(p, cleared) {
@@ -75,7 +75,11 @@ export function stageLabel(p, m) {
 }
 
 /** 现在通过这张地图能得到的奖励；已经领过且不能重复领取时为 null */
-export const rewardFor = (p, m) => m.reward && (m.reward.repeat || !clearOf(p, m)) ? m.reward : null;
+export function rewardFor(p, m, minor = false) {
+    const clear = clearOf(p, m), none = !!m.mission?.fallback?.noReward; // 靠次要目标通过时不发奖励
+    if (!m.reward || (minor && none)) return null;
+    return m.reward.repeat || !clear || (clear.minor && none) ? m.reward : null;
+}
 
 const rewardItems = (p, r) => r.items.map(i => ({ item: p.items.find(x => x.id === i.item), count: i.count })).filter(i => i.item);
 
@@ -92,7 +96,7 @@ export const rewardNote = (p, m) => rewardLines(p, rewardFor(p, m) && { ...rewar
 /** 这场战斗结束后会记录的通过情况；没有获胜或地图已删除时为 null */
 export function clearReport(p, b) {
     const map = b?.result === 'victory' ? p.maps.find(m => m.id === b.mapId) : null;
-    return map ? { map, first: !clearOf(p, map), reward: rewardFor(p, map), lines: rewardLines(p, rewardFor(p, map)) } : null;
+    return map ? { map, first: !clearOf(p, map), reward: rewardFor(p, map, !!b.primary), lines: rewardLines(p, rewardFor(p, map, !!b.primary)) } : null;
 }
 
 /** 记录通过并发放奖励，直接写入资料卡；返回实际得到的奖励，没有通过时为 null */
@@ -100,7 +104,7 @@ export function commitClear(p, b) {
     const report = clearReport(p, b);
     if (!report) return null;
     const { map, first, reward: r } = report, old = clearOf(p, map), got = [];
-    p.cleared = { ...p.cleared, [map.id]: { times: (old?.times || 0) + 1, turn: old?.turn ? Math.min(old.turn, b.turn) : b.turn } };
+    p.cleared = { ...p.cleared, [map.id]: { times: (old?.times || 0) + 1, turn: old?.turn ? Math.min(old.turn, b.turn) : b.turn, ...(b.primary && (!old || old.minor) ? { minor: true } : {}) } };
     if (r?.xp) for (const u of p.units.filter(isGrowing)) {
         try {
             const x = giveXp(u, r.xp);

@@ -1,7 +1,8 @@
 // SillyTavern 适配层：设置、聊天元数据、世界书、发送消息、提示词注入
+import { setZone } from './zone.js';
 import { normalizeCampaign } from './campaign.js';
 import { MODULE_NAME, META_KEY, defaultSettings, makeProfile, uid, sampleProfile, SAMPLE_PROFILE_ID, PROFILE_KEYS, DEFAULT_TERRAINS } from './defaults.js';
-import { normalizeSkill } from './engine.js';
+import { MISSION_NAMES, normalizeSkill } from './engine.js';
 import { profileFor } from './profiles.js';
 import { growthConfig } from './growth.js';
 import { normalizeItem } from './items.js';
@@ -105,6 +106,8 @@ export function normalizeProfile(p) {
         if (u.vision == null) u.vision = u.kind === 'object' ? 0 : 4;
     }
     normalizeCampaign(p);
+    for (const m of p.maps) if (m.zone) setZone(m, m.zone);
+    for (const m of p.maps) if (m.mission?.fallback && !MISSION_NAMES[m.mission.fallback.type]) delete m.mission.fallback;
     for (const m of p.maps) if (!m.fog || typeof m.fog !== 'object') m.fog = { enabled: false, ai: true };
     for (const t of p.terrains) {
         if (t.avoid == null) t.avoid = 0;

@@ -3,10 +3,11 @@
 import { STAT_SCALE, upgradeDesignStats } from './scale.js';
 import { makeProfile, defaultRules, defaultItems, makeItem, DEFAULT_TERRAINS } from './defaults.js';
 import { skillFrom, SCHEMA, designRules, existingContent, normalizeDesign, growthFrom, applyDesign, designItems, arr, str } from './designer.js';
-import { MAX_ACTIONS, actionsOf, GAUGE_EFFECTS, enterCost } from './engine.js';
+import { MAX_ACTIONS, usesZone, guardSettings, actionsOf, GAUGE_EFFECTS, enterCost } from './engine.js';
 import { BOOST_STATS, growthConfig, XP_TRIGGERS, GROWTH_FOCUS, GROWTH_STATS, canSetLevel } from './growth.js';
 import { ITEM_EFFECTS, ITEM_WHEN, ITEM_TARGETS, ITEM_AFFECTS, DROP_FROM, normalizeItem } from './items.js';
 import { BUFF_MODES, GAUGE_START, GAUGE_TRIGGERS, GAUGE_LEVELS, normalizeGauge, canUseGauge, SPECIAL_WHO, SPECIAL_AT } from './gauges.js';
+import { zoneRects } from './zone.js';
 import { setReward } from './campaign.js';
 import { TILES, terrainFromTile } from './tiles.js';
 import { isImageUrl, isLocalImage, faceOf, cleanFrame, DEFAULT_FACE } from './portraits.js';
@@ -125,6 +126,18 @@ function lintMaps(raw, errors) {
         const missing = new Set(rows.flatMap(r => Array.from(String(r))).filter(c => !/\s/.test(c) && !Object.hasOwn(legend, c)));
         if (missing.size) errors.push(`${at}.rows 用到的字符「${[...missing].join('、')}」没有写在 legend 里`);
         for (const [k, v] of Object.entries(m.levels && typeof m.levels === 'object' ? m.levels : {})) lintLevel(v, `${at}.levels.${k}`, errors);
+        arr(m.zone).forEach((z, i) => {
+            const { x, y, w: zw = 1, h: zh = 1 } = z || {};
+            if (![x, y, zw, zh].every(Number.isInteger) || x < 1 || y < 1 || zw < 1 || zh < 1 || x + zw - 1 > w || y + zh - 1 > h) errors.push(`${at}.zone[${i + 1}] 超出地图（x、y 是左上角，从 1 开始；地图为 ${w}×${h}）`);
+        });
+        const f = m.mission?.fallback;
+        for (const [path, g] of [['mission', m.mission], ['mission.fallback', f]]) for (const [k, min] of [['need', 0], ['hold', 1], ['lossLimit', 1]]) {
+            const v = g?.[k];
+            if (typeof v === 'number' && !(Number.isInteger(v) && v >= min && v <= 99)) errors.push(`${at}.${path}.${k} 应为 ${min}–99 的整数`);
+        }
+        if (f && !f.type) errors.push(`${at}.mission.fallback 缺少 type`);
+        if (f?.type && f.type === (m.mission.type || 'annihilate')) errors.push(`${at}.mission.fallback.type 不能和主要任务相同`);
+        arr(m.placements).forEach((p, i) => { if (typeof p?.leg === 'number' && !(Number.isInteger(p.leg) && p.leg >= 0 && p.leg <= 40)) errors.push(`${at}.placements[${str(p?.unit) || i + 1}].leg 应为 0–40 的整数`); });
         for (const [k, list] of [['placements', m.placements], ['reinforcements', m.reinforcements]]) arr(list).forEach((p, i) => {
             const { x, y } = p || {};
             if (p?.level != null) lintLevel(p.level, `${at}.${k}[${str(p?.unit) || i + 1}].level`, errors);
@@ -457,13 +470,14 @@ export function designFromProfile(p) {
     out.maps = (p.maps || []).map(m => {
         const ids = [...new Set(m.tiles)], char = new Map(ids.map((id, i) => [id, mapChars[i] || String.fromCodePoint(0x3400 + i)]));
         const spot = q => ({ unit: name(p.units, q.unitId), x: q.x + 1, y: q.y + 1, ...(q.level ? { level: q.level } : {}) });
-        const alive = q => name(p.units, q.unitId);
+        const alive = q => name(p.units, q.unitId), { fallback, ...rest } = m.mission || {};
         return {
             name: m.name, desc: m.desc || '',
             legend: Object.fromEntries(ids.map(id => [char.get(id), name(p.terrains, id) || '平原'])),
             rows: Array.from({ length: m.h }, (_, y) => m.tiles.slice(y * m.w, (y + 1) * m.w).map(id => char.get(id)).join('')),
-            placements: m.placements.filter(alive).map(spot),
-            mission: pickKeys(m.mission || {}, S.maps[0].mission),
+            placements: m.placements.filter(alive).map(q => ({ ...spot(q), ...guardSettings(q) })),
+            mission: { ...pickKeys(rest, S.maps[0].mission), ...(fallback ? { fallback: pickKeys(fallback, S.maps[0].mission.fallback) } : {}) },
+            ...(m.zone && usesZone(m.mission) ? { zone: zoneRects(m.zone) } : {}),
             fog: { enabled: !!m.fog?.enabled, ai: m.fog?.ai !== false },
             ...(m.levels ? { levels: { ...m.levels } } : {}),
             ...(m.free ? { free: true } : {}),

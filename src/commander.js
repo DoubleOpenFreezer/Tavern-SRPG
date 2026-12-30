@@ -35,6 +35,7 @@ export function describePlan(b, unit, plan, rules, labels = unitLabels(b)) {
             }
             case 'move':
                 if (plan.flee) return `逃离敌人，移动到 ${pos(plan.x, plan.y)}${terrainAt(b, plan.x, plan.y).name}`;
+                if (plan.zone) return `向目标区域前进，移动到 ${pos(plan.x, plan.y)}${terrainAt(b, plan.x, plan.y).name}`;
                 if (plan.cautious) return `保持距离前进，移动到 ${pos(plan.x, plan.y)}${terrainAt(b, plan.x, plan.y).name}（尽量停在敌人攻击范围外）`;
                 return `向 ${name(plan.toward)} 前进，移动到 ${pos(plan.x, plan.y)}${terrainAt(b, plan.x, plan.y).name}`;
             default:

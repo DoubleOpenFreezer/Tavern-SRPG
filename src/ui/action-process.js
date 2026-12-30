@@ -1,4 +1,5 @@
 import { getBattle } from '../st.js';
+import { MISSION_NAMES } from '../engine.js';
 import { portraitImg } from './dom.js';
 
 /** 结算事件的可视化回放；只修改显示副本，不重新掷骰或写回战斗。 */
@@ -71,6 +72,8 @@ export function* actionFrames(before, after, events, { cutin } = {}) {
         const actor = unit(e.actor?.uid);
         if (e.type === 'statusEnd' && e.tempLost) setTemp(actor, 0);
         if (e.fog) {
+            if (e.type === 'look' && actor) actor.look = e.look;
+            if (e.type === 'escape' && actor) actor.retreated = true;
             if (e.type === 'move' && actor) { actor.x = e.to.x; actor.y = e.to.y; actor.moved = true; if (e.terrainDamage) { actor.hp = e.terrainDamage.hpAfter; setTemp(actor, e.terrainDamage.tempAfter); } landFx(actor, e.terrainEffect); }
             if (['terrainDamage', 'terrainHeal', 'dot'].includes(e.type) && actor) { actor.hp = e.hpAfter; setTemp(actor, e.tempAfter); }
             if (e.type === 'skill') for (const r of e.results) {
@@ -161,6 +164,25 @@ export function* actionFrames(before, after, events, { cutin } = {}) {
                     if (u.hp > 0) u.hp += e.gain.hp;
                 }
                 if (actor?.hp > 0) yield frame(`${actor.name} 升到 Lv.${e.to}`, [effect(actor, 'm-acting', `Lv.${e.to}`)], [], 2);
+                break;
+            case 'escape':
+                if (!actor) break;
+                yield frame(`${actor.name} 逃离了战场`, [effect(actor, 'm-acting', '逃脱', { ko: true })], [], 2);
+                actor.retreated = true;
+                break;
+            case 'look':
+                if (!actor) break;
+                actor.look = e.look;
+                yield frame(`${actor.name} 转身`, [effect(actor, 'm-acting')], [], 0.8);
+                break;
+            case 'shift':
+                state.mission = structuredClone(after.mission); state.primary = structuredClone(after.primary);
+                for (const u of state.units) delete u.look;
+                yield frame(`${MISSION_NAMES[e.from]}失败！转为${MISSION_NAMES[e.to]}`, [], [], 3);
+                break;
+            case 'hold':
+                state.hold = e.count;
+                yield frame(`控制据点 ${e.count}/${e.need}`, [], (state.zone || []).map(p => [p.x, p.y]), 2);
                 break;
             case 'result':
                 state.result = e.result; state.resultReason = e.reason;

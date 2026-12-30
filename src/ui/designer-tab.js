@@ -1,5 +1,5 @@
 // AI 设计页：选择 API、世界书，描述需求，预览 AI 设计的地图 / 单位 / 地形 / 兵种并导入资料卡
-import { h, clear, toast, button, select, field, numInput, textInput, textArea, checkbox, renderBoard, renderToken, terrainSwatch, contrast, textDialog } from './dom.js';
+import { previewMarks, h, clear, toast, button, select, field, numInput, textInput, textArea, checkbox, renderBoard, renderToken, terrainSwatch, contrast, textDialog } from './dom.js';
 import { DESIGN_TASKS, MAP_TASKS, DESIGN_LABELS, buildDesignPrompt, parseDesignReply, normalizeDesign, applyDesign, designSummary } from '../designer.js';
 import { DESIGN_SOURCES, designerGenerate, fetchModels } from '../ai-api.js';
 import { validateMission, MISSION_NAMES, matchupLabel, matchup, battleUnitTypes, SIDE_NAMES } from '../engine.js';
@@ -156,7 +156,7 @@ async function testMaps(app, ds, token) {
     const tests = {};
     const maps = app.data.maps.filter(m => !ds.tuneMap || m.id === ds.tuneMap).slice(0, 6);
     for (const m of maps) {
-        if (validateMission(m, app.data.units).length) continue;
+        if (validateMission(m, app.data.units, app.data.terrains).length) continue;
         try { tests[m.id] = playtestText(await playtest(app.data, m, { n: 10 })); } catch (err) { console.warn('[Tavern-SRPG] 试玩失败', err); }
         if (token && ds.token !== token) break;
     }
@@ -406,7 +406,7 @@ function playtestBox(app, ds, key, name, make, before = null) {
         app.render();
         try {
             const { profile, map } = make();
-            const problems = validateMission(map, profile.units);
+            const problems = validateMission(map, profile.units, profile.terrains);
             if (problems.length) throw new Error(problems.join('；'));
             const was = before ? await playtest(app.data, before) : null;
             tests[key] = { now: await playtest(profile, map), was };
@@ -620,15 +620,16 @@ function itemBody(app, key, item, d, types) {
     }
     const terrains = new Map([...app.data.terrains, ...d.terrains].map(t => [t.id, t]));
     const unitById = new Map(allUnits.map(u => [u.id, u]));
+    const view = previewMarks(item, allUnits, [...terrains.values()]);
     const board = renderBoard({
         w: item.w, h: item.h, tiles: item.tiles, cell: Math.min(26, app.cellFor(item.w, 340)),
         terrain: id => terrains.get(id) || { name: id, color: '#999' },
-        units: item.placements.filter(p => unitById.has(p.unitId)).map(p => ({ ...unitById.get(p.unitId), x: p.x, y: p.y, maxHp: 0 })),
-        marks: new Map(item.reinforcements.map(w => [`${w.x},${w.y}`, ['m-spawn']])),
+        units: item.placements.filter(p => unitById.has(p.unitId)).map((p, i) => ({ ...unitById.get(p.unitId), x: p.x, y: p.y, maxHp: 0, look: view.looks[i] })),
+        marks: view.marks,
     });
     const count = side => item.placements.filter(p => unitById.get(p.unitId)?.side === side && unitById.get(p.unitId)?.kind !== 'object').length;
     return [
-        h('div.tsrpg-row', h('b', item.name), h('small.tsrpg-muted', `${item.w}×${item.h} · ${MISSION_NAMES[item.mission.type]}${item.mission.turns ? ` ${item.mission.turns} 回合` : ''}${item.fog.enabled ? ' · 战争迷雾' : ''} · 我方 ${count('player')} 友军 ${count('ally')} 敌方 ${count('enemy')}${item.reinforcements.length ? ` · 增援 ${item.reinforcements.length} 波` : ''}`)),
+        h('div.tsrpg-row', h('b', item.name), h('small.tsrpg-muted', `${item.w}×${item.h} · ${MISSION_NAMES[item.mission.type]}${item.mission.turns ? ` ${item.mission.turns} 回合` : ''}${item.mission.fallback ? `，失败后转为${MISSION_NAMES[item.mission.fallback.type]}` : ''}${item.fog.enabled ? ' · 战争迷雾' : ''} · 我方 ${count('player')} 友军 ${count('ally')} 敌方 ${count('enemy')}${item.reinforcements.length ? ` · 增援 ${item.reinforcements.length} 波` : ''}`)),
         item.desc ? h('small.tsrpg-muted', item.desc) : null,
         h('div.tsrpg-board-wrap', board),
         playtestBox(app, state(app), item.id, item.name, () => {

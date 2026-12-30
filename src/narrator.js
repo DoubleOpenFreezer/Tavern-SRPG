@@ -1,9 +1,10 @@
 // 把战斗事件 / 战场状态翻译成给 LLM 的文本
+import { zoneText } from './zone.js';
 import { gainText } from './growth.js';
 import { headerFor } from './defaults.js';
 import { gaugeNotes, specialWord } from './gauges.js';
 import { sceneSections, sceneText, heroView, focusNote, duelNote, isClash } from './scene.js';
-import { SIDE_NAMES, MISSION_NAMES, missionOf, guardTargets, enemyKeyTargets, nextWaveTurn, effectLabel, defendLossLimit, matchupLabel } from './engine.js';
+import { SIDE_NAMES, MISSION_NAMES, missionOf, guardTargets, enemyKeyTargets, nextWaveTurn, effectLabel, defendLossLimit, matchupLabel, escapeState, LOOK_NAMES, escorts, runners, escapedRunners, pointStates, holdNeed, visibleTo } from './engine.js';
 
 const pos = p => `(${p.x + 1},${p.y + 1})`;
 const KIND = { physical: '物理', magical: '魔法', support: '辅助', heal: '治疗' };
@@ -38,10 +39,10 @@ function effectBits(effects) {
 /** 事件属于哪个描写类别 */
 export function eventCategory(e) {
     switch (e.type) {
-        case 'move': case 'wait': case 'fogActivity': return 'move';
+        case 'move': case 'wait': case 'fogActivity': case 'look': return 'move';
         case 'attack': return 'attack';
         case 'skill': case 'item': return 'skill';
-        case 'phase': case 'terrainHeal': case 'terrainDamage': case 'mission': return 'turn';
+        case 'phase': case 'terrainHeal': case 'terrainDamage': case 'mission': case 'hold': return 'turn';
         case 'reinforce': return 'reinforce';
         case 'dot': case 'statusEnd': case 'stunned': case 'terrainEffect': return 'status';
         case 'llm': return 'llm';
@@ -52,7 +53,7 @@ export function eventCategory(e) {
 
 /** 是否按设置需要描写该事件 */
 export function shouldNarrate(e, n) {
-    if (e.type === 'result' || e.type === 'mission' || e.type === 'rewind') return true;
+    if (e.type === 'result' || e.type === 'mission' || e.type === 'rewind' || e.type === 'escape' || e.type === 'shift') return true;
     const side = e.actor?.side;
     if (e.type !== 'reinforce' && side === 'enemy' && !n.enemy) return false;
     if (e.type !== 'reinforce' && side === 'ally' && !n.ally) return false;
@@ -207,6 +208,14 @@ function formatEventBody(e) {
             if (!e.units.length) return `${SIDE_NAMES[e.side]}的增援（${e.actor.name}）试图从 ${where} 赶到，但道路被堵住了。`;
             return `${SIDE_NAMES[e.side]}增援从 ${where} 出现：${e.units.map(who).join('、')}${e.units.length < e.wanted ? `（另有 ${e.wanted - e.units.length} 名被地形堵住）` : ''}。`;
         }
+        case 'escape':
+            return `${who(e.actor)} 从 ${pos(e.at)}${e.terrain} 逃离了战场！`;
+        case 'hold':
+            return `我方控制着${e.points > 1 ? `全部 ${e.points} 处` : ''}据点（累计 ${e.count}/${e.need} 回合）。`;
+        case 'look':
+            return `${who(e.actor)} 转身面向${LOOK_NAMES[e.look]}。`;
+        case 'shift':
+            return `！${MISSION_NAMES[e.from]}失败：${e.reason}。战斗还没有结束，转入次要目标：${missionBrief({ type: e.to, turns: e.turns })}！`;
         case 'mission':
             return `任务：${e.text}`;
         case 'result':
@@ -289,8 +298,18 @@ export function composeMessage(battle, events, settings, note = '', { force, bac
     return lines.join('\n');
 }
 
-/** 任务说明，例如“守城战：保护「城门」，坚守到第 5 回合结束（还剩 3 回合）” */
+const GOALS = { annihilate: '击败所有敌人', defend: '守住关键目标', assault: '摧毁敌方关键目标', escape: '突围到目标区域', escort: '护送关键角色到目标区域', capture: '占领据点', chase: '在目标逃走前击败他' };
+
+/** 次要目标的简短说明 */
+export const missionBrief = m => `${MISSION_NAMES[m.type]}（${GOALS[m.type]}${Number(m.turns) ? `，${m.type === 'defend' ? '坚守' : '限'} ${m.turns} 回合` : ''}）`;
+
 export function missionText(battle) {
+    const next = battle.mission?.fallback, was = battle.primary;
+    return `${was ? `次要目标（${MISSION_NAMES[was.type]}已失败：${was.reason}）· ` : ''}${missionBody(battle)}${next ? `失败时不会立刻战败，转入次要目标：${missionBrief(next)}。` : ''}`;
+}
+
+/** 任务说明，例如“守城战：保护「城门」，坚守到第 5 回合结束（还剩 3 回合）” */
+function missionBody(battle) {
     const m = missionOf(battle);
     const n = Number(m.turns) || 0;
     const names = list => list.map(u => `「${u.name}」${u.hp > 0 ? '' : '（已摧毁）'}`).join('');
@@ -307,6 +326,25 @@ export function missionText(battle) {
         }
         case 'assault':
             return `${MISSION_NAMES.assault}：破坏敌方关键目标${names(enemyKeyTargets(battle))}${n ? `，需在第 ${n} 回合结束前完成${left}` : ''}。`;
+        case 'stealth':
+        case 'escape': {
+            const { here, mine, need, all, keys } = escapeState(battle);
+            const goal = all ? `全员抵达（${here.length}/${mine.length}）` : `至少 ${need} 名我方角色抵达（${here.length}/${need}）`;
+            return `${MISSION_NAMES[m.type]}：${m.type === 'stealth' ? '不被发现，' : ''}${goal}目标区域${zoneText(battle.zone)}即可胜利，${m.type === 'stealth' ? '停在敌人面前的警戒范围里、或攻击敌人却没能击倒就会被发现' : '不必击败所有敌人'}${keys.length ? `；${names(keys)}必须抵达，倒下即失败` : ''}${n ? `；需在第 ${n} 回合结束前完成${left}` : ''}。`;
+        }
+        case 'escort': {
+            const list = escorts(battle), limit = defendLossLimit(battle);
+            return `${MISSION_NAMES.escort}：护送${list.map(u => `「${u.name}」${u.hp > 0 ? '' : '（已倒下）'}`).join('')}到目标区域${zoneText(battle.zone)}。${list.some(u => u.side === 'ally') ? '友军会自己前进，' : ''}${limit > 1 ? `倒下 ${limit} 人才算失败` : '倒下即失败'}${n ? `；需在第 ${n} 回合结束前完成${left}` : ''}。`;
+        }
+        case 'capture': {
+            const points = pointStates(battle), seen = p => p.units.filter(u => visibleTo(battle, 'P', u));
+            const held = points.filter(p => seen(p).some(u => u.side !== 'enemy') && !seen(p).some(u => u.side === 'enemy')).length;
+            return `${MISSION_NAMES.capture}：占住${points.length > 1 ? `全部 ${points.length} 处` : ''}据点${zoneText(battle.zone)}，回合结束时有我方或友军在内、没有敌人才算控制。累计控制 ${holdNeed(battle)} 回合即可胜利（已累计 ${battle.hold || 0} 回合，现在控制 ${held}/${points.length} 处）${n ? `；需在第 ${n} 回合结束前完成${left}` : ''}。`;
+        }
+        case 'chase': {
+            const list = runners(battle), gone = escapedRunners(battle), limit = defendLossLimit(battle);
+            return `${MISSION_NAMES.chase}：在${list.map(u => `「${u.name}」${gone.includes(u) ? '（已逃脱）' : u.hp > 0 ? '' : '（已击败）'}`).join('')}逃到目标区域${zoneText(battle.zone)}之前击败${list.length > 1 ? '他们' : '目标'}，其他敌人不必理会；${limit > 1 ? `逃脱 ${limit} 名才算失败` : '逃脱即失败'}${n ? `；需在第 ${n} 回合结束前完成${left}` : ''}。`;
+        }
         default:
             return `${MISSION_NAMES.annihilate}：击败所有敌人${n ? `，需在第 ${n} 回合结束前完成${left}` : ''}。`;
     }

@@ -3,6 +3,7 @@
 
 const IMPASSABLE = Infinity;
 
+import { cleanZone, inZone, zoneParts } from './zone.js';
 import { STAT_SCALE } from './scale.js';
 import { atLevel, mapLevel } from './growth.js';
 
@@ -88,6 +89,12 @@ export function unitTypeName(b, u) {
 
 export const DEFAULT_VISION = 4;
 
+/** 潜入战中敌人的朝向 */
+export const LOOKS = { up: [0, -1], right: [1, 0], down: [0, 1], left: [-1, 0] };
+export const LOOK_NAMES = { up: '上（北）', right: '右（东）', down: '下（南）', left: '左（西）' };
+const TURN = { up: 'right', right: 'down', down: 'left', left: 'up' };
+const WATCH_SIDE = 1;
+
 /** 该阵营（P＝我方与友军，E＝敌方）是否受战争迷雾限制 */
 export function fogOn(b, teamKey = 'P') {
     return !!b?.fog?.enabled && (teamKey === 'P' || b.fog.ai !== false);
@@ -122,13 +129,20 @@ function viewers(b, teamKey) {
     for (const v of b.units) {
         if (v.hp <= 0 || v.retreated || team(v) !== teamKey) continue;
         const r = visionRange(b, v);
-        if (r > 0) out.push({ x: v.x, y: v.y, r });
+        if (r > 0) out.push({ x: v.x, y: v.y, r, look: v.look });
     }
     return out;
 }
 
+/** 潜入战中有朝向的敌人只看得见面前的矩形：深度＝视野，宽 3 格；其他单位看四周 */
+function inView(eye, x, y) {
+    if (!eye.look) return dist(eye.x, eye.y, x, y) <= eye.r;
+    const [dx, dy] = LOOKS[eye.look], ahead = (x - eye.x) * dx + (y - eye.y) * dy, side = Math.abs((x - eye.x) * dy) + Math.abs((y - eye.y) * dx);
+    return ahead >= 1 && ahead <= eye.r && side <= WATCH_SIDE;
+}
+
 function seesTile(b, eye, x, y) {
-    return dist(eye.x, eye.y, x, y) <= eye.r && lineOfSight(b, eye.x, eye.y, x, y);
+    return inView(eye, x, y) && lineOfSight(b, eye.x, eye.y, x, y);
 }
 
 /** 站在 (x,y) 的单位能否被 eye 发现：隐蔽地形只能在近处发现（飞行单位不受隐蔽） */
@@ -180,6 +194,7 @@ function fogTag(b, u, ev) {
 /** 攻击会暴露双方位置，直到各自阵营的下一个阶段开始 */
 export function reveal(b, ...units) {
     if (b.fog?.enabled) for (const u of units) if (u) u.revealed = true;
+    if (sneaking(b)) for (const u of units) if (u && team(u) === 'E' && !u.object) u.alarmed = true; // 没被击倒就会发出警报
 }
 
 /**
@@ -288,8 +303,8 @@ export function reachable(b, unit, maxMove = stat(unit, 'mov'), includeOccupied 
     return best;
 }
 
-/** 以若干目标格为源，对某单位的移动方式计算距离场（忽略单位阻挡），用于 AI 接近目标 */
-export function distanceField(b, unit, sources) {
+/** 以若干目标格为源，对某单位的移动方式计算距离场（忽略单位阻挡），用于 AI 接近目标；extra(x, y) 为某格额外的代价 */
+export function distanceField(b, unit, sources, extra = null) {
     const field = new Array(b.w * b.h).fill(Infinity);
     const queue = new Heap(n => n[2]);
     for (const [x, y] of sources) {
@@ -306,7 +321,7 @@ export function distanceField(b, unit, sources) {
             const nx = x + dx, ny = y + dy;
             if (!inBounds(b, nx, ny)) continue;
             if (!isFinite(enterCost(b, unit, nx, ny))) continue;
-            const nd = d + step;
+            const nd = d + step + (extra ? extra(x, y) : 0);
             if (nd < field[ny * b.w + nx]) {
                 field[ny * b.w + nx] = nd;
                 queue.push([nx, ny, nd]);
@@ -1262,7 +1277,16 @@ export function doWait(b, unit) {
 
 // ---------------------------------------------------------------- 任务与胜负
 
-export const MISSION_NAMES = { annihilate: '歼灭战', defend: '守城战', assault: '进攻战' };
+export const MISSION_NAMES = { annihilate: '歼灭战', defend: '守城战', assault: '进攻战', escape: '突围战', escort: '护送战', capture: '占领战', chase: '追击战', stealth: '潜入战' };
+
+/** 需要在地图上画出目标区域的任务 */
+export const ZONE_MISSIONS = new Set(['escape', 'escort', 'capture', 'chase', 'stealth']);
+
+/** 主要任务或次要目标用到目标区域 */
+export const usesZone = m => ZONE_MISSIONS.has(m?.type) || ZONE_MISSIONS.has(m?.fallback?.type);
+
+/** 潜入战进行中，还没有被发现 */
+export const sneaking = b => b?.mission?.type === 'stealth';
 
 export function missionOf(b) {
     return b.mission || { type: 'annihilate', turns: 0 };
@@ -1275,7 +1299,7 @@ export function guardTargets(b) {
 
 /** 守城战中被摧毁几个守卫目标即失败（默认 1；超过目标数量时按全部被摧毁计） */
 export function defendLossLimit(b) {
-    const total = guardTargets(b).length;
+    const total = (missionOf(b).type === 'chase' ? runners(b) : missionOf(b).type === 'escort' ? escorts(b) : guardTargets(b)).length;
     const n = Math.max(1, Math.floor(Number(missionOf(b).lossLimit) || 1));
     return total ? Math.min(n, total) : n;
 }
@@ -1283,6 +1307,124 @@ export function defendLossLimit(b) {
 /** 进攻战中需要破坏的目标：敌方的关键目标 */
 export function enemyKeyTargets(b) {
     return b.units.filter(u => u.keyTarget && u.side === 'enemy');
+}
+
+/** 护送战中要送到目标区域的角色 */
+export const escorts = b => guardTargets(b).filter(u => !u.object);
+
+/** 追击战中要拦下的敌人；离场但没有倒下的算逃脱 */
+export const runners = b => enemyKeyTargets(b).filter(u => !u.object);
+export const escapedRunners = b => runners(b).filter(u => u.hp > 0 && u.retreated);
+
+/** 已经停在目标区域里。我方角色移动后还没结束行动时不算，这样仍可以撤销移动 */
+const arrived = (b, u) => u.hp > 0 && !u.retreated && inZone(b.zone, u) && !(u.side === 'player' && b.phase === 'player' && u.moved && !u.acted);
+
+/** 突围战：已抵达、需要的人数，以及必须抵达的关键角色 */
+export function escapeState(b) {
+    const mine = alive(b).filter(u => u.side === 'player' && !u.object);
+    const need = Math.max(0, Math.floor(Number(missionOf(b).need ?? 1)) || 0);
+    return { here: mine.filter(u => arrived(b, u)), mine, need: need || mine.length, all: !need, keys: b.units.filter(u => u.side === 'player' && u.keyTarget && !u.object) };
+}
+
+/** 潜入战：谁被发现了；没有时为 null。我方角色移动后还没结束行动时不算 */
+function spotted(b) {
+    const caller = alive(b).find(u => team(u) === 'E' && u.alarmed && !isStunned(u));
+    if (caller) return `「${caller.name}」遭到攻击，发出了警报`;
+    for (const g of alive(b)) {
+        if (team(g) !== 'E' || isStunned(g)) continue;
+        const eye = { x: g.x, y: g.y, r: visionRange(b, g), look: g.look };
+        const u = alive(b).find(t => team(t) === 'P' && !t.object && !(t.side === 'player' && b.phase === 'player' && t.moved && !t.acted) && spotsAt(b, eye, t.x, t.y, t.flying));
+        if (u) return `「${u.name}」被${hiddenFromPlayer(b, g) ? '敌人' : `「${g.name}」`}发现了`;
+    }
+    return null;
+}
+
+/** 某个敌人警戒的格子 "x,y"（隐蔽地形只在近处看得见） */
+function watchOf(b, g) {
+    const eye = { x: g.x, y: g.y, r: visionRange(b, g), look: g.look }, out = [];
+    if (eye.r > 0 && !isStunned(g)) for (let y = 0; y < b.h; y++) for (let x = 0; x < b.w; x++) if (!blocksSight(terrainAt(b, x, y)) && spotsAt(b, eye, x, y)) out.push(`${x},${y}`);
+    return out;
+}
+
+/** 巡逻的下一步 { x, y, look }；不动时为 null。只由位置、朝向和地形决定，所以可以预测 */
+function patrolStep(b, u) {
+    if (u.patrol === 'turn') return { x: u.x, y: u.y, look: TURN[u.look] };
+    if (u.patrol !== 'walk') return null;
+    const [dx, dy] = LOOKS[u.look], post = u.post, reach = reachable(b, u);
+    let n = 0;
+    for (let k = 1; k <= PATROL_PACE; k++) {
+        const x = u.x + dx * k, y = u.y + dy * k, off = (x - post.x) * LOOKS[post.look][0] + (y - post.y) * LOOKS[post.look][1];
+        if ((u.leg && (off < 0 || off > u.leg)) || !reach.has(`${x},${y}`) || unitAt(b, x, y)) break;
+        n = k;
+    }
+    return n ? { x: u.x + dx * n, y: u.y + dy * n, look: u.look } : { x: u.x, y: u.y, look: TURN[TURN[u.look]] };
+}
+const PATROL_PACE = 2;
+
+/** 下一次敌方行动之后，各个敌人的位置与朝向 [{ unit, next, moved }] */
+export function guardForecast(b) {
+    if (!sneaking(b)) return [];
+    const sim = { ...b, units: b.units.map(u => ({ ...u })) }, out = [];
+    for (const u of alive(sim)) {
+        if (team(u) !== 'E' || !u.look) continue;
+        const step = u.object || isStunned(u) ? null : patrolStep(sim, u);
+        if (step) Object.assign(u, step);
+        out.push({ unit: getUnit(b, u.uid), next: u, changed: !!step });
+    }
+    return out.map(g => ({ ...g, watch: watchOf(sim, g.next) }));
+}
+
+/** 棋盘标记 [x, y, 类名]：现在的警戒范围、下一回合的警戒范围与去向；seen 决定画出哪些敌人 */
+export function watchMarks(b, seen = () => true) {
+    const now = new Set(), next = new Set(), steps = [];
+    for (const g of guardForecast(b)) {
+        if (!seen(g.unit)) continue;
+        watchOf(b, g.unit).forEach(k => now.add(k));
+        g.watch.forEach(k => next.add(k));
+        if (g.changed) steps.push([g.next.x, g.next.y, `m-step-${g.next.look}`]);
+    }
+    const mark = (set, cls) => [...set].map(k => [...k.split(',').map(Number), cls]);
+    return [...mark(now, 'm-watch'), ...mark(next, 'm-watch-next'), ...steps];
+}
+
+/** 潜入战里敌人的初始朝向：没有设定时面向地图中央 */
+export function guardFields(p, w) {
+    const look = LOOKS[p.look] ? p.look : p.x >= w / 2 ? 'left' : 'right';
+    return { look, patrol: ['turn', 'walk'].includes(p.patrol) ? p.patrol : 'still', leg: Math.max(0, Math.floor(Number(p.leg)) || 0), post: { x: p.x, y: p.y, look } };
+}
+
+/** 放置信息里的朝向与巡逻设定，只保留有效且不是默认的部分；不需要时为空对象 */
+export function guardSettings(p) {
+    const patrol = ['turn', 'walk'].includes(p?.patrol) ? p.patrol : '', leg = Math.max(0, Math.min(40, Math.floor(Number(p?.leg)) || 0));
+    return { ...(LOOKS[p?.look] ? { look: p.look } : {}), ...(patrol ? { patrol } : {}), ...(patrol === 'walk' && leg ? { leg } : {}) };
+}
+
+/** 占领战：每处据点由谁控制。双方都有人时算争夺中，建筑不算 */
+export function pointStates(b) {
+    return zoneParts(b.zone).map(tiles => {
+        const units = alive(b).filter(u => !u.object && inZone(tiles, u)), ours = units.some(u => team(u) === 'P'), foes = units.some(u => team(u) === 'E');
+        return { tiles, units, owner: ours && foes ? 'contested' : ours ? 'P' : foes ? 'E' : '' };
+    });
+}
+export const holdNeed = b => Math.max(1, Math.floor(Number(missionOf(b).hold ?? 2)) || 1);
+
+/** 占领战：回合结束时控制着全部据点就累计一回合（中断后不清零） */
+function tallyHold(b) {
+    if (missionOf(b).type !== 'capture') return [];
+    const points = pointStates(b);
+    if (!points.length || points.some(p => p.owner !== 'P')) return [];
+    b.hold = (b.hold || 0) + 1;
+    return [{ type: 'hold', turn: b.turn, count: b.hold, need: holdNeed(b), points: points.length }];
+}
+
+/** 追击战：目标进入目标区域就逃离战场 */
+function runnersEscape(b) {
+    if (missionOf(b).type !== 'chase' || b.result) return [];
+    return runners(b).filter(u => arrived(b, u)).map(u => {
+        const ev = fogTag(b, u, { type: 'escape', turn: b.turn, actor: ref(u), at: { x: u.x, y: u.y }, terrain: terrainAt(b, u.x, u.y).name });
+        u.retreated = true; u.acted = true;
+        return ev;
+    });
 }
 
 /** 某个增援波次下一次出现的回合（null 表示不再出现） */
@@ -1305,6 +1447,10 @@ export function checkResult(b) {
     const m = missionOf(b);
     const units = alive(b);
     if (!units.some(u => u.side === 'player' && !u.object)) return { result: 'defeat', reason: '我方全军覆没' };
+    if (m.type === 'stealth') {
+        const reason = spotted(b);
+        if (reason) return { result: 'defeat', reason };
+    }
     if (m.type === 'defend') {
         const guards = guardTargets(b);
         const lost = guards.filter(u => u.hp <= 0);
@@ -1313,6 +1459,25 @@ export function checkResult(b) {
             const names = lost.map(u => `「${u.name}」`).join('');
             return { result: 'defeat', reason: guards.length > 1 ? `守卫目标${names}被摧毁（${lost.length}/${guards.length}，达到失败条件）` : `守卫目标${names}被摧毁` };
         }
+    }
+    const named = list => list.map(u => `「${u.name}」`).join('');
+    if (['escape', 'stealth'].includes(m.type)) {
+        const { here, mine, need, all, keys } = escapeState(b);
+        const dead = keys.filter(u => u.hp <= 0);
+        if (dead.length) return { result: 'defeat', reason: `必须${m.type === 'stealth' ? '抵达' : '突围'}的${named(dead)}倒下了` };
+        if (here.length >= need && keys.every(u => here.includes(u))) return { result: 'victory', reason: `${all ? '全员' : named(here)}抵达了目标区域` };
+        if (mine.length < need && !wavesRemaining(b, 'player')) return { result: 'defeat', reason: `剩下的人数不足以${m.type === 'stealth' ? '完成潜入' : '突围'}（需要 ${need} 人）` };
+    }
+    if (m.type === 'escort') {
+        const list = escorts(b), dead = list.filter(u => u.hp <= 0), live = list.filter(u => u.hp > 0);
+        if (dead.length && dead.length >= defendLossLimit(b)) return { result: 'defeat', reason: `护送的${named(dead)}倒下了` };
+        if (live.length && live.every(u => u.retreated || arrived(b, u))) return { result: 'victory', reason: `${named(live)}安全抵达了目标区域` };
+    }
+    if (m.type === 'capture' && (b.hold || 0) >= holdNeed(b)) return { result: 'victory', reason: `控制全部据点累计 ${holdNeed(b)} 回合` };
+    if (m.type === 'chase') {
+        const list = runners(b), gone = escapedRunners(b);
+        if (gone.length && gone.length >= defendLossLimit(b)) return { result: 'defeat', reason: `${named(gone)}逃离了战场` };
+        if (list.length && list.every(u => u.hp <= 0 || u.retreated)) return { result: 'victory', reason: `${named(list.filter(u => u.hp <= 0))}没能逃脱` };
     }
     if (m.type === 'assault') {
         const keys = enemyKeyTargets(b);
@@ -1331,17 +1496,35 @@ function checkTurnLimit(b) {
     const n = Number(m.turns) || 0;
     if (!n || b.turn < n) return null;
     if (m.type === 'defend') return { result: 'victory', reason: `成功坚守了 ${n} 回合` };
-    return { result: 'defeat', reason: `未能在 ${n} 回合内${m.type === 'assault' ? '摧毁关键目标' : '歼灭敌人'}` };
+    return { result: 'defeat', reason: `未能在 ${n} 回合内${{ assault: '摧毁关键目标', escape: '抵达目标区域', stealth: '潜入目标区域', escort: '护送到目标区域', capture: '占领据点', chase: '击败目标' }[m.type] || '歼灭敌人'}` };
 }
 
-function setResult(b, r, events) {
+/** 主要任务失败后转入次要目标；没有设置、或我方已经全灭时返回 false */
+function shiftMission(b, reason, events) {
+    const next = b.mission?.fallback;
+    if (!next || !alive(b).some(u => u.side === 'player' && !u.object)) return false;
+    const from = b.mission.type, { noReward, ...mission } = next, turns = Math.max(0, Number(next.turns) || 0);
+    b.primary = { type: from, reason, turn: b.turn };
+    b.mission = { ...mission, turns: turns ? b.turn + turns : 0 }; // 次要目标的回合数从转入时算起
+    b.hold = 0;
+    if (noReward) delete b.rewardNote;
+    for (const u of b.units) for (const k of ['look', 'patrol', 'leg', 'post', 'alarmed']) delete u[k];
+    // 警报响起：敌人知道我方现在的位置
+    if (from === 'stealth' && b.intel) for (const u of alive(b)) if (team(u) === 'P' && !u.object) b.intel.E[u.uid] = { x: u.x, y: u.y, turn: b.turn };
+    events.push({ type: 'shift', turn: b.turn, from, to: next.type, reason, turns });
+    return true;
+}
+
+export function setResult(b, r, events) {
     if (!r || b.result) return;
+    if (r.result === 'defeat' && shiftMission(b, r.reason, events)) return setResult(b, checkResult(b), events);
     b.result = r.result;
     b.resultReason = r.reason;
     events.push({ type: 'result', turn: b.turn, result: r.result, reason: r.reason });
 }
 
 function finish(b, events) {
+    events.push(...runnersEscape(b));
     setResult(b, checkResult(b), events);
     updateIntel(b);
     return b.result;
@@ -1511,7 +1694,7 @@ export function goalTargets(b, unit) {
     const foes = knownFoes(b, unit).filter(t => canEverHit(b, unit, t));
     const preferred = attractionTargets(b, unit).filter(t => canEverHit(b, unit, t));
     const fighters = foes.filter(t => !t.object);
-    if (team(unit) === 'E' && type === 'defend') {
+    if (team(unit) === 'E' && ['defend', 'escort'].includes(type)) {
         const guards = foes.filter(t => t.keyTarget);
         if (guards.length) return [...new Set([...preferred, ...guards])];
     }
@@ -1520,6 +1703,58 @@ export function goalTargets(b, unit) {
         return goals.length ? goals : searchTargets(b, unit);
     }
     return fighters.length || preferred.length ? [...new Set([...preferred, ...fighters])] : searchTargets(b, unit);
+}
+
+/** 追击战中我方优先打逃跑的目标；占领战中双方优先打据点里的敌人 */
+function missionTargets(b, unit) {
+    const type = missionOf(b).type;
+    if (!(type === 'chase' && team(unit) === 'P') && type !== 'capture') return [];
+    return knownFoes(b, unit).filter(t => !t.object && canEverHit(b, unit, t) && (type === 'chase' ? t.keyTarget : inZone(b.zone, t)));
+}
+
+/** 会自己前往目标区域的单位：护送的角色、追击战中逃跑的敌人，以及由 AI 代打的突围角色 */
+export function marches(b, unit) {
+    if (!b.zone || unit.object || taunters(b, unit).length) return false;
+    const type = missionOf(b).type;
+    return ['escape', 'stealth'].includes(type) ? unit.side === 'player' : unit.keyTarget && (type === 'escort' ? team(unit) === 'P' : type === 'chase' && unit.side === 'enemy');
+}
+
+/** 可以前往的格子：优先没有被占的 */
+function openTiles(b, unit, tiles) {
+    const able = tiles.filter(p => isFinite(enterCost(b, unit, p.x, p.y)));
+    const free = able.filter(p => { const u = unitAt(b, p.x, p.y); return !u || u === unit; });
+    return free.length ? free : able;
+}
+
+/** 朝目标区域走；逃跑和远程游击的单位先保证安全，再考虑前进 */
+function marchDestination(b, unit, nodes, rules, tiles = b.zone) {
+    const goals = openTiles(b, unit, tiles);
+    if (!goals.length) return null;
+    const threat = !sneaking(b) && ['flee', 'ranged'].includes(unit.ai) ? threatMap(b, unit, rules) : null;
+    // 潜入时避开现在和下一回合的警戒范围；等得太久就硬闯
+    const watch = new Set(sneaking(b) && b.turn <= 12 ? guardForecast(b).flatMap(g => [...watchOf(b, g.unit), ...g.watch]) : []);
+    // 谨慎的单位宁可绕远，也不从敌人够得着的地方经过
+    const field = distanceField(b, unit, goals.map(p => [p.x, p.y]), threat ? (x, y) => threat.get(`${x},${y}`) > 0 ? 8 : 0 : watch.size ? (x, y) => watch.has(`${x},${y}`) ? 2 : 0 : null);
+    let best = null;
+    for (const n of nodes) {
+        const c = { x: n.x, y: n.y, cost: n.cost, danger: threat ? dangerOf(b, unit, threat, n.x, n.y) : watch.has(`${n.x},${n.y}`) ? 1 : 0, v: field[n.y * b.w + n.x] };
+        if (isFinite(c.v) && (!best || c.danger < best.danger || (c.danger === best.danger && (c.v < best.v || (c.v === best.v && c.cost < best.cost))))) best = c;
+    }
+    return best && (best.x !== unit.x || best.y !== unit.y) ? best : null;
+}
+
+/** 占领战：还没有同伴占住的据点。主动出击和远程游击的单位会去占，能走到就先占住再攻击 */
+function openPoints(b, unit) {
+    if (missionOf(b).type !== 'capture' || !['aggressive', 'ranged'].includes(unit.ai) || taunters(b, unit).length) return [];
+    return pointStates(b).filter(p => !p.units.some(u => u !== unit && !isFoe(u, unit))).map(p => p.tiles);
+}
+
+/** 没有能打的目标时朝哪里前进 */
+function advanceGoals(b, unit) {
+    const points = openPoints(b, unit).flatMap(tiles => openTiles(b, unit, tiles));
+    if (points.length) return points;
+    const first = taunters(b, unit).length ? [] : missionTargets(b, unit);
+    return first.length ? first : goalTargets(b, unit);
 }
 
 /** 战争迷雾中看不到敌人时：前往最后发现敌人的位置搜索（没有情报时原地警戒） */
@@ -1646,7 +1881,7 @@ export function fleeDestination(b, unit, nodes, rules, threat = threatMap(b, uni
 
 /** 远程游击没有攻击目标时：朝目标前进，但尽量停在敌人的威胁范围之外 */
 function cautiousAdvance(b, unit, nodes, rules, threat) {
-    const goals = goalTargets(b, unit);
+    const goals = advanceGoals(b, unit);
     if (!goals.length) return null;
     const field = distanceField(b, unit, goals.map(g => [g.x, g.y]));
     let best = null;
@@ -1676,7 +1911,11 @@ function useQuickSkills(b, unit, rules, rng, events) {
  * - 逃跑：不攻击；敌人下回合打不到就原地不动，否则逃到最安全的位置（仍可使用辅助技能）
  * - 远程游击：从最安全的位置攻击；打不到目标时前进到敌人威胁范围边缘，不主动踏入
  * 辅助技能（治疗、增益、减益）与攻击比较估值，取较高者
+ * 护送战、追击战的关键角色不看以上行为，自己朝目标区域前进（见 marches）；占领战会分人去占据点（见 openPoints）
  */
+/** 潜入战还没被发现：敌人只按固定路线巡逻，友军原地待命 */
+const onGuard = (b, u) => sneaking(b) && u.side !== 'player';
+
 function* aiActSteps(b, unit, rules, rng = Math.random) {
     const events = [];
     if (unit.hp <= 0 || unit.object || b.result) return events;
@@ -1685,19 +1924,47 @@ function* aiActSteps(b, unit, rules, rng = Math.random) {
         events.push(fogTag(b, unit, { type: 'stunned', turn: b.turn, actor: ref(unit) }));
         return events;
     }
+    if (onGuard(b, unit)) {
+        const step = unit.look && patrolStep(b, unit), mv = step && doMove(b, unit, step.x, step.y);
+        if (mv) events.push(mv);
+        if (step && step.look !== unit.look) {
+            unit.look = step.look;
+            events.push(fogTag(b, unit, { type: 'look', turn: b.turn, actor: ref(unit), look: step.look }));
+        }
+        unit.acted = true; unit.moved = true;
+        finish(b, events);
+        return events;
+    }
     useQuickSkills(b, unit, rules, rng, events);
     if (unit.hp <= 0 || b.result) { unit.acted = true; return events; }
-    const nodes = [...(unit.ai === 'stationary'
+    const marching = marches(b, unit);
+    let nodes = [...(unit.ai === 'stationary' && !marching
         ? [{ x: unit.x, y: unit.y, cost: 0 }]
         : reachable(b, unit).values())];
     const anyFoe = t => isFoe(t, unit);
+    if (marching) {
+        const dest = marchDestination(b, unit, nodes, rules);
+        const mv = dest && doMove(b, unit, dest.x, dest.y);
+        if (mv) events.push(mv);
+        // 途中顺手攻击；逃跑的单位只用辅助技能，已经能离场的不再停留
+        const here = [{ x: unit.x, y: unit.y, cost: 0 }];
+        const leave = sneaking(b) || (missionOf(b).type === 'chase' && inZone(b.zone, unit));
+        const act = unit.hp <= 0 || leave ? null : better(unit.ai === 'flee' ? null : bestAction(b, unit, here, rules, anyFoe), bestAction(b, unit, here, rules, anyFoe, 'support'));
+        if (act) yield* execute(b, unit, act, rules, rng, events);
+        else endAction(b, unit);
+        finish(b, events);
+        return events;
+    }
+    // 占领战：这回合能走进空据点，就只考虑据点里的格子
+    const claim = openPoints(b, unit).flat(), inside = nodes.filter(n => inZone(claim, n));
+    if (inside.length) nodes = inside;
     const support = bestAction(b, unit, nodes, rules, anyFoe, 'support');
 
     let plan = null;
     if (unit.ai === 'aggressive') {
-        const goals = goalTargets(b, unit);
+        const goals = goalTargets(b, unit), advance = advanceGoals(b, unit);
         const fromMe = distanceField(b, unit, [[unit.x, unit.y]]);
-        const preferred = attractionTargets(b, unit);
+        const preferred = taunters(b, unit).length ? [] : [...attractionTargets(b, unit), ...missionTargets(b, unit)];
         const ordered = goals.map(g => [g, fieldDist(b, fromMe, g)]).sort((a, c) => Number(preferred.includes(c[0])) - Number(preferred.includes(a[0])) || a[1] - c[1]);
         // 能用特殊攻击时先找它的目标，即使有更近的敌人
         if (unit.skills.some(sk => sk.special && sk.kind !== 'support' && specialReady(b, unit, sk))) {
@@ -1709,9 +1976,9 @@ function* aiActSteps(b, unit, rules, rng = Math.random) {
             if (plan) break;
         }
         plan = better(plan, support);
-        if (!plan && goals.length) {
+        if (!plan && advance.length) {
             // 朝最近的目标前进
-            const field = distanceField(b, unit, goals.map(g => [g.x, g.y]));
+            const field = distanceField(b, unit, advance.map(g => [g.x, g.y]));
             let dest = null;
             for (const n of nodes) {
                 const v = field[n.y * b.w + n.x];
@@ -1868,6 +2135,7 @@ export function processReinforcements(b) {
             if (!pos) break;
             b.spawnCount[def.id] = (b.spawnCount[def.id] || 0) + 1;
             const u = makeBattleUnit(atLevel(def, w.level), `r${b.nextUid++}`, `${def.name}·增援${b.spawnCount[def.id]}`, pos[0], pos[1]);
+            if (sneaking(b) && team(u) === 'E') Object.assign(u, guardFields(u, b.w));
             u.acted = true; // 增援出现的回合不行动
             b.units.push(u);
             spawned.push(ref(u));
@@ -1910,7 +2178,8 @@ export function refreshedUnits(b, group, queue = []) {
 export function finishRound(b) {
     const events = [];
     if (b.result) return events;
-    events.push(...processReinforcements(b));
+    events.push(...processReinforcements(b), ...tallyHold(b));
+    setResult(b, checkResult(b), events);
     setResult(b, checkTurnLimit(b), events);
     if (b.result) return events;
     b.turn += 1;
@@ -1953,12 +2222,24 @@ export function endPlayerPhase(b, rules, rng = Math.random, onAct = null) {
  * @returns {{kind:'attack'|'skill'|'move'|'wait', x:number, y:number, target?:object, skill?:object, tx?:number, ty?:number, toward?:object, score:number}[]}
  */
 export function aiOptions(b, unit, rules, limit = 6) {
-    if (unit.hp <= 0 || unit.object || isStunned(unit)) return [];
-    const nodes = [...(unit.ai === 'stationary'
+    if (unit.hp <= 0 || unit.object || isStunned(unit) || onGuard(b, unit)) return [];
+    const marching = marches(b, unit);
+    let nodes = [...(unit.ai === 'stationary' && !marching
         ? [{ x: unit.x, y: unit.y, cost: 0 }]
         : reachable(b, unit).values())];
     const anyFoe = t => isFoe(t, unit);
     const wait = { kind: 'wait', x: unit.x, y: unit.y, score: 0 };
+    const toZone = d => d ? [{ kind: 'move', x: d.x, y: d.y, zone: true, score: 0 }] : [];
+    if (marching) {
+        // 必须前往目标区域的单位：只能选择前进（途中可以顺手行动）或原地待命
+        const dest = marchDestination(b, unit, nodes, rules), at = dest || unit;
+        const acts = ['attack', 'support'].filter(mode => mode === 'support' || unit.ai !== 'flee')
+            .flatMap(mode => candidatesAt(b, unit, at.x, at.y, rules, anyFoe, mode)).sort((a, c) => c.score - a.score).slice(0, Math.max(1, limit - 2));
+        return [...toZone(dest), ...acts, wait];
+    }
+    const claim = openPoints(b, unit).flat(), inside = nodes.filter(n => inZone(claim, n));
+    const claiming = claim.length ? toZone(marchDestination(b, unit, nodes, rules, claim)) : [];
+    if (inside.length) nodes = inside;
     if (unit.ai === 'flee') {
         // 逃跑的单位不攻击：逃离 / 原地使用辅助技能 / 待命
         const dest = fleeDestination(b, unit, nodes, rules);
@@ -1977,7 +2258,7 @@ export function aiOptions(b, unit, rules, limit = 6) {
     }
     const actions = [...best.values()].sort((a, c) => c.score - a.score).slice(0, Math.max(1, limit - 2));
 
-    const moves = [];
+    const moves = [...claiming];
     if (unit.ai === 'ranged') {
         const dest = cautiousAdvance(b, unit, nodes, rules, threatMap(b, unit, rules));
         if (dest) moves.push({ kind: 'move', x: dest.x, y: dest.y, cautious: true, score: 0 });
@@ -2004,7 +2285,7 @@ export function aiOptions(b, unit, rules, limit = 6) {
 export function planValid(b, unit, plan) {
     if (!plan || unit.hp <= 0 || unit.retreated || isStunned(unit)) return false;
     if (plan.x !== unit.x || plan.y !== unit.y) {
-        if (unit.ai === 'stationary' || !reachable(b, unit).has(`${plan.x},${plan.y}`)) return false;
+        if ((unit.ai === 'stationary' && !marches(b, unit)) || !reachable(b, unit).has(`${plan.x},${plan.y}`)) return false;
     }
     const ox = unit.x, oy = unit.y;
     unit.x = plan.x; unit.y = plan.y;
@@ -2025,7 +2306,7 @@ export function planValid(b, unit, plan) {
  * @returns {{events: object[], usedPlan: boolean}}
  */
 function* planSteps(b, unit, plan, rules, rng = Math.random) {
-    if (!planValid(b, unit, plan)) return { events: yield* aiActSteps(b, unit, rules, rng), usedPlan: false };
+    if (onGuard(b, unit) || !planValid(b, unit, plan)) return { events: yield* aiActSteps(b, unit, rules, rng), usedPlan: false };
     const events = [];
     useQuickSkills(b, unit, rules, rng, events);
     if (!planValid(b, unit, plan)) {
@@ -2134,7 +2415,8 @@ export function createBattle(map, unitDefs, terrainDefs, unitTypes = []) {
         const d = defs.get(p.unitId);
         seen[d.id] = (seen[d.id] || 0) + 1;
         const suffix = count[d.id] > 1 ? (LETTERS[seen[d.id] - 1] || seen[d.id]) : '';
-        return makeBattleUnit(atLevel(d, mapLevel(map.levels, d, p.level)), `u${i}`, d.name + suffix, p.x, p.y);
+        const u = makeBattleUnit(atLevel(d, mapLevel(map.levels, d, p.level)), `u${i}`, d.name + suffix, p.x, p.y);
+        return map.mission?.type === 'stealth' && d.side === 'enemy' ? Object.assign(u, guardFields(p, map.w)) : u;
     });
     const reinforcements = (map.reinforcements || [])
         .filter(w => defs.has(w.unitId))
@@ -2158,6 +2440,7 @@ export function createBattle(map, unitDefs, terrainDefs, unitTypes = []) {
         reinforcements,
         unitDefs: unitDefs2,
         ...(map.levels ? { levels: { ...map.levels } } : {}),
+        ...(usesZone(map.mission) && cleanZone(map.zone, map.w, map.h) ? { zone: cleanZone(map.zone, map.w, map.h) } : {}),
         reinfFired: {},
         spawnCount: {},
         nextUid: 1,
@@ -2172,8 +2455,8 @@ export function createBattle(map, unitDefs, terrainDefs, unitTypes = []) {
     return b;
 }
 
-/** 开战前检查任务设置是否完整，返回问题列表 */
-export function validateMission(map, unitDefs) {
+/** 开战前检查任务设置是否完整，返回问题列表；传入地形时还会检查目标区域能否走到 */
+export function validateMission(map, unitDefs, terrains = null) {
     const defs = new Map(unitDefs.map(u => [u.id, u]));
     const placed = (map.placements || []).map(p => defs.get(p.unitId)).filter(Boolean);
     const type = map.mission?.type || 'annihilate';
@@ -2186,5 +2469,56 @@ export function validateMission(map, unitDefs) {
     if (type === 'annihilate' && enemyWaves.some(w => (Number(w.every) || 0) > 0 && !(Number(w.times) || 0)) && !(Number(map.mission?.turns) || 0)) {
         problems.push('歼灭战中有无限次的敌方增援，敌人永远杀不完，请限制增援次数');
     }
+    if (ZONE_MISSIONS.has(type)) problems.push(...zoneProblems(map, defs, type, terrains));
+    if (type === 'stealth') {
+        if (!placed.some(d => d.side === 'enemy' && Number(d.vision ?? DEFAULT_VISION) > 0)) problems.push('潜入战需要放置至少一个有视野的敌人');
+        else if (terrains) {
+            const seen = spotted(createBattle(map, unitDefs, Array.isArray(terrains) ? terrains : Object.values(terrains)));
+            if (seen) problems.push(`开战时${seen}，请调整位置或敌人的朝向`);
+        }
+    }
+    const next = map.mission?.fallback;
+    if (next) {
+        if (next.type === type || next.type === 'stealth' || !MISSION_NAMES[next.type]) problems.push('次要目标需要是与主要任务不同的类型，并且不能是潜入战');
+        else problems.push(...validateMission({ ...map, mission: next }, unitDefs, terrains).filter(p => !problems.includes(p)).map(p => `次要目标：${p}`));
+    }
     return problems;
+}
+
+function zoneProblems(map, defs, type, terrains) {
+    const name = MISSION_NAMES[type], zone = cleanZone(map.zone, map.w, map.h);
+    const all = (map.placements || []).map(p => ({ ...p, d: defs.get(p.unitId) })).filter(p => p.d && p.d.kind !== 'object');
+    const mine = all.filter(p => p.d.side === 'player'), need = Math.max(0, Number(map.mission.need ?? 1) || 0);
+    const goers = { escape: mine, stealth: mine, escort: all.filter(p => p.d.side !== 'enemy' && p.d.keyTarget), chase: all.filter(p => p.d.side === 'enemy' && p.d.keyTarget), capture: mine }[type];
+    const out = [];
+    if (type === 'escort' && !goers.length) out.push('护送战需要放置一个我方/友军的「关键目标」角色（不能是建筑）');
+    if (type === 'chase' && !goers.length) out.push('追击战需要放置一个敌方的「关键目标」角色（不能是建筑）');
+    if (!zone) return [...out, `${name}需要在地图上画出「目标区域」`];
+    const waves = (map.reinforcements || []).filter(w => defs.get(w.unitId)?.side === 'player' && defs.get(w.unitId).kind !== 'object');
+    if (['escape', 'stealth'].includes(type) && need > mine.length && !waves.length) out.push(`${name}需要 ${need} 人抵达，但只放置了 ${mine.length} 名我方角色`);
+    const inside = goers.filter(p => inZone(zone, p));
+    if (type !== 'capture' && inside.length) out.push(`「${inside[0].d.name}」开战时已经在目标区域里，请放到区域外`);
+    if (!terrains || !goers.length) return out;
+    const probe = { w: map.w, h: map.h, tiles: map.tiles, terrains: Array.isArray(terrains) ? Object.fromEntries(terrains.map(t => [t.id, t])) : terrains };
+    const parts = type === 'capture' ? zoneParts(zone) : [zone];
+    const canReach = (p, tiles) => {
+        const unit = { flying: !!p.d.flying }, seen = new Set([`${p.x},${p.y}`]), queue = [[p.x, p.y]];
+        for (const [x, y] of queue) {
+            if (inZone(tiles, { x, y })) return true;
+            for (const [dx, dy] of DIRS) {
+                const k = `${x + dx},${y + dy}`;
+                if (seen.has(k) || !inBounds(probe, x + dx, y + dy) || !isFinite(enterCost(probe, unit, x + dx, y + dy))) continue;
+                seen.add(k); queue.push([x + dx, y + dy]);
+            }
+        }
+        return false;
+    };
+    if (type === 'escort' || type === 'chase') {
+        const stuck = goers.find(p => !canReach(p, zone));
+        if (stuck) out.push(`「${stuck.d.name}」走不到目标区域，请检查地形`);
+    } else if (parts.some(tiles => !mine.some(p => canReach(p, tiles)))) out.push(`我方角色走不到${type === 'capture' ? '其中一处据点' : '目标区域'}，请检查地形`);
+    const stand = zone.filter(p => isFinite(enterCost(probe, { flying: false }, p.x, p.y))).length;
+    const crowd = ['escape', 'stealth'].includes(type) ? need || mine.length : type === 'escort' ? goers.length : 0;
+    if (crowd > stand) out.push(`目标区域只有 ${stand} 格能站人，至少需要 ${crowd} 格`);
+    return out;
 }
