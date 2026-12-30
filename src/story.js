@@ -1,9 +1,9 @@
 // 剧情同步（纯逻辑）：插件 LLM 读取聊天记录的范围与提示词、角色成长的提示词 / 校验 / 差异 / 应用
 import { uid } from './defaults.js';
 import { normalizeSkill, SIDE_NAMES } from './engine.js';
-import { SCHEMA, designRules, existingContent, normalizeDesign, applyDesign, skillFrom, traitFrom, int, str, bool, pick, arr } from './designer.js';
+import { SCHEMA, designRules, existingContent, normalizeDesign, applyDesign, growthFrom, AIS, AI_NAMES, skillFrom, traitFrom, int, str, bool, pick, arr } from './designer.js';
 import { skillSummary } from './narrator.js';
-import { battleGain, isGrowing, inSquad, growthConfig, keepGrowth } from './growth.js';
+import { battleGain, isGrowing, inSquad, canJoinSquad, growthConfig, keepGrowth, GROWTH_FOCUS, XP_TRIGGERS } from './growth.js';
 
 export const STORY_KINDS = { grow: '角色成长', battle: '剧情关卡' };
 export const SYNC_TRIGGERS = { interval: '每隔几轮对话自动同步', manual: '只在我点击时同步' };
@@ -34,7 +34,7 @@ export function syncWindow({ syncedTo = -1, to, depth = 20, from = null }) {
 
 // ---------------------------------------------------------------- 角色成长：提示词
 
-const GROWTH_SCHEMA = `{
+export const GROWTH_SCHEMA = `{
   "updates": [{
     "unit": "要修改的已有单位名",
     "reason": "剧情依据（一句话）",
@@ -58,11 +58,14 @@ function skillKey(sk) {
         (sk.effects || []).map(e => [e.type, Number(e.value) || 0, Number(e.turns) || 0])]);
 }
 
-/** 给 AI 看的单位完整资料（用于精确修改） */
-function unitSheet(u, types) {
+/** 给 AI 看的单位完整资料（用于精确修改）；full：附上 AI 行为与成长设置，供调整玩法体验使用 */
+export function unitSheet(u, types, full = false) {
     const type = types.find(t => t.id === u.typeId)?.name || '';
     return JSON.stringify({
         name: u.name, side: u.side, type: type || undefined, aliases: u.aliases || undefined,
+        kind: full && u.kind === 'object' ? 'object' : undefined,
+        ai: full && u.kind !== 'object' ? u.ai : undefined,
+        growth: full && isGrowing(u) ? growthBrief(growthConfig(u.growth)) : undefined,
         squad: inSquad(u) || undefined,
         level: isGrowing(u) ? growthConfig(u.growth).level : undefined,
         hp: u.hp, atk: u.atk, matk: u.matk, def: u.def, mdef: u.mdef, agi: u.agi, mov: u.mov, tough: u.tough, vision: u.vision,
@@ -75,10 +78,13 @@ function unitSheet(u, types) {
     });
 }
 
+const growthBrief = ({ maxLevel, baseXp, stepXp, xpRate, rate, focus, triggers }) => ({ maxLevel, baseXp, stepXp, xpRate, rate, focus,
+    triggers: Object.fromEntries(Object.entries(triggers).map(([k, t]) => [k, t.on ? t.xp : false])) });
+
 const GROWTH_RULES = [
     '只修改剧情明确支持的部分：学会新能力就加技能，装备了新武器就改武器和相应属性，修行成长就小幅提高属性；没有发生变化的角色不要输出。',
     '成长要克制：一次剧情事件一般只让属性提高 1–3 点，新技能的强度与角色现有技能相当；能力要符合世界观设定（世界书与角色设定）。',
-    '新同伴加入时放在 newUnits 里（side 为 player 或 ally），数值参考同等级的已有我方单位。',
+    '新同伴加入时放在 newUnits 里（side 为 player 或 ally；成为玩家的长期伙伴时写 squad: true 并按定位写 growth），数值参考同等级的已有我方单位。',
 ];
 
 /** 字段格式与规则说明（成长与剧情同步共用） */
@@ -184,7 +190,7 @@ export function normalizeSync(raw) {
 
 const NUMBERS = { hp: ['HP', 1, 9999], atk: ['ATK', 0, 999], matk: ['MATK', 0, 999], def: ['DEF', 0, 999], mdef: ['MDEF', 0, 999], agi: ['AGI', 0, 999], mov: ['MOV', 0, 20],
     tough: ['韧性', 0, 10], vision: ['视野', 0, 20], rangeMin: ['最小射程', 1, 20], rangeMax: ['最大射程', 1, 20] };
-const FIELD_LABELS = { atkType: '攻击类型', attackOrder: '攻击顺序', weaponName: '武器', flying: '飞行', antiAir: '普通攻击对空', typeId: '兵种', aliases: '别名' };
+const FIELD_LABELS = { ai: 'AI 行为', mapReckless: 'MAP 攻击不顾误伤', squad: '编入小队', atkType: '攻击类型', attackOrder: '攻击顺序', weaponName: '武器', flying: '飞行', antiAir: '普通攻击对空', typeId: '兵种', aliases: '别名' };
 
 function findUnit(profile, name) {
     const n = str(name);
@@ -197,7 +203,7 @@ function findUnit(profile, name) {
  * 把模型给出的成长转换成可预览、可应用的修改
  * @returns {{updates:object[], design:{unitTypes:object[], terrains:[], units:object[], maps:[], warnings:string[]}, warnings:string[]}}
  */
-export function normalizeGrowth(raw, profile, { entries = [] } = {}) {
+export function normalizeGrowth(raw, profile, { entries = [], tune = false } = {}) {
     const warnings = [];
     const design = normalizeDesign({ units: raw.newUnits || raw.units, unitTypes: raw.unitTypes }, profile, { entries });
     warnings.push(...design.warnings);
@@ -206,8 +212,10 @@ export function normalizeGrowth(raw, profile, { entries = [] } = {}) {
     for (const r of arr(raw.updates)) {
         const u = findUnit(profile, r?.unit ?? r?.name);
         if (!u) { warnings.push(`成长对象「${str(r?.unit ?? r?.name)}」不在资料卡中，已忽略（新同伴请放在 newUnits）`); continue; }
-        if (u.kind === 'object') { warnings.push(`「${u.name}」是建筑，不能成长`); continue; }
-        const c = r.changes || r.stats || {};
+        const object = u.kind === 'object';
+        if (object && !tune) { warnings.push(`「${u.name}」是建筑，不能成长`); continue; }
+        let c = r.changes || r.stats || {};
+        if (object) c = Object.fromEntries(['hp', 'def', 'mdef'].filter(k => k in c).map(k => [k, c[k]]));
         const patch = {};
         for (const [k, [, min, max]] of Object.entries(NUMBERS)) if (k in c) {
             const v = int(c[k], u[k], min, max);
@@ -224,6 +232,23 @@ export function normalizeGrowth(raw, profile, { entries = [] } = {}) {
             const t = str(c.type) ? types.find(x => x.name === str(c.type)) : null;
             if (str(c.type) && !t) warnings.push(`「${u.name}」的新兵种「${str(c.type)}」不存在，已忽略`);
             else if ((t?.id || '') !== (u.typeId || '')) patch.typeId = t?.id || '';
+        }
+
+        if (tune) {
+            if ('ai' in c && pick(c.ai, AIS, u.ai) !== u.ai) patch.ai = c.ai;
+            if ('mapReckless' in c && bool(c.mapReckless) !== (u.mapReckless !== false)) patch.mapReckless = bool(c.mapReckless);
+            if ('squad' in c && bool(c.squad) !== !!u.squad) {
+                if (canJoinSquad(u)) patch.squad = bool(c.squad);
+                else warnings.push(`「${u.name}」不能编入小队，已忽略`);
+            }
+            if (c.growth && typeof c.growth === 'object') {
+                // 等级、经验和已获得的属性不由 AI 修改
+                const now = growthConfig(u.growth), { level, xp, gained, carry, ...set } = c.growth;
+                const next = growthFrom(set, u.growth ? { ...now, enabled: true } : null);
+                Object.assign(next, { level: now.level, xp: now.xp, gained: now.gained, carry: now.carry });
+                if (!(patch.squad ?? inSquad(u))) warnings.push(`「${u.name}」没有编入小队，成长设置已忽略`);
+                else if (JSON.stringify(next) !== JSON.stringify(now)) patch.growth = next;
+            }
         }
 
         const removeSkills = arr(r.removeSkills).map(n => u.skills.find(s => s.name === str(n?.name ?? n)) || (warnings.push(`「${u.name}」没有技能「${str(n?.name ?? n)}」，无法移除`), null)).filter(Boolean);
@@ -257,6 +282,16 @@ export function normalizeGrowth(raw, profile, { entries = [] } = {}) {
     return { updates, design, warnings };
 }
 
+function growthDiff(a, b) {
+    if (!b.enabled) return '成长：关闭';
+    const out = [], num = { maxLevel: '等级上限', baseXp: '首次升级经验', stepXp: '每级多需经验', xpRate: '经验倍率 %', rate: '成长倍率 %' };
+    if (!a.enabled) out.push('开启');
+    if (!a.enabled || a.focus !== b.focus) out.push(`侧重 ${GROWTH_FOCUS[b.focus].label}`);
+    for (const [k, l] of Object.entries(num)) if (a[k] !== b[k]) out.push(`${l} ${a[k]} → ${b[k]}`);
+    for (const [k, d] of Object.entries(XP_TRIGGERS)) if (a.triggers[k].on !== b.triggers[k].on || (b.triggers[k].on && a.triggers[k].xp !== b.triggers[k].xp)) out.push(`${d.label}${b.triggers[k].on ? ` ${b.triggers[k].xp} 经验` : '不再获得经验'}`);
+    return `成长：${out.join('，') || '微调'}`;
+}
+
 /** 一条成长的可读说明（用于预览、提示和记录） */
 export function growthLines(update, unit, types = []) {
     const lines = [];
@@ -264,6 +299,8 @@ export function growthLines(update, unit, types = []) {
     for (const [k, v] of Object.entries(update.patch)) {
         if (NUMBERS[k]) lines.push(`${NUMBERS[k][0]} ${unit[k]} → ${v}`);
         else if (k === 'typeId') lines.push(`兵种 ${typeName(unit.typeId)} → ${typeName(v)}`);
+        else if (k === 'growth') lines.push(growthDiff(growthConfig(unit.growth), v));
+        else if (k === 'ai') lines.push(`${FIELD_LABELS[k]}：${AI_NAMES[unit.ai] || unit.ai} → ${AI_NAMES[v]}`);
         else if (typeof v === 'boolean') lines.push(`${FIELD_LABELS[k]}：${v ? '是' : '否'}`);
         else lines.push(`${FIELD_LABELS[k]}：${unit[k] || '无'} → ${v || '无'}`);
     }

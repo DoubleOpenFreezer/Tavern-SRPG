@@ -1,20 +1,26 @@
 // AI 设计助手（纯逻辑）：生成提示词、解析回复、校验并转换成资料卡数据、导入资料卡
 import { makeUnit, makeSkill, makeMap, makeWave, makeUnitType, makeTrait, uid } from './defaults.js';
 import { EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, terrainEffectSummary, MISSION_NAMES, normalizeSkill, enterCost, validateMission, DEFAULT_VISION } from './engine.js';
-import { TILES, findTile, tileCatalog } from './tiles.js';
+import { TILES, findTile, tileCatalog, terrainFromTile } from './tiles.js';
+import { growthConfig, canJoinSquad, GROWTH_FOCUS, XP_TRIGGERS } from './growth.js';
+import { experienceLines } from './experience.js';
 
 export const DESIGN_TASKS = {
     story: '根据剧情创建关卡',
     growth: '根据剧情更新单位（成长、新技能、新同伴）',
     battle: '整场战斗（地图＋需要的单位、地形、兵种）',
     map: '地图',
+    campaign: '连续战役（多张前后相连的地图）',
+    party: '玩家小队（角色、技能与成长方向）',
+    tune: '调整玩法体验（修改已有的规则、单位和地图）',
     units: '单位',
     terrains: '地形',
     types: '兵种与克制',
 };
 
 const SIDES = ['player', 'enemy', 'ally'];
-const AIS = ['aggressive', 'defensive', 'stationary', 'ranged', 'flee'];
+export const AI_NAMES = { aggressive: '主动出击', defensive: '原地迎击', stationary: '固守不动', ranged: '远程游击', flee: '逃跑' };
+export const AIS = Object.keys(AI_NAMES);
 const KEYS = ['unitTypes', 'terrains', 'units', 'maps'];
 export const DESIGN_LABELS = { unitTypes: '兵种', terrains: '地形', units: '单位', maps: '地图' };
 
@@ -64,7 +70,17 @@ export function designRules(rules = {}) {
         '- 地形属性：moveCost 移动消耗；passable 步行可通过；flyable 飞行可通过；avoid 闪避加成%；defBonus 减伤%；healPct 回合回复%；visionBonus 视野加成；conceal 隐蔽距离（单位只能被这么近的敌人发现）；blockSight 遮挡视线。',
         `- 地形 tile 是格子的像素图，按外观选最接近的 id，没有合适的就省略（只显示颜色和符号）；数值仍要自己写。可选：${tileCatalog().join('；')}。`,
         '- 单位放在能站立的格子上，不要两个单位放在同一格；我方通常在一侧，敌方在另一侧，留出接敌的空间。',
+        '- 玩家本人的单位 aliases 写 {{user}}，角色卡主角的单位写 {{char}}（可以再加其他称呼）：聊天 AI 靠它把棋子和人物对上，头像也会自动使用。',
+        ...growthRules(),
         '- wbEntry：如果单位对应世界书里的某个角色或种族条目，写上条目名（与下方世界书标题一致），插件会自动绑定。',
+    ];
+}
+
+/** 小队与成长的写法（设计助手与创作者工具共用） */
+export function growthRules() {
+    return [
+        '- squad=true 表示编入小队，是属于玩家的角色，只有小队成员能成长；主要伙伴才写，一次性登场的友军不写，敌人和建筑不能编入。',
+        `- growth 成长（需要 squad=true）：战斗中获得经验并升级，全部字段可省略。focus 侧重点：${Object.entries(GROWTH_FOCUS).filter(([k]) => k !== 'custom').map(([k, f]) => `${k}（${f.label}）`).join('、')}；rate 是每级提高属性的倍率 %，xpRate 是经验倍率 %；升到下一级需要 baseXp + stepXp ×（等级 − 1）；triggers 写经验值表示开启、写 false 表示关闭：${Object.entries(XP_TRIGGERS).map(([k, t]) => `${k}（${t.label}，默认${t.on ? ` ${t.xp}` : '关闭'}）`).join('、')}。按角色定位选侧重点和时机，例如治疗者开启 support，前排开启 guard。`,
     ];
 }
 
@@ -78,7 +94,8 @@ export const SCHEMA = `{
     "aliases": "故事中的称呼，逗号分隔", "keyTarget": false, "wbEntry": "对应的世界书条目名（可省略）",
     "hp": 20, "atk": 8, "matk": 4, "def": 4, "mdef": 3, "agi": 5, "mov": 5, "tough": 2, "vision": 4,
     "rangeMin": 1, "rangeMax": 1, "atkType": "physical|magical", "attackOrder": "normal|last", "weaponName": "", "flying": false, "antiAir": false,
-    "ai": "aggressive|defensive|stationary|ranged|flee",
+    "ai": "aggressive|defensive|stationary|ranged|flee", "squad": false,
+    "growth": { "level": 1, "maxLevel": 20, "baseXp": 100, "stepXp": 20, "xpRate": 100, "rate": 100, "focus": "balanced|power|magic|guard|speed", "triggers": { "kill": 30, "victory": 50 } },
     "traits": [{ "name": "特质名", "desc": "说明", "effects": [{ "type": "特质效果 id", "value": 10, "flat": false }] }],
     "skills": [{ "name": "技能名", "kind": "physical|magical|support", "target": "enemy|ally|self|tile", "power": 150,
       "rangeMin": 1, "rangeMax": 1, "radius": 0, "attackMode": "normal|mapLine|mapArea", "lineLength": 3, "mapTargets": "all|enemy",
@@ -97,10 +114,14 @@ const TASK_RULES = {
     story: '根据「最近的剧情」设计一场接下来要发生的战斗：地点、敌人、我方出场角色、任务目标都要与剧情一致（剧情中在场的我方角色才出场）。输出 1 张地图，以及需要的新单位、新地形和兵种；已有的单位和地形直接用名字引用。地图的 name 用剧情中的地点或事件命名，desc 写清战斗的起因与局势。',
     battle: '设计一场完整的战斗：输出 1 张地图，以及这场战斗需要的新单位（我方、敌方，必要时友军和建筑）、新地形和兵种。已有的单位和地形可以直接用名字引用，不必重复输出。',
     map: '设计 1 张地图（maps 数组只放一张）。',
+    campaign: '设计一段连续的战役：输出 {count} 张地图（maps 按先后顺序），以及需要的新单位、新地形和兵种。每张地图的地点、任务类型和玩法要有变化，难度逐步上升，最后一张是高潮；同一批我方角色贯穿始终。每张地图的 name 写成「第一章 地名」的形式，desc 写清与上一场如何衔接。为节省篇幅，敌人尽量在多张地图中复用。',
+    party: '设计玩家的小队：只输出 units（用到不存在的兵种时可以给出 unitTypes），side 都是 player，squad 都是 true，并按角色定位写 growth。成员定位要互补（前排、输出、辅助、侦察等），每人 2–3 个能互相配合的技能和 1 个体现性格的特质。已有的角色不要重复输出。',
     units: '设计单位，只输出 units；如果用到了不存在的兵种，可以在 unitTypes 里一并给出。不要输出 maps。',
     terrains: '设计地形，只输出 terrains。',
     types: '设计兵种及它们之间的克制关系，只输出 unitTypes。可以把已有兵种作为 vs 的 target。',
 };
+
+export const MAP_TASKS = ['battle', 'map', 'story', 'campaign'];
 
 /** 资料卡已有内容的简表 */
 export function existingContent(profile) {
@@ -126,7 +147,7 @@ export function existingContent(profile) {
  * @param {string} [o.feedback]
  * @returns {{system:string, user:string}}
  */
-export function buildDesignPrompt(profile, { task = 'battle', request = '', size = null, allowNew = true, lore = '', character = '', chat = '', previous = '', feedback = '' } = {}) {
+export function buildDesignPrompt(profile, { task = 'battle', request = '', size = null, count = 3, allowNew = true, experience = null, lore = '', character = '', chat = '', previous = '', feedback = '' } = {}) {
     const types = profile.unitTypes || [];
     const rules = profile.rules || {};
     const system = [
@@ -147,10 +168,13 @@ export function buildDesignPrompt(profile, { task = 'battle', request = '', size
     if (lore) ctx.push('## 世界书（世界观设定）', lore, '');
     if (chat) ctx.push('## 最近的剧情（聊天记录，越靠后越新）', chat, '');
     ctx.push(...existingContent(profile));
-    ctx.push('', '## 本次任务', TASK_RULES[task] || TASK_RULES.battle);
-    if (['battle', 'map', 'story'].includes(task) && size?.w && size?.h) ctx.push(`地图尺寸：宽 ${size.w} × 高 ${size.h}。`);
+    ctx.push('', '## 本次任务', (TASK_RULES[task] || TASK_RULES.battle).replace('{count}', count));
+    if (['battle', 'map', 'story', 'campaign'].includes(task) && size?.w && size?.h) ctx.push(`地图尺寸：宽 ${size.w} × 高 ${size.h}。`);
     if (task === 'map' && !allowNew) ctx.push('只能使用已有的单位和地形，不要输出 units、terrains、unitTypes。');
     if (task === 'map' && allowNew) ctx.push('如果已有的单位或地形不够用，可以在 units、terrains、unitTypes 中新建。');
+    if (MAP_TASKS.includes(task)) ctx.push(`地图可以直接使用这些预设地形的名字，它们自带数值和像素图，不必在 terrains 里定义：${Object.values(TILES).map(t => t.name).filter(n => !(profile.terrains || []).some(t => t.name === n)).join('、')}。`);
+    const exp = experienceLines(experience || {});
+    if (exp.length) ctx.push('', '## 玩家想要的体验（与用户的要求冲突时，以用户的要求为准；与本次任务无关的忽略）', ...exp);
     if (request.trim()) ctx.push('', '## 用户的要求', request.trim());
     if (previous) {
         ctx.push('', '## 上一版设计', previous);
@@ -274,7 +298,16 @@ export function normalizeDesign(raw, profile, { entries = [] } = {}) {
             }).filter(Boolean),
         });
     }
-    const terrainRef = name => fresh(out.terrains, str(name)) || findBy(profile.terrains || [], str(name)) || null;
+    // 没有定义但与像素地块预设同名的地形（沙滩、地牢墙壁…）直接使用预设
+    const presetTerrain = name => {
+        const tile = Object.values(TILES).find(t => t.name === name)?.id;
+        if (!tile) return null;
+        const t = terrainFromTile(tile, uid('ter'));
+        original.set(t, name);
+        out.terrains.push(t);
+        return t;
+    };
+    const terrainRef = name => fresh(out.terrains, str(name)) || findBy(profile.terrains || [], str(name)) || presetTerrain(str(name));
 
     // 单位
     const unitNames = new Set((profile.units || []).map(u => u.name));
@@ -297,6 +330,15 @@ export function normalizeDesign(raw, profile, { entries = [] } = {}) {
         if (object) Object.assign(u, { atk: 0, matk: 0, agi: 0, mov: 0, tough: 0 });
         u.traits = arr(r.traits).map(t => traitFrom(t, u, warnings));
         u.skills = object ? [] : arr(r.skills).map(s => skillFrom(s, u, warnings)).filter(Boolean);
+        u.mapReckless = bool(r.mapReckless, true);
+        if (bool(r.squad)) {
+            if (canJoinSquad(u)) u.squad = true;
+            else warnings.push(`单位「${name}」不能编入小队（squad）：只有我方 / 友军的角色可以`);
+        }
+        if (r.growth && typeof r.growth === 'object') {
+            if (u.squad) u.growth = growthFrom(r.growth);
+            else if (bool(r.growth.enabled, true)) warnings.push(`单位「${name}」的 growth 需要同时设置 "squad": true 才会生效，已忽略`);
+        }
         const wanted = str(r.wbEntry);
         const entry = wanted ? entries.find(e => e.label === wanted) || entries.find(e => e.keys?.includes(wanted)) : null;
         if (entry) u.wb = { book: entry.book, uid: entry.uid, label: entry.label, keys: entry.keys || [] };
@@ -351,6 +393,48 @@ export function skillFrom(s, u, warnings) {
     return normalizeSkill(sk);
 }
 
+/** 模型给出的成长设置 → 资料卡格式；base 为已有的设置（只覆盖写了的字段） */
+export function growthFrom(g, base = null) {
+    const triggers = Object.fromEntries(Object.entries(g.triggers && typeof g.triggers === 'object' ? g.triggers : {}).map(([k, v]) =>
+        [k, v === false ? { ...base?.triggers?.[k], on: false } : v === true ? { ...base?.triggers?.[k], on: true } : v && typeof v === 'object' ? v : { on: true, xp: v }]));
+    return growthConfig({ enabled: true, ...base, ...g, triggers: { ...base?.triggers, ...triggers } });
+}
+
+export function missionFrom(m = {}) {
+    return { type: pick(m.type, Object.keys(MISSION_NAMES), 'annihilate'), turns: int(m.turns, 0, 0, 99), ...(m.type === 'defend' ? { lossLimit: int(m.lossLimit, 1, 1, 99) } : {}) };
+}
+
+export function waveFrom(v, unit, { w, h }) {
+    return makeWave({ unitId: unit.id, x: int(v.x, w, 1, w) - 1, y: int(v.y, 1, 1, h) - 1,
+        count: int(v.count, 1, 1, 20), startTurn: int(v.startTurn, 2, 1, 99), every: int(v.every, 0, 0, 99), times: int(v.times, 0, 0, 99) });
+}
+
+/** 在地图上放置单位：首选格子不能站时，在 2 格内找一个空位；返回 (p, unit) => 放置 | null */
+export function placer({ w, h, tiles, placements = [] }, terrains, label, warnings) {
+    const probe = { w, h, tiles, terrains };
+    const taken = new Set(placements.map(p => `${p.x},${p.y}`));
+    const spot = (x, y, unit) => {
+        for (let d = 0; d <= 2; d++) {
+            for (let dy = -d; dy <= d; dy++) for (let dx = -d; dx <= d; dx++) {
+                if (Math.abs(dx) + Math.abs(dy) !== d) continue;
+                const nx = x + dx, ny = y + dy;
+                if (nx < 0 || ny < 0 || nx >= w || ny >= h || taken.has(`${nx},${ny}`)) continue;
+                if (!Number.isFinite(enterCost(probe, { flying: unit.kind !== 'object' && !!unit.flying }, nx, ny))) continue;
+                return [nx, ny];
+            }
+        }
+        return null;
+    };
+    return (p, unit) => {
+        const x = int(p.x, 1, 1, w) - 1, y = int(p.y, 1, 1, h) - 1;
+        const at = spot(x, y, unit);
+        if (!at) { warnings.push(`${label}中「${unit.name}」(${x + 1},${y + 1}) 附近没有可站立的空格，已跳过`); return null; }
+        if (at[0] !== x || at[1] !== y) warnings.push(`${label}中「${unit.name}」的位置 (${x + 1},${y + 1}) 无法站立或已被占用，挪到了 (${at[0] + 1},${at[1] + 1})`);
+        taken.add(`${at[0]},${at[1]}`);
+        return { unitId: unit.id, x: at[0], y: at[1] };
+    };
+}
+
 function mapFrom(r, profile, out, { terrainRef, unitRef, warnings }) {
     const name = str(r?.name, 'AI 地图') || 'AI 地图';
     const label = `地图「${name}」`;
@@ -376,43 +460,22 @@ function mapFrom(r, profile, out, { terrainRef, unitRef, warnings }) {
     if (unknown.size) warnings.push(`${label}中的地形「${[...unknown].slice(0, 5).join('、')}」不存在，已替换为「${fallback?.name || '平原'}」`);
 
     const terrains = Object.fromEntries([...(profile.terrains || []), ...out.terrains].map(t => [t.id, t]));
-    const probe = { w, h, tiles, terrains };
-    const taken = new Set();
-    const spot = (x, y, unit) => {
-        // 首选格子不能站时，在 2 格内找一个空位
-        for (let d = 0; d <= 2; d++) {
-            for (let dy = -d; dy <= d; dy++) for (let dx = -d; dx <= d; dx++) {
-                if (Math.abs(dx) + Math.abs(dy) !== d) continue;
-                const nx = x + dx, ny = y + dy;
-                if (nx < 0 || ny < 0 || nx >= w || ny >= h || taken.has(`${nx},${ny}`)) continue;
-                if (!Number.isFinite(enterCost(probe, { flying: unit.kind !== 'object' && !!unit.flying }, nx, ny))) continue;
-                return [nx, ny];
-            }
-        }
-        return null;
-    };
-    const placements = [];
+    const place = placer({ w, h, tiles }, terrains, label, warnings);
+    const placements = [], reinforcements = [];
     for (const p of arr(r.placements)) {
         const unit = unitRef(p?.unit ?? p?.name);
         if (!unit) { warnings.push(`${label}中的单位「${str(p?.unit ?? p?.name)}」不存在，已跳过`); continue; }
-        const x = int(p.x, 1, 1, w) - 1, y = int(p.y, 1, 1, h) - 1;
-        const at = spot(x, y, unit);
-        if (!at) { warnings.push(`${label}中「${unit.name}」(${x + 1},${y + 1}) 附近没有可站立的空格，已跳过`); continue; }
-        if (at[0] !== x || at[1] !== y) warnings.push(`${label}中「${unit.name}」的位置 (${x + 1},${y + 1}) 无法站立或已被占用，挪到了 (${at[0] + 1},${at[1] + 1})`);
-        taken.add(`${at[0]},${at[1]}`);
-        placements.push({ unitId: unit.id, x: at[0], y: at[1] });
+        const got = place(p, unit);
+        if (got) placements.push(got);
     }
-    const reinforcements = [];
     for (const v of arr(r.reinforcements)) {
         const unit = unitRef(v?.unit ?? v?.name);
         if (!unit) { warnings.push(`${label}的增援单位「${str(v?.unit ?? v?.name)}」不存在，已跳过`); continue; }
-        reinforcements.push(makeWave({ unitId: unit.id, x: int(v.x, w, 1, w) - 1, y: int(v.y, 1, 1, h) - 1,
-            count: int(v.count, 1, 1, 20), startTurn: int(v.startTurn, 2, 1, 99), every: int(v.every, 0, 0, 99), times: int(v.times, 0, 0, 99) }));
+        reinforcements.push(waveFrom(v, unit, { w, h }));
     }
-    const m = r.mission || {};
     const map = makeMap({
         name, desc: str(r.desc), w, h, tiles, placements, reinforcements,
-        mission: { type: pick(m.type, Object.keys(MISSION_NAMES), 'annihilate'), turns: int(m.turns, 0, 0, 99), ...(m.type === 'defend' ? { lossLimit: int(m.lossLimit, 1, 1, 99) } : {}) },
+        mission: missionFrom(r.mission || {}),
         fog: { enabled: bool(r.fog?.enabled ?? r.fog), ai: bool(r.fog?.ai, true) },
     });
     const problems = validateMission(map, [...(profile.units || []), ...out.units]);

@@ -368,6 +368,7 @@ export function defaultSettings() {
             books: null, // 读取哪些世界书；null＝自动（当前角色、聊天和全局启用的世界书）
             includeChar: true, // 附带角色卡设定
             loreChars: 24000, // 世界书内容的字数上限
+            experience: { difficulty: '', length: '', party: '', growth: '', focus: [], note: '' }, // 体验偏好，见 experience.js
             // 剧情同步：由这里配置的模型（不是聊天 AI）读取聊天记录，找出角色成长、即将开始的战斗和战场变化
             story: {
                 enabled: false,

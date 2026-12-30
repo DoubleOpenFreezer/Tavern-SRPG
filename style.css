@@ -614,6 +614,14 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 /* 小窗较矮时，确认按钮始终可见 */
 .tsrpg-panel.compact .tsrpg-engagement-buttons { position: sticky; bottom: -10px; z-index: 6; margin-bottom: 0; padding: 6px 0; background: color-mix(in srgb, var(--tsrpg-bg) 90%, #000); border-radius: 8px; }
 
+/* AI 设计：体验偏好与试玩评估 */
+.tsrpg-chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+button.tsrpg-chip { cursor: pointer; font: inherit; font-size: 12.5px; padding: 3px 11px; color: inherit; background: transparent; border-color: var(--tsrpg-border); }
+button.tsrpg-chip:hover { border-color: var(--tsrpg-accent); }
+button.tsrpg-chip.on { background: color-mix(in srgb, var(--tsrpg-accent) 28%, transparent); border-color: var(--tsrpg-accent); }
+button.tsrpg-chip:focus-visible { outline: 2px solid var(--tsrpg-accent); outline-offset: 1px; }
+.tsrpg-playtest { display: flex; flex-direction: column; gap: 3px; padding: 6px 10px; border-left: 3px solid var(--tsrpg-accent); }
+
 /* 技能特写 */
 .tsrpg-board-wrap { position: relative; }
 .tsrpg-cutin { position: absolute; z-index: 5; left: 0; right: 0; top: 50%; height: min(120px, 60%); transform: translateY(-50%); overflow: hidden; pointer-events: none; background: linear-gradient(100deg, #163a7d, #2f6fd6 60%, #163a7d); border-block: 2px solid rgba(255, 255, 255, 0.85); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.6); animation: tsrpg-cutin 0.22s ease-out; }

@@ -1,7 +1,7 @@
 // 创作者工具（纯逻辑，浏览器与 Node 共用）：把按名字引用的「战棋设计」JSON 转成资料卡，或反向导出。
 // 校验与转换复用 AI 设计助手（designer.js）；这里额外检查拼写错误的字段、无效取值和被修正的数值，因为写卡的 agent 需要明确的反馈，而不是默默兜底。
 import { makeProfile, defaultRules, DEFAULT_TERRAINS } from './defaults.js';
-import { SCHEMA, designRules, existingContent, normalizeDesign, applyDesign, designItems, arr, str } from './designer.js';
+import { SCHEMA, designRules, existingContent, normalizeDesign, growthFrom, applyDesign, designItems, arr, str } from './designer.js';
 import { enterCost } from './engine.js';
 import { growthConfig, XP_TRIGGERS, GROWTH_FOCUS, GROWTH_STATS } from './growth.js';
 import { TILES, terrainFromTile } from './tiles.js';
@@ -19,7 +19,6 @@ export const CREATOR_SCHEMA = (() => {
         portrait: '',
         face: { ...DEFAULT_FACE },
         mapReckless: true,
-        squad: false,
         growth: {
             enabled: true, level: 1, maxLevel: 20, baseXp: 100, stepXp: 20, xpRate: 100, rate: 100,
             focus: Object.keys(GROWTH_FOCUS).join('|'), custom: { ...GROWTH_FOCUS.balanced.gains },
@@ -139,11 +138,6 @@ function stableIds(profile) {
     return JSON.parse(JSON.stringify(profile).replace(/"([a-z]+_[a-z0-9]+)"/g, (all, id) => ids.has(id) ? `"${ids.get(id)}"` : all));
 }
 
-function growthFrom(g) {
-    const triggers = Object.fromEntries(Object.entries(g.triggers || {}).map(([k, v]) => [k, v === false ? { on: false } : { on: true, xp: v }]));
-    return growthConfig({ enabled: true, ...g, triggers });
-}
-
 /**
  * @param {object} raw 设计 JSON
  * @param {{id?:string, entries?:{book:string,uid:number,label:string,keys:string[]}[]|null}} [opt]
@@ -177,7 +171,6 @@ export function buildFromDesign(raw, { id, entries = null } = {}) {
         const u = design.units[i], at = `units[${r.name}]`;
         lintChanged(r, u, at, errors, ['squad', 'mapReckless', ...(u.kind === 'object' ? ['atk', 'matk', 'agi', 'mov', 'tough', 'flying', 'antiAir'] : [])]);
         if (u.kind !== 'object') for (const sk of arr(r.skills)) { const got = u.skills.find(x => x.name === str(sk?.name)); if (got) lintChanged(sk, got, `${at}.skills[${sk.name}]`, errors); }
-        if (r.mapReckless === false) u.mapReckless = false;
         const portrait = str(r.portrait);
         if (['', 'none', 'user', 'char'].includes(portrait) || (isImageUrl(portrait) && !isLocalImage(portrait))) u.portrait = portrait;
         else errors.push(`${at}.portrait 应为 user、char、none，或 http(s) / data:image 图片地址；写本地文件时要用命令行工具处理`);
@@ -185,15 +178,7 @@ export function buildFromDesign(raw, { id, entries = null } = {}) {
             u.face = faceOf(r);
             lintChanged(r.face, u.face, `${at}.face`, errors);
         }
-        if (r.squad === true) {
-            if (u.kind === 'object' || u.side === 'enemy') errors.push(`${at}.squad：只有我方 / 友军的角色能编入小队`);
-            else u.squad = true;
-        }
-        if (r.growth && typeof r.growth === 'object') {
-            u.growth = growthFrom(r.growth);
-            lintChanged(r.growth, u.growth, `${at}.growth`, errors);
-            if (u.growth.enabled && !u.squad) errors.push(`${at}.growth 需要同时设置 "squad": true 才会生效`);
-        }
+        if (r.growth && typeof r.growth === 'object') lintChanged(r.growth, growthFrom(r.growth), `${at}.growth`, errors); // squad 与 growth 的冲突由 normalizeDesign 报告
     });
 
     applyDesign(base, design, new Set(designItems(design).map(d => d.item.id)));
@@ -338,12 +323,9 @@ export function formatGuide() {
         '',
         '## 创作者专用字段',
         '',
-        '- 单位的 `squad: true`：编入小队，表示这是属于玩家的角色。只有小队成员能成长；敌人和建筑不能编入。',
-        '- 单位的 `growth`（需要同时写 `squad: true`）：战斗中获得经验并升级。全部可省略，默认值：',
+        '- 单位的 `growth` 还可以写 `enabled` 和 `custom`，默认值：',
         `  \`${JSON.stringify(CREATOR_SCHEMA.units[0].growth).replace(/"triggers":.*$/, '"triggers":{…}}')}\``,
-        `  - \`focus\` 侧重点：${Object.entries(GROWTH_FOCUS).map(([k, f]) => `${k}（${f.label}）`).join('、')}；只有 custom 会读取 \`custom\`（每级提高的属性）。`,
-        '  - `rate` 是每级提高属性的倍率 %，`xpRate` 是经验倍率 %；升到下一级需要 `baseXp + stepXp × (等级 − 1)`。',
-        `  - \`triggers\` 写经验值表示开启，写 false 表示关闭：${Object.entries(XP_TRIGGERS).map(([k, t]) => `${k}（${t.label}，默认${t.on ? ` ${t.xp}` : '关闭'}）`).join('、')}。`,
+        '  - `focus` 写 `custom` 时，每级提高的属性由 `custom` 决定。',
         '- 单位的 `portrait` 立绘：`http(s)://` 或 `data:image/…;base64,` 图片地址，或相对于设计文件的本地图片路径（如 `images/艾琳.png`，由命令行工具内嵌进角色卡），`char`＝当前角色卡头像，`user`＝用户头像，`none`＝不显示；省略时按 `{{char}}` / `{{user}}` 别名自动使用头像。没有现成图片就省略，不要编造地址。',
         '- 单位的 `face` 头像取景：`x` / `y` 是横向 / 纵向位置（0–100，y 越小越靠上），`zoom` 是放大倍数（1–5）。棋子只显示这一块，全身立绘通常需要 `zoom` 2 左右；半身像可以省略。',
         '- 单位的 `mapReckless: false`：AI 使用 MAP 攻击时会避免误伤同伴。',

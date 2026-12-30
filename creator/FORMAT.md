@@ -17,7 +17,8 @@
     "aliases": "故事中的称呼，逗号分隔", "keyTarget": false, "wbEntry": "对应的世界书条目名（可省略）",
     "hp": 20, "atk": 8, "matk": 4, "def": 4, "mdef": 3, "agi": 5, "mov": 5, "tough": 2, "vision": 4,
     "rangeMin": 1, "rangeMax": 1, "atkType": "physical|magical", "attackOrder": "normal|last", "weaponName": "", "flying": false, "antiAir": false,
-    "ai": "aggressive|defensive|stationary|ranged|flee",
+    "ai": "aggressive|defensive|stationary|ranged|flee", "squad": false,
+    "growth": { "level": 1, "maxLevel": 20, "baseXp": 100, "stepXp": 20, "xpRate": 100, "rate": 100, "focus": "balanced|power|magic|guard|speed", "triggers": { "kill": 30, "victory": 50 } },
     "traits": [{ "name": "特质名", "desc": "说明", "effects": [{ "type": "特质效果 id", "value": 10, "flat": false }] }],
     "skills": [{ "name": "技能名", "kind": "physical|magical|support", "target": "enemy|ally|self|tile", "power": 150,
       "rangeMin": 1, "rangeMax": 1, "radius": 0, "attackMode": "normal|mapLine|mapArea", "lineLength": 3, "mapTargets": "all|enemy",
@@ -50,16 +51,16 @@
 - 地形属性：moveCost 移动消耗；passable 步行可通过；flyable 飞行可通过；avoid 闪避加成%；defBonus 减伤%；healPct 回合回复%；visionBonus 视野加成；conceal 隐蔽距离（单位只能被这么近的敌人发现）；blockSight 遮挡视线。
 - 地形 tile 是格子的像素图，按外观选最接近的 id，没有合适的就省略（只显示颜色和符号）；数值仍要自己写。可选：草原：grass（平原）、flowers（花田）、tallgrass（草丛）、dirt（土路）、forest（森林）、mountain（山地）、river（河流）、bridge（桥梁）、canyon（峡谷）；城镇：cobble（石板路）、castle_wall（城墙）、fort（堡垒）、house（民居）、fence（木栅栏）；室内：wood_floor（木地板）、tile_floor（石砖地）、carpet（地毯）、indoor_wall（室内墙壁）、door（门）、table（桌子）、bookshelf（书架）；地下城：dungeon_floor（地牢地面）、dungeon_wall（地牢墙壁）、rubble（碎石堆）、spikes（尖刺陷阱）、pit（深坑）；火山：ash_ground（火山岩地）、ember_crack（灼热裂隙）、lava（熔岩）、volcanic_rock（黑曜岩丘）、volcano（火山口）；海滩：beach_sand（沙滩）、shallow（浅水）、sea（海面）、palm（椰树）、reef（礁石）；雪原：snow（雪地）、ice（冰面）、snow_forest（雪松林）、snow_mountain（雪山）、crevasse（冰裂隙）；沙漠：dune（沙地）、cactus（仙人掌）、oasis（绿洲）、quicksand（流沙）、ruins（沙岩遗迹）；沼泽：mud（泥地）、bog（泥沼）、reeds（芦苇）、dead_tree（枯树）、poison（毒沼）。
 - 单位放在能站立的格子上，不要两个单位放在同一格；我方通常在一侧，敌方在另一侧，留出接敌的空间。
+- 玩家本人的单位 aliases 写 {{user}}，角色卡主角的单位写 {{char}}（可以再加其他称呼）：聊天 AI 靠它把棋子和人物对上，头像也会自动使用。
+- squad=true 表示编入小队，是属于玩家的角色，只有小队成员能成长；主要伙伴才写，一次性登场的友军不写，敌人和建筑不能编入。
+- growth 成长（需要 squad=true）：战斗中获得经验并升级，全部字段可省略。focus 侧重点：balanced（均衡）、power（力量（物理攻击））、magic（魔力（魔法攻击））、guard（坚守（生命与防御））、speed（敏捷（命中与闪避））；rate 是每级提高属性的倍率 %，xpRate 是经验倍率 %；升到下一级需要 baseXp + stepXp ×（等级 − 1）；triggers 写经验值表示开启、写 false 表示关闭：kill（击败敌人，默认 30）、hit（攻击命中，默认关闭）、support（使用辅助技能，默认关闭）、guard（承受攻击并存活，默认关闭）、turn（每经过一回合，默认关闭）、victory（战斗胜利，默认 50）、defeat（战斗失败，默认关闭）。按角色定位选侧重点和时机，例如治疗者开启 support，前排开启 guard。
 - wbEntry：如果单位对应世界书里的某个角色或种族条目，写上条目名（与下方世界书标题一致），插件会自动绑定。
 
 ## 创作者专用字段
 
-- 单位的 `squad: true`：编入小队，表示这是属于玩家的角色。只有小队成员能成长；敌人和建筑不能编入。
-- 单位的 `growth`（需要同时写 `squad: true`）：战斗中获得经验并升级。全部可省略，默认值：
+- 单位的 `growth` 还可以写 `enabled` 和 `custom`，默认值：
   `{"enabled":true,"level":1,"maxLevel":20,"baseXp":100,"stepXp":20,"xpRate":100,"rate":100,"focus":"balanced|power|magic|guard|speed|custom","custom":{"hp":2,"atk":0.7,"matk":0.7,"def":0.5,"mdef":0.5,"agi":0.3},"triggers":{…}}`
-  - `focus` 侧重点：balanced（均衡）、power（力量（物理攻击））、magic（魔力（魔法攻击））、guard（坚守（生命与防御））、speed（敏捷（命中与闪避））、custom（自定义）；只有 custom 会读取 `custom`（每级提高的属性）。
-  - `rate` 是每级提高属性的倍率 %，`xpRate` 是经验倍率 %；升到下一级需要 `baseXp + stepXp × (等级 − 1)`。
-  - `triggers` 写经验值表示开启，写 false 表示关闭：kill（击败敌人，默认 30）、hit（攻击命中，默认关闭）、support（使用辅助技能，默认关闭）、guard（承受攻击并存活，默认关闭）、turn（每经过一回合，默认关闭）、victory（战斗胜利，默认 50）、defeat（战斗失败，默认关闭）。
+  - `focus` 写 `custom` 时，每级提高的属性由 `custom` 决定。
 - 单位的 `portrait` 立绘：`http(s)://` 或 `data:image/…;base64,` 图片地址，或相对于设计文件的本地图片路径（如 `images/艾琳.png`，由命令行工具内嵌进角色卡），`char`＝当前角色卡头像，`user`＝用户头像，`none`＝不显示；省略时按 `{{char}}` / `{{user}}` 别名自动使用头像。没有现成图片就省略，不要编造地址。
 - 单位的 `face` 头像取景：`x` / `y` 是横向 / 纵向位置（0–100，y 越小越靠上），`zoom` 是放大倍数（1–5）。棋子只显示这一块，全身立绘通常需要 `zoom` 2 左右；半身像可以省略。
 - 单位的 `mapReckless: false`：AI 使用 MAP 攻击时会避免误伤同伴。

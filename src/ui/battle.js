@@ -3,6 +3,7 @@ import { h, add, clear, toast, button, select, renderBoard, renderToken, setToke
 import * as E from '../engine.js';
 import { composeMessage, formatEvent, shouldNarrate, missionText, upcomingWaves, skillSummary } from '../narrator.js';
 import { isKeyMoment, pickFocus } from '../scene.js';
+import { AI_NAMES } from '../designer.js';
 import * as ST from '../st.js';
 import { runAiPhases, previewProposals, acceptProposals, rejectProposals } from './llm-flow.js';
 import { COMMANDS } from '../commands.js';
@@ -21,7 +22,6 @@ function battleTerrain(app, b) {
 }
 
 const PHASE = { player: '我方阶段', enemy: '敌方阶段', ally: '友军阶段' };
-const AI_NAMES = { aggressive: '主动出击', defensive: '原地迎击', stationary: '固守不动', ranged: '远程游击', flee: '逃跑' };
 const KIND = { physical: '物理', magical: '魔法', support: '辅助' };
 
 /** 战场交互状态（不持久化） */

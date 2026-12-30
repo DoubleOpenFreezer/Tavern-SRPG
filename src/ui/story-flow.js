@@ -218,7 +218,7 @@ async function runItem(app, item) {
         const hint = `${item.subject}${item.text ? `：${item.text}` : ''}`;
         const prompt = item.kind === 'grow'
             ? buildGrowthPrompt(app.data, { hint, chat: ctx.chat, lore: ctx.lore, character: ctx.character })
-            : buildDesignPrompt(app.data, { task: 'story', request: hint, size: { w: 12, h: 8 }, chat: ctx.chat, lore: ctx.lore, character: ctx.character });
+            : buildDesignPrompt(app.data, { task: 'story', request: hint, size: { w: 12, h: 8 }, experience: cfg.experience, chat: ctx.chat, lore: ctx.lore, character: ctx.character });
         const { text, truncated } = await designerGenerate(cfg, prompt);
         if (ST.currentChatId() !== chatId) return; // 聊天已切换：回到那个聊天时会重新处理
         if (item.status !== 'working') return; // 生成期间楼层被重新生成、删除或提议被忽略：结果作废

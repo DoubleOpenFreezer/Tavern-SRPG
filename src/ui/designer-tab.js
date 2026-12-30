@@ -1,13 +1,17 @@
 // AI 设计页：选择 API、世界书，描述需求，预览 AI 设计的地图 / 单位 / 地形 / 兵种并导入资料卡
 import { h, clear, toast, button, select, field, numInput, textInput, textArea, checkbox, renderBoard, renderToken, terrainSwatch, contrast, textDialog } from './dom.js';
-import { DESIGN_TASKS, DESIGN_LABELS, buildDesignPrompt, parseDesignReply, normalizeDesign, applyDesign, designSummary } from '../designer.js';
+import { DESIGN_TASKS, MAP_TASKS, DESIGN_LABELS, buildDesignPrompt, parseDesignReply, normalizeDesign, applyDesign, designSummary } from '../designer.js';
 import { DESIGN_SOURCES, designerGenerate, fetchModels } from '../ai-api.js';
-import { MISSION_NAMES, matchupLabel, matchup, battleUnitTypes, SIDE_NAMES } from '../engine.js';
+import { validateMission, MISSION_NAMES, matchupLabel, matchup, battleUnitTypes, SIDE_NAMES } from '../engine.js';
 import { skillSummary } from '../narrator.js';
 import * as ST from '../st.js';
 import { buildGrowthPrompt, normalizeGrowth, applyGrowth, growthLines, growthIds, growthSummary, STORY_KINDS, SYNC_TRIGGERS } from '../story.js';
 import { designContext, applyStoryGrowth, undoStoryGrowth, retryStory, dismissStory, syncStory, syncInfo } from './story-flow.js';
 import { startBattle } from './battle.js';
+import { EXPERIENCE, FOCUS, experienceSummary } from '../experience.js';
+import { buildTunePrompt, normalizeTune, applyTune, revertTune, tuneIds, tuneSummary, ruleLines } from '../tune.js';
+import { playtest, playtestText, difficultyAdvice } from '../playtest.js';
+import { growthConfig, isGrowing, GROWTH_FOCUS } from '../growth.js';
 import { uid } from '../defaults.js';
 
 const PLACEHOLDER = {
@@ -15,13 +19,16 @@ const PLACEHOLDER = {
     growth: '可以留空：AI 会从最近的剧情中找出我方角色的成长。也可以写明，例如：艾琳在图书馆学会了「星落」；莉娜作为弓手加入了队伍。',
     battle: '例如：主角一行在夜里穿越精灵森林，被暗影教团伏击；敌人 6 个左右，有一个施法首领；开启战争迷雾。',
     map: '例如：一座被围困的山城，城门在西侧，守城战坚守 6 回合，敌人从东边分批增援。',
+    campaign: '例如：从边境村庄一路打到魔王城的三场战斗：第一场突围，第二场守桥，第三场攻入王座厅。',
+    party: '例如：三人小队，主角是会雷系魔法的剑士，同伴是重甲守卫和神官；神官能驱散负面状态。',
+    tune: '例如：战斗太拖沓，想要更爽快；法师总是一碰就倒；让哥布林更狡猾，会绕后；给骑士开启成长，侧重防御。',
     units: '例如：设计 4 个暗影教团的敌人：两种近战杂兵、一个弓手、一个会召唤和治疗的祭司。',
     terrains: '例如：为冰原战场设计 3 种地形：冰面（滑，移动消耗低但闪避下降）、雪堆、冰裂缝。',
     types: '例如：按这个世界的兵种体系（骑士、游侠、法师、圣职者）设计克制关系。',
 };
 
 function state(app) {
-    app.ds ||= { task: 'story', kind: 'design', growth: null, scope: 'party', storyId: null, request: '', w: 12, h: 8, allowNew: true, busy: false, error: '', reply: '', json: null, design: null,
+    app.ds ||= { task: 'story', kind: 'design', growth: null, tune: null, tuneMap: '', undo: null, count: 3, tests: {}, scope: 'party', storyId: null, request: '', w: 12, h: 8, allowNew: true, busy: false, error: '', reply: '', json: null, design: null,
         profileId: null, chosen: new Set(), imported: new Set(), feedback: '', entries: [], warningsOpen: false, bookNames: null, autoBooks: null, models: [] };
     return app.ds;
 }
@@ -38,6 +45,7 @@ export function renderDesignerTab(app, root) {
         storySection(app, ds),
         apiSection(app, cfg),
         loreSection(app, cfg, ds),
+        experienceSection(app, cfg, ds),
         taskSection(app, ds),
         resultSection(app, ds),
     );
@@ -123,15 +131,49 @@ function loreSection(app, cfg, ds) {
     );
 }
 
-async function buildPrompt(app, ds, revise) {
+// ---------------------------------------------------------------- 体验偏好
+
+function experienceSection(app, cfg, ds) {
+    const e = cfg.experience;
+    const set = k => v => { e[k] = v; app.save(); app.render(); };
+    const note = textArea(e.note, v => { e.note = v; app.save(); }, 2, '例如：不喜欢限时任务；希望敌人有各自的性格；不要召唤类敌人。');
+    return h('details.tsrpg-design-box', { open: ds.expOpen ?? true, ontoggle: ev => { ds.expOpen = ev.target.open; } },
+        h('summary', h('i.fa-solid.fa-sliders'), ' 想要的体验　', h('small.tsrpg-muted', experienceSummary(e))),
+        h('div.tsrpg-grid3', Object.entries(EXPERIENCE).map(([k, { label, options }]) =>
+            field(label, select([['', '由 AI 决定'], ...Object.entries(options).map(([id, o]) => [id, o.label])], e[k], set(k))))),
+        h('div.tsrpg-label', '玩法重点（可多选，建议不超过 3 个）'),
+        h('div.tsrpg-chip-row', Object.entries(FOCUS).map(([k, o]) => {
+            const on = e.focus.includes(k);
+            return h(`button.tsrpg-chip${on ? '.on' : ''}`, { type: 'button', title: o.text, 'aria-pressed': String(on), onclick: () => set('focus')(on ? e.focus.filter(x => x !== k) : [...e.focus, k]) }, o.label);
+        })),
+        field('其他偏好', note),
+        h('small.tsrpg-muted', '对下面的所有设计任务和剧情触发的关卡生效；与具体要求冲突时，以要求为准。'));
+}
+
+/** 调整体验前先试玩相关地图，让 AI 知道现在有多难 */
+async function testMaps(app, ds, token) {
+    const tests = {};
+    const maps = app.data.maps.filter(m => !ds.tuneMap || m.id === ds.tuneMap).slice(0, 6);
+    for (const m of maps) {
+        if (validateMission(m, app.data.units).length) continue;
+        try { tests[m.id] = playtestText(await playtest(app.data, m, { n: 10 })); } catch (err) { console.warn('[Tavern-SRPG] 试玩失败', err); }
+        if (token && ds.token !== token) break;
+    }
+    return tests;
+}
+
+async function buildPrompt(app, ds, revise, token = null) {
     const storyTask = ds.task === 'story' || ds.task === 'growth';
     const ctx = await designContext(app, { chat: storyTask });
     ds.entries = ctx.entries;
     const previous = revise && ds.json ? JSON.stringify(ds.json, null, 1) : '', feedback = revise ? ds.feedback : '';
-    const prompt = ds.task === 'growth'
+    const experience = app.settings.designer.experience;
+    const prompt = ds.task === 'tune'
+        ? buildTunePrompt(app.data, { request: ds.request, mapId: ds.tuneMap, tests: await testMaps(app, ds, token), experience, lore: ctx.lore, character: ctx.character, previous, feedback })
+        : ds.task === 'growth'
         ? buildGrowthPrompt(app.data, { hint: ds.request, scope: ds.scope, chat: ctx.chat, lore: ctx.lore, character: ctx.character, previous, feedback })
         : buildDesignPrompt(app.data, {
-            task: ds.task, request: ds.request, size: { w: ds.w, h: ds.h }, allowNew: ds.allowNew,
+            task: ds.task, request: ds.request, size: { w: ds.w, h: ds.h }, count: ds.count, allowNew: ds.allowNew, experience,
             lore: ctx.lore, character: ctx.character, chat: ctx.chat, previous, feedback,
         });
     prompt.note = `世界书：${ctx.books.join('、') || '无'}，${ctx.entries.length} 个条目${ctx.truncated ? '（超出字数上限，部分条目没有发送）' : ''}${storyTask ? `；最近 ${app.settings.designer.story.chatDepth} 条聊天` : ''}；共约 ${prompt.system.length + prompt.user.length} 字。`;
@@ -141,7 +183,8 @@ async function buildPrompt(app, ds, revise) {
 // ---------------------------------------------------------------- 任务
 
 function taskSection(app, ds) {
-    const map = ['battle', 'map', 'story'].includes(ds.task);
+    const map = MAP_TASKS.includes(ds.task);
+    if (ds.tuneMap && !app.data.maps.some(m => m.id === ds.tuneMap)) ds.tuneMap = '';
     const request = textArea(ds.request, v => { ds.request = v; }, 4, PLACEHOLDER[ds.task]);
     request.addEventListener('input', e => { ds.request = e.target.value; });
     return h('div.tsrpg-design-box',
@@ -151,38 +194,44 @@ function taskSection(app, ds) {
             map ? field('地图尺寸（宽×高）', h('div.tsrpg-row',
                 numInput(ds.w, v => { ds.w = Math.max(3, Math.min(40, v)); }, { min: 3, max: 40 }), '×',
                 numInput(ds.h, v => { ds.h = Math.max(3, Math.min(40, v)); }, { min: 3, max: 40 }))) : null,
+            ds.task === 'campaign' ? field('地图数量', numInput(ds.count, v => { ds.count = Math.max(2, Math.min(5, v)); }, { min: 2, max: 5 }), '越多需要的输出越长，3 张建议「最大输出长度」12000 以上') : null,
+            ds.task === 'tune' ? field('调整范围', select([['', '整张资料卡'], ...app.data.maps.map(m => [m.id, `地图：${m.name}`])], ds.tuneMap, v => { ds.tuneMap = v; })) : null,
             ds.task === 'map' ? h('div', checkbox('允许新建单位、地形和兵种', ds.allowNew, v => { ds.allowNew = v; })) : null,
             ds.task === 'growth' ? field('可以修改', select([['party', '我方与友军'], ['all', '所有单位（含敌人）']], ds.scope, v => { ds.scope = v; })) : null),
         ds.task === 'story' || ds.task === 'growth' ? h('small.tsrpg-muted', `会读取当前聊天最近 ${app.settings.designer.story.chatDepth} 楼作为剧情依据（数量在上方「剧情同步」中设置）。`) : null,
+        ds.task === 'tune' ? h('small.tsrpg-muted', 'AI 会读取现有的规则、单位和地图（并先自动试玩几场了解难度），列出具体改动供你逐项确认；应用后可以撤销。') : null,
         field(ds.task === 'story' || ds.task === 'growth' ? '补充说明（可选）' : '要求', request),
         h('div.tsrpg-row',
             ds.busy
                 ? [h('span.tsrpg-busy', h('i.fa-solid.fa-spinner.fa-spin'), ` ${ds.busy}`), button('取消', () => { ds.token = null; ds.abort?.abort(); ds.busy = false; app.render(); }, { icon: 'fa-xmark' })]
-                : button(ds.task === 'growth' ? '分析剧情成长' : '开始设计', () => generate(app, false), { icon: 'fa-wand-magic-sparkles', cls: 'primary' })),
+                : button({ growth: '分析剧情成长', tune: '生成调整方案' }[ds.task] || '开始设计', () => generate(app, false), { icon: 'fa-wand-magic-sparkles', cls: 'primary' })),
     );
 }
 
 async function generate(app, revise) {
     const ds = state(app);
     if (ds.busy) return;
+    if (revise && ds.madeBy) ds.task = ds.madeBy; // 生成后换过任务时，仍按原来的任务修改
     const token = {};
     Object.assign(ds, { token, busy: revise ? 'AI 正在按意见修改……' : 'AI 正在设计……', error: '', abort: new AbortController() });
     app.render();
     let text = '';
     try {
-        const prompt = await buildPrompt(app, ds, revise);
+        const prompt = await buildPrompt(app, ds, revise, token);
+        if (ds.token !== token) return;
         const res = await designerGenerate(app.settings.designer, prompt, { signal: ds.abort.signal });
         if (ds.token !== token) return;
         text = res.text;
         ds.reply = text;
         ds.json = parseDesignReply(text);
-        ds.kind = ds.task === 'growth' ? 'growth' : 'design';
+        ds.madeBy = ds.task;
+        ds.kind = ['growth', 'tune'].includes(ds.task) ? ds.task : 'design';
         ds.profileId = null;
         if (!revise) ds.storyId = null;
         renormalize(app);
-        const result = ds.kind === 'growth' ? ds.growth : ds.design;
+        const result = ds[ds.kind];
         if (res.truncated) result.warnings.unshift('回复达到了最大输出长度，内容可能不完整。可以提高「最大输出长度」后重试。');
-        toast('success', `${ds.kind === 'growth' ? '分析完成' : '设计完成'}：${ds.kind === 'growth' ? growthSummary(ds.growth) : designSummary(ds.design)}`);
+        toast('success', { growth: () => `分析完成：${growthSummary(ds.growth)}`, tune: () => `调整方案：${tuneSummary(ds.tune)}`, design: () => `设计完成：${designSummary(ds.design)}` }[ds.kind]());
     } catch (err) {
         if (ds.token !== token) return;
         if (text) ds.reply = text;
@@ -197,6 +246,14 @@ function renormalize(app) {
     const ds = state(app);
     ds.profileId = app.data.id;
     ds.imported = new Set();
+    ds.tests = {}; ds.undo = null;
+    ds.tune = null;
+    if (ds.kind === 'tune') {
+        ds.design = null; ds.growth = null;
+        ds.tune = normalizeTune(ds.json, app.data, { entries: ds.entries });
+        ds.chosen = new Set(tuneIds(ds.tune));
+        return;
+    }
     if (ds.kind === 'growth') {
         ds.design = null;
         ds.growth = normalizeGrowth(ds.json, app.data, { entries: ds.entries });
@@ -211,7 +268,7 @@ function renormalize(app) {
 /** 在结果区打开一条剧情提议 */
 function viewStory(app, item) {
     const ds = state(app);
-    Object.assign(ds, { kind: item.kind === 'grow' ? 'growth' : 'design', task: item.kind === 'grow' ? 'growth' : 'story', json: item.json, reply: JSON.stringify(item.json, null, 2),
+    Object.assign(ds, { madeBy: item.kind === 'grow' ? 'growth' : 'story', kind: item.kind === 'grow' ? 'growth' : 'design', task: item.kind === 'grow' ? 'growth' : 'story', json: item.json, reply: JSON.stringify(item.json, null, 2),
         entries: item.entries || [], storyId: item.id, request: `${item.subject}${item.text ? `：${item.text}` : ''}`, error: '', feedback: '' });
     renormalize(app);
     if (item.status === 'applied') ds.imported = new Set(ds.chosen);
@@ -318,7 +375,7 @@ function storyRow(app, it) {
 /** 修改意见与原始回复（设计和成长共用） */
 function reviseTools(app, ds) {
     const raw = textArea(ds.json && !ds.error ? JSON.stringify(ds.json, null, 2) : ds.reply, () => {}, 10);
-    const feedback = textArea(ds.feedback, v => { ds.feedback = v; }, 2, ds.kind === 'growth' ? '例如：星落太强了，冷却改成 4 回合；骑士不需要成长。' : '例如：敌人太强了，减少一个；地图再大一些，加一条河。');
+    const feedback = textArea(ds.feedback, v => { ds.feedback = v; }, 2, ds.kind === 'tune' ? '例如：规则不要动，只改敌人；法师再加一个自保技能。' : ds.kind === 'growth' ? '例如：星落太强了，冷却改成 4 回合；骑士不需要成长。' : '例如：敌人太强了，减少一个；地图再大一些，加一条河。');
     feedback.addEventListener('input', e => { ds.feedback = e.target.value; });
     return [
         h('div.tsrpg-section-title', '让 AI 修改'),
@@ -330,6 +387,100 @@ function reviseTools(app, ds) {
                 app.render();
             }, { icon: 'fa-rotate' }))),
     ];
+}
+
+/** 勾选框：点击后选中 / 取消一项 */
+const checkItem = (app, ds, id) => h('label', { title: '应用这一项' }, h('input', { type: 'checkbox', checked: ds.chosen.has(id) || ds.imported.has(id), disabled: ds.imported.has(id),
+    onchange: e => { if (e.target.checked) ds.chosen.add(id); else ds.chosen.delete(id); ds.tests = {}; app.render(); } }));
+
+/**
+ * 试玩评估：在资料卡副本上应用结果后自动打若干场
+ * @param {() => {profile:object, map:object}} make
+ */
+function playtestBox(app, ds, key, name, make, before = null) {
+    const t = ds.tests[key];
+    const run = async () => {
+        const tests = ds.tests;
+        tests[key] = { busy: true };
+        app.render();
+        try {
+            const { profile, map } = make();
+            const problems = validateMission(map, profile.units);
+            if (problems.length) throw new Error(problems.join('；'));
+            const was = before ? await playtest(app.data, before) : null;
+            tests[key] = { now: await playtest(profile, map), was };
+        } catch (err) { tests[key] = { error: err.message || String(err) }; }
+        if (ds.tests === tests) app.render();
+    };
+    if (!t) return h('div.tsrpg-row', button('试玩评估', run, { icon: 'fa-dice', title: '双方都由内置 AI 操作，用真实规则自动打 20 场，估计胜率和难度；不影响任何存档' }));
+    if (t.busy) return h('small.tsrpg-busy', h('i.fa-solid.fa-spinner.fa-spin'), ' 正在自动试玩……');
+    if (t.error) return h('small.tsrpg-warn', `无法试玩：${t.error}`);
+    const advice = difficultyAdvice(t.now, app.settings.designer.experience.difficulty, name);
+    return h('div.tsrpg-playtest',
+        t.was ? h('small.tsrpg-muted', `调整前：${playtestText(t.was)}`) : null,
+        h('small', `${t.was ? '调整后：' : ''}${playtestText(t.now)}`),
+        h('small.tsrpg-muted', '我方也由 AI 操作，真人通常打得更好；结果只供参考。'),
+        advice ? h('div.tsrpg-row', h('small.tsrpg-warn', t.now.stuck > 0.3 ? '这张地图可能打不完。' : '与想要的难度不符。'),
+            button('让 AI 按结果调整', () => { ds.feedback = advice; generate(app, true); }, { icon: 'fa-wand-magic-sparkles', disabled: !!ds.busy || ds.imported.has(key) })) : null);
+}
+
+function warningList(list) {
+    return list.length ? h('details.tsrpg-design-warnings', h('summary.tsrpg-warn', `${list.length} 处已自动修正或忽略`), h('ul', list.map(w => h('li', w)))) : null;
+}
+
+function tuneResult(app, ds) {
+    const t = ds.tune, g = t.growth;
+    const types = [...(app.data.unitTypes || []), ...g.design.unitTypes];
+    const pending = [...ds.chosen].filter(id => !ds.imported.has(id));
+    const item = (id, title, reason, lines, extra) => h(`div.tsrpg-design-item${ds.imported.has(id) ? '.imported' : ''}`, checkItem(app, ds, id), h('div.tsrpg-design-body',
+        h('div.tsrpg-row', title, reason ? h('small.tsrpg-muted', reason) : null),
+        ds.imported.has(id) ? h('small.tsrpg-muted', '已应用') : [h('ul.tsrpg-growth-lines', lines.map(l => h('li', l))), extra]));
+    const apply = () => {
+        try {
+            const res = applyTune(app.data, t, new Set(pending));
+            res.ids.forEach(id => ds.imported.add(id));
+            ds.undo = [...(ds.undo || []), res.undo];
+            ds.tests = {};
+            app.save();
+            toast('success', `已应用 ${pending.length} 项调整`);
+        } catch (err) { toast('error', err.message || String(err)); }
+        app.render();
+    };
+    const undo = () => {
+        for (const u of [...ds.undo].reverse()) revertTune(app.data, u);
+        app.save();
+        renormalize(app);
+        toast('info', '已撤销这次调整');
+        app.render();
+    };
+    // 试玩用：把当前勾选的调整应用到副本；已应用的部分本来就在资料卡里
+    const preview = id => () => {
+        const profile = structuredClone(app.data);
+        applyTune(profile, t, new Set(pending));
+        return { profile, map: profile.maps.find(m => m.id === id) };
+    };
+    // 没有直接修改的地图也可能受单位和规则影响：选了范围时显示那张地图
+    const target = ds.tuneMap && !t.maps.some(m => m.mapId === ds.tuneMap) ? app.data.maps.find(m => m.id === ds.tuneMap) : null;
+    return h('div.tsrpg-design-box.tsrpg-design-result',
+        h('div.tsrpg-section-title', h('i.fa-solid.fa-sliders'), ` 调整方案：${tuneSummary(t)}`),
+        ds.error ? h('div.tsrpg-warn', ds.error) : null,
+        t.summary ? h('div', t.summary) : null,
+        warningList(t.warnings),
+        !ds.chosen.size && !tuneIds(t).length ? h('div.tsrpg-muted', 'AI 认为不需要调整。') : null,
+        Object.keys(t.rules).length ? [h('div.tsrpg-list-group', '战斗规则'), item('rules', h('b', '影响所有战斗，包括正在进行的'), '', ruleLines(t.rules, app.data.rules))] : null,
+        g.updates.length ? [h('div.tsrpg-list-group', '单位'), g.updates.map(upd => {
+            const u = app.data.units.find(x => x.id === upd.unitId);
+            return u ? item(upd.id, [renderToken({ ...u, maxHp: 0 }), h('b', u.name)], upd.reason, growthLines(upd, u, types)) : null;
+        })] : null,
+        g.design.units.length ? [h('div.tsrpg-list-group', '新单位'), g.design.units.map(x => itemRow(app, ds, 'units', x, g.design, { unitTypes: battleUnitTypes(types) }))] : null,
+        t.maps.length ? [h('div.tsrpg-list-group', '地图'), t.maps.map(m => item(m.id, h('b', m.name), m.reason, m.lines,
+            ds.imported.has(m.id) ? null : playtestBox(app, ds, m.id, m.name, preview(m.mapId), app.data.maps.find(x => x.id === m.mapId))))] : null,
+        target && pending.length ? [h('div.tsrpg-list-group', `对「${target.name}」的影响`), playtestBox(app, ds, `target:${target.id}`, target.name, preview(target.id), target)] : null,
+        h('div.tsrpg-row', button(`应用选中的调整（${pending.length}）`, apply, { icon: 'fa-check', cls: 'primary', disabled: !pending.length || !!ds.busy }),
+            ds.undo?.length ? button('撤销', undo, { icon: 'fa-rotate-left', title: '恢复这些调整之前的内容；之后手动修改过的同一单位和地图设置也会一并恢复，角色获得的等级和经验保留' }) : null),
+        h('small.tsrpg-muted', '单位和地图的改动从下一场战斗开始生效。撤销只在重新生成或刷新页面之前可用。'),
+        reviseTools(app, ds),
+    );
 }
 
 function growthResult(app, ds) {
@@ -379,6 +530,7 @@ function growthResult(app, ds) {
 
 function resultSection(app, ds) {
     if (ds.kind === 'growth' && ds.growth) return growthResult(app, ds);
+    if (ds.kind === 'tune' && ds.tune) return tuneResult(app, ds);
     const d = ds.design;
     // 解析失败时显示模型的原始回复，方便查看和手动修正
     const raw = textArea(ds.json && !ds.error ? JSON.stringify(ds.json, null, 2) : ds.reply, () => {}, 10);
@@ -454,10 +606,11 @@ function itemBody(app, key, item, d, types) {
             : `HP ${item.hp} ATK ${item.atk} MATK ${item.matk} DEF ${item.def} MDEF ${item.mdef} AGI ${item.agi} MOV ${item.mov} 射程 ${item.rangeMin}-${item.rangeMax} 韧性 ${item.tough} 视野 ${item.vision}`;
         return [
             h('div.tsrpg-row', renderToken({ ...item, maxHp: 0 }), h('b', item.name), h('span.tsrpg-tag', SIDE_NAMES[item.side]),
-                item.kind === 'object' ? h('span.tsrpg-tag', '建筑') : null, item.keyTarget ? h('span.tsrpg-tag.key', '★ 关键目标') : null,
+                item.kind === 'object' ? h('span.tsrpg-tag', '建筑') : null, item.squad ? h('span.tsrpg-tag', '小队') : null, item.keyTarget ? h('span.tsrpg-tag.key', '★ 关键目标') : null,
                 typeName(item.typeId) ? h('span.tsrpg-tag', typeName(item.typeId)) : null,
                 item.wb ? h('small.tsrpg-muted', h('i.fa-solid.fa-book'), ` ${item.wb.book} › ${item.wb.label}`) : null),
             h('small', stats),
+            isGrowing(item) ? h('small.tsrpg-muted', growthNote(growthConfig(item.growth))) : null,
             item.aliases ? h('small.tsrpg-muted', `又名：${item.aliases}`) : null,
             item.traits.map(t => h('small.tsrpg-muted', `特质【${t.name}】${t.desc || ''}`)),
             item.skills.map(sk => h('small.tsrpg-muted', `技能【${sk.name}】${skillSummary(sk)}${sk.desc ? `｜${sk.desc}` : ''}`)),
@@ -476,5 +629,12 @@ function itemBody(app, key, item, d, types) {
         h('div.tsrpg-row', h('b', item.name), h('small.tsrpg-muted', `${item.w}×${item.h} · ${MISSION_NAMES[item.mission.type]}${item.mission.turns ? ` ${item.mission.turns} 回合` : ''}${item.fog.enabled ? ' · 战争迷雾' : ''} · 我方 ${count('player')} 友军 ${count('ally')} 敌方 ${count('enemy')}${item.reinforcements.length ? ` · 增援 ${item.reinforcements.length} 波` : ''}`)),
         item.desc ? h('small.tsrpg-muted', item.desc) : null,
         h('div.tsrpg-board-wrap', board),
+        playtestBox(app, state(app), item.id, item.name, () => {
+            const profile = structuredClone(app.data);
+            if (!profile.maps.some(m => m.id === item.id)) applyDesign(profile, d, new Set([item.id]));
+            return { profile, map: profile.maps.find(m => m.id === item.id) };
+        }),
     ];
 }
+
+const growthNote = g => `成长：侧重 ${GROWTH_FOCUS[g.focus].label}，每级成长 ${g.rate}%，首次升级 ${g.baseXp} 经验`;
