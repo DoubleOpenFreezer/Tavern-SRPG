@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { flatDefaults as defaultSettings, DEFAULT_HEADER, DETAIL_HEADER, headerFor } from '../src/defaults.js';
 import * as E from '../src/engine.js';
 import { composeMessage } from '../src/narrator.js';
-import { eventWeight, isKeyMoment, pickFocus } from '../src/scene.js';
+import { eventWeight, isKeyMoment, onlyMoves, pickFocus } from '../src/scene.js';
 import { battleMessageTitle } from '../src/ui/chat-messages.js';
 
 const S = defaultSettings();
@@ -96,4 +96,11 @@ test('默认开头跟随描写方式切换，自定义开头保留', () => {
     assert.equal(headerFor(s), DETAIL_HEADER);
     s.send.header = '我的开头';
     assert.equal(headerFor(s), '我的开头');
+});
+
+test('只有走位：移动、待命与回合切换算，伏击、踩到有害地形和交战不算', () => {
+    const { knight, gob } = setup();
+    const move = { type: 'move', actor: knight };
+    assert.equal(onlyMoves([{ type: 'mission' }, { type: 'phase' }, move, { type: 'wait', actor: knight }, { type: 'fogActivity' }]), true);
+    for (const e of [{ ...move, ambush: true }, { type: 'terrainDamage', actor: knight }, hit(knight, gob, 18, 15), { type: 'manual' }]) assert.equal(onlyMoves([move, e]), false);
 });

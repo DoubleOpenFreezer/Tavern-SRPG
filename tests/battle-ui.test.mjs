@@ -893,3 +893,35 @@ test('技能按类型分组，选中后显示完整说明并可返回；不能�
     click('返回');
     assert.deepEqual([app.bs.mode, app.bs.skillId], ['action', null]);
 });
+
+for (const layout of ['float', 'compact']) {
+    test(`${layout}：跳过描写只记入战斗记录，可以撤销`, t => {
+        const { app, context, click } = setup(t);
+        app.settings.ui.layout = layout;
+        app.render();
+        click('开始战斗');
+        const b = () => context.chatMetadata[META_KEY];
+        const count = b().pending.length;
+        click('跳过描写');
+        assert.deepEqual([b().pending.length, app.panel.children.length], [0, 0]);
+        assert.match(b().log.join(), /歼灭/);
+        click('撤销');
+        assert.deepEqual([b().pending.length, b().log.length], [count, 0]);
+    });
+}
+
+test('只有走位的回合自动跳过描写，开战信息保留；有补充要求或关闭选项时照常', async t => {
+    for (const [skip, note, opens] of [[true, '', false], [true, '描写气氛', true], [false, '', true]]) {
+        const { app, context, click } = setup(t);
+        app.settings.send.skipMoves = skip;
+        click('开始战斗');
+        const b = context.chatMetadata[META_KEY];
+        for (const u of b.units) { if (u.side === 'player') u.acted = true; else { u.ai = 'stationary'; } }
+        app.bs.note = note;
+        await click('结束回合');
+        assert.equal(b.turn, 2);
+        assert.equal(app.panel.children.length > 0, opens);
+        if (!opens) assert.deepEqual(b.pending.map(e => e.type), ['mission']);
+        t.mock?.restoreAll?.();
+    }
+});

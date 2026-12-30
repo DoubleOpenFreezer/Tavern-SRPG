@@ -203,6 +203,12 @@ export function pickFocus(b, events, n, { force, background } = {}) {
     return new Set(top.map(x => x.e));
 }
 
+/** 只有走位、待命和回合切换：没有值得描写的内容 */
+export function onlyMoves(events) {
+    return events.every(e => ['phase', 'mission', 'wait', 'fogActivity'].includes(e.type)
+        || (e.type === 'move' && !e.ambush && !e.terrainDamage && !e.terrainEffect));
+}
+
 /** 结束回合后是否应该发送描写 */
 export function isKeyMoment(b, events, settings) {
     if (b.result) return true;

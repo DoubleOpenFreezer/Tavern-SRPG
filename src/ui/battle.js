@@ -2,7 +2,7 @@
 import { h, add, clear, toast, button, select, renderBoard, renderToken, setTokenPreview, tempSegments, textArea, textDialog, field, numInput, checkbox, portraitImg } from './dom.js';
 import * as E from '../engine.js';
 import { composeMessage, formatEvent, shouldNarrate, missionText, upcomingWaves, skillSummary } from '../narrator.js';
-import { isKeyMoment, pickFocus } from '../scene.js';
+import { isKeyMoment, onlyMoves, pickFocus } from '../scene.js';
 import { AI_NAMES } from '../designer.js';
 import * as ST from '../st.js';
 import { runAiPhases, previewProposals, acceptProposals, rejectProposals } from './llm-flow.js';
@@ -918,6 +918,7 @@ function renderActive(app, root, b) {
             h('div.tsrpg-row.tsrpg-send-row',
                 noteInput,
                 button('发送行动', () => dispatch(app, b), { icon: 'fa-paper-plane', disabled: !!ui.busy || (!b.pending.length && !ui.note.trim()) }),
+                skipButton(app, b),
                 b.llm?.proposals ? button('处理剧情提议', () => { app.setLayout('float'); app.setTab('battle'); }, { icon: 'fa-scroll' }) : null,
                 button('取消选择', () => { ui.sel = null; ui.mode = 'idle'; app.render(); }, { disabled: !ui.sel })),
             h('details.tsrpg-battle-management', { open: ui.showPending, ontoggle: e => { ui.showPending = e.target.open; } },
@@ -975,7 +976,7 @@ function renderActive(app, root, b) {
                     noteBox,
                     h('div.tsrpg-row',
                         button(sendLabel, () => dispatch(app, b), { icon: 'fa-paper-plane', cls: 'primary' }),
-                        button('清空', () => { b.pending = []; ST.saveBattle(); app.render(); }, { icon: 'fa-eraser', disabled: !b.pending.length || !!ui.busy, title: '丢弃待发送的行动（棋盘不变）' }))),
+                        skipButton(app, b))),
                 h('details.tsrpg-log.tsrpg-side-card', { open: ui.showLog, ontoggle: e => { ui.showLog = e.target.open; } },
                     h('summary', h('i.fa-solid.fa-book'), ` 战斗记录（${b.log.length}）`),
                     h('div.tsrpg-events', b.log.slice(-80).map(l => h('div.tsrpg-event', l)))),
@@ -1156,8 +1157,7 @@ function sendEngagementNarration(app, b, events) {
     });
     if (ST.sendAsUser(text) === false) return false;
     b.pending = [];
-    b.log.push(...all.map(formatEvent).filter(Boolean));
-    if (b.log.length > 300) b.log.splice(0, b.log.length - 300);
+    logEvents(b, all);
     app.bs.note = '';
     ST.saveBattle(); app.render();
     return true;
@@ -1346,11 +1346,38 @@ async function endTurn(app, b, quiet = false) {
     } else if (!quiet) autoNarrate(app, b);
 }
 
+/** 不描写待发送的行动：移入战斗记录，棋盘不变；keep 为继续保留的事件 */
+function skipPending(b, keep = []) {
+    logEvents(b, b.pending.filter(e => !keep.includes(e)));
+    b.pending = keep;
+    ST.saveBattle();
+}
+
+function logEvents(b, events) {
+    b.log.push(...events.map(formatEvent).filter(Boolean));
+    if (b.log.length > 300) b.log.splice(0, b.log.length - 300);
+}
+
+function skipButton(app, b) {
+    return button('跳过描写', () => {
+        if (app.bs.busy || b.paused || ST.getBattle() !== b) return;
+        pushUndo(app, b);
+        skipPending(b);
+        app.render();
+    }, { icon: 'fa-forward', disabled: !b.pending.length || !!app.bs.busy, title: '不描写这些行动，只记入战斗记录；棋盘不变，可以撤销' });
+}
+
 /** 自动描写：按设置每回合发送，或只在关键时刻发送；平淡的回合继续累积 */
 function autoNarrate(app, b) {
     const { send } = app.settings;
     if (!send.autoOnEndTurn || !b.pending.length) return;
     const asked = app.bs.note.trim() || (send.includeInput && ST.readMainInput().trim());
+    if (send.skipMoves !== false && !asked && onlyMoves(b.pending)) {
+        // 开战信息留到第一次真正的描写
+        skipPending(b, b.pending.filter(e => e.type === 'mission'));
+        app.render();
+        return toast('info', '本回合只有走位，已跳过描写。');
+    }
     if (send.timing === 'turn' || asked || isKeyMoment(b, b.pending, app.settings)) dispatch(app, b);
     else toast('info', '本回合没有关键变化，已并入下一次描写（可随时手动发送）。');
 }
@@ -1528,8 +1555,7 @@ function deliver(app, b, text, mode) {
     }
     if (mode === 'send') ST.sendAsUser(text);
     else ST.writeMainInput(text);
-    b.log.push(...b.pending.map(formatEvent).filter(Boolean));
-    if (b.log.length > 300) b.log.splice(0, b.log.length - 300);
+    logEvents(b, b.pending);
     b.pending = [];
     app.bs.note = '';
     ST.saveBattle();
@@ -1546,6 +1572,10 @@ function showPreview(app, b, text) {
             h('div.tsrpg-row',
                 button('发送', () => { if (deliver(app, b, ta.value, 'send')) overlay.remove(); }, { icon: 'fa-paper-plane', cls: 'primary' }),
                 button('填入输入框', () => { deliver(app, b, ta.value, 'fill'); overlay.remove(); }, { icon: 'fa-keyboard' }),
+                b.pending.length ? button('跳过描写', () => {
+                    if (ST.getBattle() === b && !b.paused) { pushUndo(app, b); skipPending(b); app.render(); }
+                    overlay.remove();
+                }, { icon: 'fa-forward', title: '不描写这些行动，只记入战斗记录' }) : null,
                 button('取消', () => overlay.remove(), { icon: 'fa-xmark' }),
             ),
         ));

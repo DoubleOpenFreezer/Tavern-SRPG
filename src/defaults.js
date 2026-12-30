@@ -353,6 +353,7 @@ export function defaultSettings() {
             mode: 'preview', // send: 直接发送 ; fill: 填入输入框 ; preview: 预览后发送
             autoOnEndTurn: true, // 结束回合 / 战斗分出胜负时自动整理消息
             timing: 'key', // key: 只在关键时刻 ; turn: 每回合
+            skipMoves: true, // 只有走位和待命的回合不描写，也不累积
             quietTurns: 3, // 关键时刻模式下，平淡的回合累积到这么多时也描写一次；0 = 一直等
             header: DEFAULT_HEADER,
             includeInput: true, // 把主输入框已有的文字作为补充要求一起发送

@@ -78,6 +78,7 @@ export function renderSettingsTab(app, root) {
                     v => { s.send.autoOnEndTurn = v !== 'off'; if (v !== 'off') s.send.timing = v; app.save(); app.render(); }),
                 '关键时刻：开战、有单位被击败、我方角色或关键目标重伤、遭遇伏击、增援赶到、分出胜负，或者你写了补充要求。其他回合的行动会累积到下一次描写。'),
                 s.send.autoOnEndTurn && s.send.timing === 'key' ? field('平淡几回合后也描写一次', numInput(s.send.quietTurns, on(s.send, 'quietTurns'), { min: 0, max: 20 }), '0＝一直等到关键时刻') : null,
+                s.send.autoOnEndTurn ? checkbox('跳过只有走位的回合', s.send.skipMoves !== false, on(s.send, 'skipMoves'), '双方都只是移动或待命时不请 LLM 描写，这些走位也不会带到下一次。开战的描写会推迟到第一次交手、遭遇伏击等情况；写了补充要求时照常描写') : null,
                 checkbox('附带主输入框中的文字作为补充要求', s.send.includeInput, on(s.send, 'includeInput')),
             ),
         ),
