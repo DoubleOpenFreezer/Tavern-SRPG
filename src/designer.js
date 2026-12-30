@@ -1,6 +1,6 @@
 // AI 设计助手（纯逻辑）：生成提示词、解析回复、校验并转换成资料卡数据、导入资料卡
 import { makeUnit, makeSkill, makeMap, makeWave, makeUnitType, makeTrait, uid } from './defaults.js';
-import { EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, terrainEffectSummary, MISSION_NAMES, normalizeSkill, enterCost, validateMission, DEFAULT_VISION } from './engine.js';
+import { actionsOf, MAX_ACTIONS, EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, terrainEffectSummary, MISSION_NAMES, normalizeSkill, enterCost, validateMission, DEFAULT_VISION } from './engine.js';
 import { TILES, findTile, tileCatalog, terrainFromTile } from './tiles.js';
 import { growthConfig, canJoinSquad, isGrowing, canSetLevel, cleanLevel, ENEMY_RATE, GROWTH_FOCUS, XP_TRIGGERS } from './growth.js';
 import { experienceLines } from './experience.js';
@@ -49,7 +49,7 @@ function unitLine(u, types) {
     const stats = u.kind === 'object' ? `HP${u.hp} DEF${u.def} MDEF${u.mdef}` : `HP${u.hp} ATK${u.atk} MATK${u.matk} DEF${u.def} MDEF${u.mdef} AGI${u.agi} MOV${u.mov} 射程${u.rangeMin}-${u.rangeMax}`;
     const skills = (u.skills || []).map(s => s.name).join('、');
     const air = [u.flying && '飞行', u.antiAir && '普通攻击可对空'].filter(Boolean).join('、');
-    return `- ${u.name}｜${{ player: '我方', enemy: '敌方', ally: '友军' }[u.side]}${u.kind === 'object' ? '｜建筑' : ''}${type ? `｜兵种：${type}` : ''}${isGrowing(u) ? `｜小队 Lv.${growthConfig(u.growth).level}` : ''}｜${stats}${air ? `｜${air}` : ''}${skills ? `｜技能：${skills}` : ''}`;
+    return `- ${u.name}｜${{ player: '我方', enemy: '敌方', ally: '友军' }[u.side]}${u.kind === 'object' ? '｜建筑' : ''}${type ? `｜兵种：${type}` : ''}${isGrowing(u) ? `｜小队 Lv.${growthConfig(u.growth).level}` : ''}｜${stats}${air ? `｜${air}` : ''}${actionsOf(u) > 1 ? `｜每回合行动${actionsOf(u)}次` : ''}${skills ? `｜技能：${skills}` : ''}`;
 }
 
 /** 数值的参考范围：按防御基准换算，玩家改过基准的资料卡也适用 */
@@ -64,6 +64,7 @@ export function designRules(rules = {}) {
         `- 伤害：${rules.formula === 'diminishing' || !rules.formula ? `攻击 × 威力% × ${rules.defenseScale || 600} ÷ (${rules.defenseScale || 600} + 防御)，物理用 ATK/DEF，魔法用 MATK/MDEF` : rules.formula === 'ratio' ? '比例公式 a²/(a+防御)' : '攻击 − 防御'}。命中率＝${rules.baseHit ?? 95}% + (攻方AGI − 守方AGI) × ${rules.agiFactor ?? 3}% − 地形闪避。`,
         statGuide(rules),
         '- 韧性 tough：每次防御或反击消耗 1 点；视野 vision：战争迷雾中能看到几格（默认 4，侦察兵 6–8，建筑 0）。',
+        '- 每回合行动次数 actions：默认 1，可以省略。每次都能移动并攻击，设为 2 相当于战力翻倍；只给需要突出的主角或首领用，不要给普通单位。',
         '- 建筑（kind=object，如城门、水晶）只有 hp / def / mdef，不会行动；keyTarget=true 的是关键目标（守城战要保护的我方目标、进攻战要摧毁的敌方目标）。',
         '- 任务 mission.type：annihilate 歼灭（turns 为回合限制，0 不限）；defend 守城（需要我方关键目标，turns 为坚守回合）；assault 进攻（需要敌方关键目标）。',
         '- AI 行为 ai：aggressive 主动出击、defensive 原地迎击、stationary 固守不动、ranged 远程游击、flee 逃跑。',
@@ -101,7 +102,7 @@ export const SCHEMA = `{
     "visionBonus": 0, "conceal": 0, "blockSight": false, "effects": [{ "type": "效果 id", "value": 30, "turns": 1 }], "desc": "给叙事用的描述" }],
   "units": [{ "name": "单位名", "side": "player|enemy|ally", "kind": "unit|object", "type": "兵种名或省略", "icon": "棋子上的一个字", "color": "#rrggbb",
     "aliases": "故事中的称呼，逗号分隔", "keyTarget": false, "wbEntry": "对应的世界书条目名（可省略）",
-    "hp": 20, "atk": 8, "matk": 4, "def": 4, "mdef": 3, "agi": 5, "mov": 5, "tough": 2, "vision": 4,
+    "hp": 20, "atk": 8, "matk": 4, "def": 4, "mdef": 3, "agi": 5, "mov": 5, "tough": 2, "vision": 4, "actions": 1,
     "rangeMin": 1, "rangeMax": 1, "atkType": "physical|magical", "attackOrder": "normal|last", "weaponName": "", "flying": false, "antiAir": false,
     "ai": "aggressive|defensive|stationary|ranged|flee", "squad": false, "hero": false,
     "growth": { "level": 1, "maxLevel": 20, "baseXp": 100, "stepXp": 20, "xpRate": 100, "rate": 100, "focus": "balanced|power|magic|guard|speed", "triggers": { "kill": 30, "victory": 50 } },
@@ -337,6 +338,8 @@ export function normalizeDesign(raw, profile, { entries = [] } = {}) {
             atkType: pick(r.atkType, ['physical', 'magical'], 'physical'), attackOrder: pick(r.attackOrder, ['normal', 'last'], 'normal'),
             weaponName: str(r.weaponName), flying: !object && bool(r.flying), antiAir: !object && bool(r.antiAir), ai: object ? 'stationary' : pick(r.ai, AIS, 'aggressive'),
         });
+        const actions = int(r.actions, 1, 1, MAX_ACTIONS);
+        if (actions > 1 && !object) u.actions = actions; // 默认值不写进单位，已有角色卡的指纹不变
         if (object) Object.assign(u, { atk: 0, matk: 0, agi: 0, mov: 0, tough: 0 });
         u.traits = arr(r.traits).map(t => traitFrom(t, u, warnings));
         u.skills = object ? [] : arr(r.skills).map(s => skillFrom(s, u, warnings)).filter(Boolean);

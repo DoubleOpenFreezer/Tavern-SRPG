@@ -982,7 +982,7 @@ export function doAttack(b, unit, target, rules, rng = Math.random, reaction = '
     if (reaction === 'counter' && !first && rules.counter && canCounter(b, target, unit)) {
         ev.counter = { atkType: target.atkType, ...strike(b, target, unit, target.atkType, 100, hitChance(b, target, unit, rules), rules, rng) };
     }
-    endAction(b, unit);
+    if (endAction(b, unit)) ev.again = true; // 还能继续行动
     return ev;
 }
 
@@ -1216,26 +1216,38 @@ export function doSkill(b, unit, skill, tx, ty, rules, rng = Math.random, respon
     const quick = isQuick(skill);
     // 速攻每回合最多一次：冷却至少 1（己方阶段开始时归零）
     if (Number(skill.cooldown) > 0 || quick) skill.cdLeft = Math.max(Number(skill.cooldown) || 0, quick ? 1 : 0);
-    if (!quick) endAction(b, unit);
+    const again = !quick && endAction(b, unit);
     return {
         type: 'skill', turn: b.turn, actor: ref(unit),
         skill: { name: skill.name, kind: skill.kind, target: side, desc: skill.desc || '', attackMode: skill.attackMode, mapTargets: skill.mapTargets, ...(quick ? { quick: true } : {}), ...(skill.noCounter ? { noCounter: true } : {}), ...(special ? { special } : {}), ...(cost ? { cost: { name: cost.gauge.name, amount: cost.amount, left: cost.gauge.value, max: cost.gauge.max } } : {}) },
         area: skillAreaTiles(b, unit, skill, tx, ty),
         at: { x: tx, y: ty }, results,
+        ...(again ? { again } : {}),
         ...(teleport ? { teleport } : {}),
         ...(unseen ? { fog: true } : {}),
     };
 }
 
-/** 本回合还剩几次额外行动 */
+export const MAX_ACTIONS = 9;
+
+/** 每回合能行动几次（单位定义与战场单位通用）；没有设置时为 1，建筑不行动 */
+export const actionsOf = u => u.kind === 'object' || u.object ? 1 : Math.max(1, Math.min(MAX_ACTIONS, Math.floor(Number(u.actions)) || 1));
+
+/** 按「每回合行动次数」，这次行动之后还剩几次。actDone 只记录 actTurn 那一回合，换回合自动重新计算 */
+const ownActions = (b, u) => Math.max(0, actionsOf(u) - 1 - (u.actTurn === b.turn ? u.actDone || 0 : 0));
+
+/** 这次行动之后本回合还能再行动几次（每回合行动次数＋「额外行动」效果）；已行动完毕时为 0 */
 export function extraActions(b, u) {
-    return u.extraTurn === b.turn ? Math.max(0, Number(u.extraLeft) || 0) : 0;
+    return u.acted ? 0 : ownActions(b, u) + (u.extraTurn === b.turn ? Math.max(0, Number(u.extraLeft) || 0) : 0);
 }
 
-/** 结束一次行动：有额外行动时消耗它并恢复为未行动（可再移动），否则标记已行动 */
+/** 结束一次行动：还有行动次数时消耗一次并恢复为未行动（可再移动），返回 true；否则标记已行动 */
 export function endAction(b, unit) {
     if (unit.hp > 0 && extraActions(b, unit) > 0) {
-        unit.extraLeft -= 1;
+        if (ownActions(b, unit) > 0) {
+            unit.actDone = (unit.actTurn === b.turn ? unit.actDone || 0 : 0) + 1;
+            unit.actTurn = b.turn;
+        } else unit.extraLeft -= 1;
         unit.acted = false; unit.moved = false; unit.againTurn = b.turn;
         return true;
     }
@@ -1244,8 +1256,8 @@ export function endAction(b, unit) {
 }
 
 export function doWait(b, unit) {
-    endAction(b, unit);
-    return fogTag(b, unit, { type: 'wait', turn: b.turn, actor: ref(unit), terrain: terrainAt(b, unit.x, unit.y).name });
+    const again = endAction(b, unit);
+    return fogTag(b, unit, { type: 'wait', turn: b.turn, actor: ref(unit), terrain: terrainAt(b, unit.x, unit.y).name, ...(again ? { again } : {}) });
 }
 
 // ---------------------------------------------------------------- 任务与胜负
@@ -1606,6 +1618,7 @@ export function threatMap(b, unit, rules) {
         for (const sk of f.skills || []) {
             if (sk.kind !== 'support' && skillUsable(sk, f) && specialReady(b, f, sk) && specialHits(f, unit, sk) && canHit(b, f, unit, sk)) hit = Math.max(hit, calcDamage(b, f, unit, sk.kind, sk.power, rules, Math.random, true));
         }
+        hit *= actionsOf(f); // 一回合能出手几次
         const zone = new Set();
         const from = f.ai === 'stationary' ? [{ x: f.x, y: f.y }] : reachable(b, f, stat(f, 'mov'), true).values();
         for (const n of from) for (const k of strikeTiles(b, f, n.x, n.y, unit)) zone.add(k);
@@ -2099,6 +2112,7 @@ export function makeBattleUnit(d, uidStr, name, x, y) {
         wb: d.wb ? structuredClone(d.wb) : null,
         aliases: d.aliases || '',
         notes: d.notes || '',
+        ...(actionsOf(d) > 1 ? { actions: actionsOf(d) } : {}),
         moved: false, acted: false,
     };
 }

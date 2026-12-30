@@ -84,7 +84,7 @@ test('盗贼的速攻「快速行动」：一回合自己行动两次，第二�
     const b = battle([hero({ id: 'thief', name: '盗贼', mov: 5, skills: [haste] }), orc({ hp: 100 }), orc({ id: 'o2', name: '兽人B', hp: 100 })], [[0, 2], [1, 2], [3, 2]]);
     const [t, o1, o2] = b.units;
     const ev = E.doSkill(b, t, t.skills[0], 0, 2, rules, fixed);
-    assert.match(formatEvent(ev), /获得额外行动，本回合可以行动两次/);
+    assert.match(formatEvent(ev), /获得额外行动，本回合可以多行动一次/);
     assert.equal(E.extraActions(b, t), 1);
     E.doAttack(b, t, o1, rules, fixed);
     assert.equal(t.acted, false, '第一次攻击后还能行动');

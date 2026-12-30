@@ -325,7 +325,10 @@ function afterAction(app, b, events, before) {
     const results = E.commit(b, null);
     b.pending.push(...results);
     const growth = settleGrowth(app, b, [...events, ...results].filter(Boolean));
-    app.bs.sel = null; app.bs.mode = 'idle'; app.bs.skillId = null;
+    // 还有行动次数的角色保持选中，可以直接接着移动
+    const again = !b.result && events.some(e => e?.again && e.actor?.uid === app.bs.sel) && canControl(b, E.getUnit(b, app.bs.sel));
+    if (!again) app.bs.sel = null;
+    app.bs.mode = again ? 'move' : 'idle'; app.bs.skillId = null;
     app.bs.engagement = null;
     ST.saveBattle();
     app.updateInjection();
@@ -565,10 +568,17 @@ function onHover(app, b, x, y, refs) {
     }
 }
 
+/** 一回合能行动多次时：自己的阶段写还剩几次，其他时候写每回合几次；只有一次时为空 */
+function actionsText(b, u) {
+    if (b.phase !== u.side) return E.actionsOf(u) > 1 ? `每回合行动 ${E.actionsOf(u)} 次` : '';
+    const more = E.extraActions(b, u);
+    return more || (E.actionsOf(u) > 1 && !u.acted) ? `还可行动 ${more + 1} 次` : '';
+}
+
 /** 棋盘角落的小卡：只放一眼要看的东西，其余在完整资料里 */
 function glanceCard(b, u) {
     const portrait = portraitImg(u), pct = Math.round((u.hp / u.maxHp) * 100), magic = u.atkType === 'magical';
-    const sub = [levelOf(b, u) ? `Lv.${levelOf(b, u)}` : '', E.unitTypeName(b, u) || E.SIDE_NAMES[u.side], u.keyTarget ? '★ 关键目标' : '', u.acted && !u.object ? '已行动' : ''].filter(Boolean).join(' · ');
+    const sub = [levelOf(b, u) ? `Lv.${levelOf(b, u)}` : '', E.unitTypeName(b, u) || E.SIDE_NAMES[u.side], u.keyTarget ? '★ 关键目标' : '', u.acted && !u.object ? '已行动' : actionsText(b, u)].filter(Boolean).join(' · ');
     const taunt = E.taunters(b, u);
     const nums = u.object ? [['DEF', 'def'], ['MDEF', 'mdef']] : [magic ? ['MATK', 'matk'] : ['ATK', 'atk'], ['DEF', 'def'], ['MDEF', 'mdef']];
     return h(`div.tsrpg-card.glance.side-${u.side}`, portrait || renderToken(u), h('div.tsrpg-card-body',
@@ -596,7 +606,7 @@ function unitCard(b, u, compact = false, rules = null, mini = false) {
             u.object ? h('span.tsrpg-tag', '建筑') : null,
             u.keyTarget ? h('span.tsrpg-tag.key', '★ 关键目标') : null,
             u.acted && !u.object ? h('span.tsrpg-tag', '已行动') : null,
-            E.extraActions(b, u) ? h('span.tsrpg-tag', `额外行动 ×${E.extraActions(b, u)}`) : null,
+            actionsText(b, u) ? h('span.tsrpg-tag', actionsText(b, u)) : null,
             u.attackOrder === 'last' ? h('span.tsrpg-tag', `${u.weaponName || '重武器'} · 后手`) : null,
             b.airRule && u.flying ? h('span.tsrpg-tag', { title: '只能被对空攻击或其他飞行单位打到' }, '飞行 · 需对空') : null,
             b.airRule && u.antiAir && !u.flying ? h('span.tsrpg-tag', { title: '普通攻击可以打到飞行单位' }, '对空') : null,
@@ -1000,6 +1010,8 @@ function syncBindings(app, b) {
         if (u.typeId == null) { u.typeId = d.typeId || ''; changed = true; }
         if (u.vision == null) { u.vision = E.unitVision(d); changed = true; }
         if (u.antiAir == null && !u.object) { u.antiAir = !!d.antiAir; changed = true; }
+        // 每回合行动次数随资料卡更新
+        if (E.actionsOf(u) !== E.actionsOf(d)) { if (E.actionsOf(d) > 1) u.actions = E.actionsOf(d); else delete u.actions; changed = true; }
         // AI 倾向随资料卡更新，已在场的单位也立即生效
         const reckless = d.mapReckless !== false;
         if (!!u.hero !== !!d.hero) { if (d.hero) u.hero = true; else delete u.hero; changed = true; }

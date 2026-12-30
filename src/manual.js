@@ -77,7 +77,7 @@ export function applyManualChange(b, change, data) {
         }
         case 'restore':
             position(b, u.x, u.y, u);
-            u.hp = u.maxHp; u.retreated = false; u.acted = false; u.moved = false; u.statuses = []; u.tough = toughMax(u);
+            u.hp = u.maxHp; u.retreated = false; u.acted = false; u.moved = false; u.statuses = []; u.tough = toughMax(u); delete u.actTurn; delete u.actDone;
             for (const sk of u.skills) { sk.cdLeft = 0; sk.usesLeft = Number(sk.uses) || 0; }
             text = `${u.name}已满血恢复、回满韧性、解除状态、重置行动和技能。`;
             break;

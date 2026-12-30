@@ -1,7 +1,7 @@
 // 给 LLM 读取的战场信息：地图网格、单位详情、地形图例、任务、最近战况
 import { gaugeBuffText, gaugeWord } from './gauges.js';
 import {
-    SIDE_NAMES, EFFECTS, tempHp, terrainEffectSummary, traitSummary, alive, terrainAt, stat, effectLabel, attackTargets, skillUsable, specialReady, gaugeCost, readyTurn, dist, toughLeft, toughMax, toughApplies, extraActions,
+    actionsOf, SIDE_NAMES, EFFECTS, tempHp, terrainEffectSummary, traitSummary, alive, terrainAt, stat, effectLabel, attackTargets, skillUsable, specialReady, gaugeCost, readyTurn, dist, toughLeft, toughMax, toughApplies, extraActions,
     fogOn, visibleTo, knownFoes, lastSeen, blocksSight, visionRange, unitTypeName, matchupLabel, isNeutralMatchup, matchup,
 } from './engine.js';
 import { shownSkills, specialWhen } from './gauges.js';
@@ -127,6 +127,7 @@ function unitBlock(b, u, labels, opts) {
     if (u.keyTarget) tags.push(u.side === 'enemy' ? '★关键目标（摧毁它）' : '★关键目标（保护它）');
     if (u.flying) tags.push(b.airRule ? '飞行（只能被对空攻击打到）' : '飞行');
     if (b.airRule && u.antiAir && !u.flying) tags.push('普通攻击可对空');
+    if (actionsOf(u) > 1) tags.push(`每回合可行动 ${actionsOf(u)} 次`);
     if (u.attackOrder === 'last') tags.push(`${u.weaponName || '重武器'}：普通攻击后手`);
     const tough = !toughApplies(u, opts.rules) ? '' : `｜韧性 ${toughLeft(u)}/${toughMax(u)}${toughLeft(u) ? '' : '（耗尽，无法防御或反击）'}`;
     const lines = [`[${labels[u.uid]}] ${u.name}${aliases.length ? `（又名：${aliases.join('、')}）` : ''}｜${tags.join('｜')}｜位于 ${pos(u)} ${t.name}｜HP ${u.hp}/${u.maxHp}${tempHp(u) && u.hp > 0 ? `＋临时HP ${tempHp(u)}（先于HP承受伤害，到期消失）` : ''}${tough}`];

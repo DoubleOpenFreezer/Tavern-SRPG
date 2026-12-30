@@ -1,7 +1,7 @@
 // 单位 / 地形 / 地图 编辑器
 import { h, clear, toast, button, select, field, numInput, textInput, textArea, checkbox, renderBoard, renderToken, paintTerrain, terrainAt, terrainSwatch, contrast, groupSections } from './dom.js';
 import { makeUnit, makeTrait, makeSkill, makeMap, makeWave, makeUnitType, unitTypePreset, uid } from '../defaults.js';
-import { MISSION_NAMES, EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, traitSummary, normalizeSkill, matchup, matchupLabel, isNeutralMatchup, battleUnitTypes, blocksSight, DEFAULT_VISION } from '../engine.js';
+import { actionsOf, MAX_ACTIONS, MISSION_NAMES, EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, traitSummary, normalizeSkill, matchup, matchupLabel, isNeutralMatchup, battleUnitTypes, blocksSight, DEFAULT_VISION } from '../engine.js';
 import { GROWTH_STATS, GROWTH_FOCUS, XP_TRIGGERS, growthConfig, canJoinSquad, inSquad, isGrowing, gainsPerLevel, projectStats, xpToNext, resetGrowth, gainText, canSetLevel, cleanLevel, levelConfig, levelBonus, mapLevel } from '../growth.js';
 import { TILES, TILE_REGIONS, addRegionTerrains } from '../tiles.js';
 import { gaugesFor } from '../gauges.js';
@@ -114,7 +114,9 @@ function unitForm(app, u) {
                 stat('def', 'DEF'), stat('mdef', 'MDEF'), stat('agi', 'AGI'), stat('mov', 'MOV'),
             ),
             h('small.tsrpg-muted', 'AGI（敏捷）影响命中与闪避：命中率＝基础命中 ＋（攻方AGI − 守方AGI）× 系数 − 地形闪避。'),
-            h('div.tsrpg-grid3', stat('tough', '韧性', { min: 0 }), field('视野', numInput(u.vision ?? DEFAULT_VISION, set('vision'), { min: 0 }))),
+            h('div.tsrpg-grid3', stat('tough', '韧性', { min: 0 }), field('视野', numInput(u.vision ?? DEFAULT_VISION, set('vision'), { min: 0 })),
+                field('每回合行动次数', numInput(actionsOf(u), v => { u.actions = v; if (actionsOf(u) > 1) u.actions = actionsOf(u); else delete u.actions; app.save(); app.render(); }, { min: 1, max: MAX_ACTIONS }))),
+            h('small.tsrpg-muted', '每回合行动次数：一般为 1。设为 2 以上时，每次行动结束后可以再移动、再行动，直到次数用完，适合以主角为中心的玩法或首领。待机也算一次；有冷却的技能不会因此提前恢复。'),
             h('small.tsrpg-muted', '韧性：受到攻击时每次防御或反击消耗 1 点（兵种克制可以改变消耗），耗尽后只能承受全额伤害；己方阶段开始时回满。集中攻击同一目标可以打穿它的韧性。视野：战争迷雾中能看到几格内的敌人，侦察兵可以设得更高。'),
             h('div.tsrpg-grid3',
                 field('普通攻击类型', select(KINDS.slice(0, 2), u.atkType, set('atkType'))),

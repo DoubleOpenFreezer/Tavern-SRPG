@@ -68,7 +68,7 @@ export function unitSheet(u, types, full = false) {
         growth: full && isGrowing(u) ? growthBrief(growthConfig(u.growth)) : undefined,
         squad: inSquad(u) || undefined,
         level: isGrowing(u) ? growthConfig(u.growth).level : undefined,
-        hp: u.hp, atk: u.atk, matk: u.matk, def: u.def, mdef: u.mdef, agi: u.agi, mov: u.mov, tough: u.tough, vision: u.vision,
+        hp: u.hp, atk: u.atk, matk: u.matk, def: u.def, mdef: u.mdef, agi: u.agi, mov: u.mov, tough: u.tough, vision: u.vision, actions: u.actions > 1 ? u.actions : undefined,
         rangeMin: u.rangeMin, rangeMax: u.rangeMax, atkType: u.atkType, attackOrder: u.attackOrder, weaponName: u.weaponName || undefined,
         flying: u.flying || undefined, antiAir: u.antiAir || undefined,
         traits: (u.traits || []).map(t => ({ name: t.name, desc: t.desc, effects: t.effects })),

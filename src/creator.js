@@ -3,7 +3,7 @@
 import { STAT_SCALE, upgradeDesignStats } from './scale.js';
 import { makeProfile, defaultRules, defaultItems, makeItem, DEFAULT_TERRAINS } from './defaults.js';
 import { skillFrom, SCHEMA, designRules, existingContent, normalizeDesign, growthFrom, applyDesign, designItems, arr, str } from './designer.js';
-import { GAUGE_EFFECTS, enterCost } from './engine.js';
+import { MAX_ACTIONS, actionsOf, GAUGE_EFFECTS, enterCost } from './engine.js';
 import { growthConfig, XP_TRIGGERS, GROWTH_FOCUS, GROWTH_STATS, canSetLevel } from './growth.js';
 import { ITEM_EFFECTS, ITEM_WHEN, ITEM_TARGETS, ITEM_AFFECTS, DROP_FROM, normalizeItem } from './items.js';
 import { BUFF_MODES, GAUGE_START, GAUGE_TRIGGERS, GAUGE_LEVELS, normalizeGauge, canUseGauge, SPECIAL_WHO, SPECIAL_AT } from './gauges.js';
@@ -296,7 +296,8 @@ export function buildFromDesign(raw, { id, entries = null } = {}) {
     named('terrains').forEach((r, i) => lintChanged(r, design.terrains[i], `terrains[${r.name}]`, errors));
     named('units').forEach((r, i) => {
         const u = design.units[i], at = `units[${r.name}]`;
-        lintChanged(r, u, at, errors, ['squad', 'mapReckless', ...(u.kind === 'object' ? ['atk', 'matk', 'agi', 'mov', 'tough', 'flying', 'antiAir'] : [])]);
+        lintChanged(r, u, at, errors, ['squad', 'mapReckless', ...(u.kind === 'object' ? ['atk', 'matk', 'agi', 'mov', 'tough', 'flying', 'antiAir', 'actions'] : [])]);
+        if (u.kind !== 'object' && r.actions != null && r.actions !== actionsOf(u)) errors.push(`${at}.actions 应为 1–${MAX_ACTIONS} 的整数`);
         if (u.kind !== 'object') for (const sk of arr(r.skills)) { const got = u.skills.find(x => x.name === str(sk?.name)); if (got) lintChanged(sk, got, `${at}.skills[${sk.name}]`, errors); }
         for (const k of ['portrait', 'avatar']) {
             const v = str(r[k]);
@@ -409,7 +410,7 @@ export function designFromProfile(p) {
     out.unitTypes = (p.unitTypes || []).map(t => ({ ...pickKeys(t, S.unitTypes[0]), vs: Object.entries(t.vs || {}).filter(([id]) => name(p.unitTypes, id)).map(([id, v]) => ({ target: name(p.unitTypes, id), ...v })) }));
     out.terrains = (p.terrains || []).filter(t => !DEFAULT_TERRAINS.some(d => d.name === t.name && same(t, d))).map(t => ({ ...pickKeys(t, S.terrains[0]), ...(t.effects?.length ? { effects: effectsOut(t.effects) } : {}) }));
     out.units = (p.units || []).map(u => {
-        const r = pickKeys(u, S.units[0], { mapReckless: true, squad: false, hero: false });
+        const r = pickKeys(u, S.units[0], { mapReckless: true, squad: false, hero: false, actions: 1 });
         if (u.kind === 'object') for (const k of ['atk', 'matk', 'agi', 'mov', 'tough', 'flying', 'antiAir', 'ai']) delete r[k];
         if (u.typeId && name(p.unitTypes || [], u.typeId)) r.type = name(p.unitTypes, u.typeId);
         for (const k of ['portrait', 'avatar']) if (isLocalImage(r[k]) || r[k]?.startsWith('char:')) delete r[k]; // 只在本机有效

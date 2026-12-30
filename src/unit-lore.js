@@ -1,6 +1,6 @@
 // 单位资料：把资料卡中玩家设定的单位整理成类似世界书条目的文字，按关键词（名字 / 别名 / 绑定的世界书关键词）触发，
 // 让聊天 AI 在战斗之外也能读到角色的能力、技能与特质。纯逻辑，不依赖 SillyTavern。
-import { traitSummary, SIDE_NAMES, DEFAULT_VISION } from './engine.js';
+import { actionsOf, traitSummary, SIDE_NAMES, DEFAULT_VISION } from './engine.js';
 import { skillSummary } from './narrator.js';
 import { isGrowing, inSquad, growthConfig } from './growth.js';
 
@@ -15,6 +15,7 @@ export function unitLoreText(u, profile, { skills = true } = {}) {
     if (inSquad(u)) tags.push('小队成员');
     if (isGrowing(u)) tags.push(`Lv.${growthConfig(u.growth).level}`);
     if (type) tags.push(`兵种：${type.name}${type.desc ? `（${type.desc}）` : ''}`);
+    if (actionsOf(u) > 1) tags.push(`每回合可行动 ${actionsOf(u)} 次`);
     if (u.keyTarget) tags.push('关键目标');
     const lines = [`【${u.name}】${aliases.length ? `（又名：${aliases.join('、')}）` : ''}${tags.join('｜')}`];
     if (u.kind === 'object') {

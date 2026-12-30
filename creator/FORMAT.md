@@ -15,7 +15,7 @@
     "visionBonus": 0, "conceal": 0, "blockSight": false, "effects": [{ "type": "效果 id", "value": 30, "turns": 1 }], "desc": "给叙事用的描述" }],
   "units": [{ "name": "单位名", "side": "player|enemy|ally", "kind": "unit|object", "type": "兵种名或省略", "icon": "棋子上的一个字", "color": "#rrggbb",
     "aliases": "故事中的称呼，逗号分隔", "keyTarget": false, "wbEntry": "对应的世界书条目名（可省略）",
-    "hp": 20, "atk": 8, "matk": 4, "def": 4, "mdef": 3, "agi": 5, "mov": 5, "tough": 2, "vision": 4,
+    "hp": 20, "atk": 8, "matk": 4, "def": 4, "mdef": 3, "agi": 5, "mov": 5, "tough": 2, "vision": 4, "actions": 1,
     "rangeMin": 1, "rangeMax": 1, "atkType": "physical|magical", "attackOrder": "normal|last", "weaponName": "", "flying": false, "antiAir": false,
     "ai": "aggressive|defensive|stationary|ranged|flee", "squad": false, "hero": false,
     "growth": { "level": 1, "maxLevel": 20, "baseXp": 100, "stepXp": 20, "xpRate": 100, "rate": 100, "focus": "balanced|power|magic|guard|speed", "triggers": { "kill": 30, "victory": 50 } },
@@ -40,6 +40,7 @@
 - 伤害：攻击 × 威力% × 600 ÷ (600 + 防御)，物理用 ATK/DEF，魔法用 MATK/MDEF。命中率＝95% + (攻方AGI − 守方AGI) × 3% − 地形闪避。
 - 数值量级（开局强度）：HP 普通敌人 600–900、我方 1000–1500、首领 2000–3500；ATK / MATK 350–600；DEF / MDEF 50–400；AGI 3–11（只影响命中，不随量级放大）；MOV 4–6。资料卡里已有单位时，以它们的数值为准。
 - 韧性 tough：每次防御或反击消耗 1 点；视野 vision：战争迷雾中能看到几格（默认 4，侦察兵 6–8，建筑 0）。
+- 每回合行动次数 actions：默认 1，可以省略。每次都能移动并攻击，设为 2 相当于战力翻倍；只给需要突出的主角或首领用，不要给普通单位。
 - 建筑（kind=object，如城门、水晶）只有 hp / def / mdef，不会行动；keyTarget=true 的是关键目标（守城战要保护的我方目标、进攻战要摧毁的敌方目标）。
 - 任务 mission.type：annihilate 歼灭（turns 为回合限制，0 不限）；defend 守城（需要我方关键目标，turns 为坚守回合）；assault 进攻（需要敌方关键目标）。
 - AI 行为 ai：aggressive 主动出击、defensive 原地迎击、stationary 固守不动、ranged 远程游击、flee 逃跑。

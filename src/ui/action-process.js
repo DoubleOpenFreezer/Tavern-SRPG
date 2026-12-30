@@ -79,7 +79,7 @@ export function* actionFrames(before, after, events, { cutin } = {}) {
                 t.hp = r.hpAfter; setTemp(t, r.tempAfter);
                 for (const ef of r.effects || []) if (ef.type === 'temp_hp' && ef.temp) setTemp(t, ef.temp);
             }
-            if (['skill', 'wait', 'stunned'].includes(e.type) && actor && !e.skill?.quick) { actor.acted = true; actor.moved = true; }
+            if (['skill', 'wait', 'stunned'].includes(e.type) && actor && !e.skill?.quick) { actor.acted = !e.again; actor.moved = !e.again; }
             continue;
         }
         switch (e.type) {
@@ -105,7 +105,7 @@ export function* actionFrames(before, after, events, { cutin } = {}) {
                 if (e.firstStrike) yield* hit(e.target.uid, e.actor.uid, e.firstStrike, `${e.target.name} 先攻`);
                 if (!e.cancelled) yield* hit(e.actor.uid, e.target.uid, e, `${e.actor.name} 攻击 ${e.target.name}${e.reaction === 'defend' ? '（防御）' : ''}`);
                 if (e.counter) yield* hit(e.target.uid, e.actor.uid, e.counter, `${e.target.name} 反击`);
-                if (actor) { actor.moved = true; actor.acted = true; }
+                if (actor) { actor.moved = !e.again; actor.acted = !e.again; }
                 break;
             case 'skill': {
                 if (e.skill.kind !== 'support' || e.skill.target === 'enemy') reveal(actor, ...e.results.filter(r => (r.target.side === 'enemy') !== (e.actor.side === 'enemy')).map(r => unit(r.target.uid)));
@@ -117,7 +117,7 @@ export function* actionFrames(before, after, events, { cutin } = {}) {
                     yield frame(`${e.actor.name} 传送`, [effect(actor, 'm-acting')]);
                 }
                 const effects = land(e.results);
-                if (actor && !e.skill.quick) { actor.moved = true; actor.acted = true; }
+                if (actor && !e.skill.quick) { actor.moved = !e.again; actor.acted = !e.again; }
                 yield frame(`${e.skill.name} 命中${e.results.length}个目标`, effects, e.area || []);
                 for (const r of e.results) {
                     if (r.counter) yield* hit(r.target.uid, e.actor.uid, r.counter, `${r.target.name} 反击`);
@@ -144,7 +144,7 @@ export function* actionFrames(before, after, events, { cutin } = {}) {
                 if (actor) yield* hit(null, actor.uid, e, `${actor.name} ${e.type === 'terrainDamage' ? '受到地形伤害' : e.type === 'terrainHeal' ? '地形回复' : e.label || '持续效果'}`);
                 break;
             case 'wait': case 'stunned':
-                if (actor) actor.acted = true;
+                if (actor) { actor.moved = !e.again; actor.acted = !e.again; }
                 yield frame(`${e.actor.name} ${e.type === 'wait' ? '待机' : '眩晕，无法行动'}`, [effect(actor, 'm-acting')]);
                 break;
             case 'reinforce':
