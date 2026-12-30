@@ -1,4 +1,4 @@
-// 战场指令：剧情同步时，插件 LLM 从剧情中读出的战场变化（damage E1 5 落石 …）
+// 战场指令：剧情同步时，插件 LLM 从剧情中读出的战场变化（damage E1 250 落石 …）
 // 解析 → 校验 → 应用。全部是纯逻辑，不依赖 SillyTavern。
 import {
     EFFECTS, alive, getUnit, loseHp, grantTempHp, terrainAt, enterCost, unitAt, inBounds, effectLabel, makeBattleUnit, checkResult,
