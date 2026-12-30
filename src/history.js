@@ -16,18 +16,38 @@ function aliveCount(b, side) {
     return (b.units || []).filter(u => u.hp > 0 && u.side === side && !u.object).length;
 }
 
+// b.line：当前进度经过的存档 id，随战场一起存进存档，回溯后自然回到当时的那条线。
+// 回溯后重打会再次经过同一回合，靠它区分新存档与被放弃的那条进度留下的存档。
+
+/** v0.48 之前的战斗没有 line：按顺序推断，后来又打到同一回合时，之前的那些属于旧进度 */
+function guessLine(list, turn) {
+    let line = [];
+    for (const c of list || []) if (c.kind !== 'rewind') line = [...line.filter(x => x.turn < c.turn), c];
+    return line.filter(c => c.turn <= turn).map(c => c.id);
+}
+
+export const lineOf = b => b.line || guessLine(b.history, b.turn);
+
+/** 存档是否属于当前进度；否则是回溯时放弃的进度留下的 */
+export const onLine = (b, cp) => lineOf(b).includes(cp.id);
+
 function push(b, cp) {
     b.history ||= [];
     b.history.push(cp);
-    // 保留开战时的存档，超出上限时丢弃最早的回合存档
-    while (b.history.length > MAX_CHECKPOINTS) b.history.splice(b.history[0].kind === 'start' ? 1 : 0, 1);
+    // 超出上限时先丢弃旧进度中最早的存档，再丢弃最早的回合存档；开战与刚加入的存档始终保留
+    while (b.history.length > MAX_CHECKPOINTS) {
+        const line = lineOf(b), old = b.history.findIndex(c => c !== cp && c.kind !== 'start' && !line.includes(c.id));
+        b.history.splice(old >= 0 ? old : b.history[0].kind === 'start' ? 1 : 0, 1);
+    }
     return cp;
 }
 
 function makeCheckpoint(b, kind, chat, keepPending) {
     b.cpSeq = (b.cpSeq || 0) + 1;
+    const id = `cp${b.cpSeq}`;
+    b.line = kind === 'rewind' ? lineOf(b) : [...lineOf(b), id];
     return {
-        id: `cp${b.cpSeq}`,
+        id,
         kind, // start：开战 ; turn：回合开始 ; rewind：回溯前的进度
         turn: b.turn,
         phase: b.phase,
@@ -57,6 +77,7 @@ export function rewindBattle(b, id, { chat = 0 } = {}) {
     delete from.llm;
     push(from, makeCheckpoint(from, 'rewind', chat, true));
     const next = structuredClone(cp.state);
+    next.line ||= guessLine(b.history.slice(0, b.history.indexOf(cp) + 1), cp.turn); // 旧存档
     next.history = from.history;
     next.cpSeq = from.cpSeq;
     next.rev = b.rev;

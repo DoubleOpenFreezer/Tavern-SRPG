@@ -2,7 +2,7 @@
 import { makeUnit, makeSkill, makeMap, makeWave, makeUnitType, makeTrait, uid } from './defaults.js';
 import { EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, terrainEffectSummary, MISSION_NAMES, normalizeSkill, enterCost, validateMission, DEFAULT_VISION } from './engine.js';
 import { TILES, findTile, tileCatalog, terrainFromTile } from './tiles.js';
-import { growthConfig, canJoinSquad, isGrowing, canSetLevel, cleanLevel, GROWTH_FOCUS, XP_TRIGGERS } from './growth.js';
+import { growthConfig, canJoinSquad, isGrowing, canSetLevel, cleanLevel, ENEMY_RATE, GROWTH_FOCUS, XP_TRIGGERS } from './growth.js';
 import { experienceLines } from './experience.js';
 
 export const DESIGN_TASKS = {
@@ -61,7 +61,7 @@ function statGuide(rules) {
 /** 伤害、命中、效果预设、对空等规则说明（设计与成长共用） */
 export function designRules(rules = {}) {
     return [
-        `- 伤害：${rules.formula === 'diminishing' || !rules.formula ? `攻击 × 威力% × ${rules.defenseScale || 600} ÷ (${rules.defenseScale || 600} + 防御)，物理用 ATK/DEF，魔法用 MATK/MDEF` : rules.formula === 'ratio' ? '比例公式 a²/(a+防御)' : '攻击 − 防御'}。命中率＝${rules.baseHit ?? 90}% + (攻方AGI − 守方AGI) × ${rules.agiFactor ?? 3}% − 地形闪避。`,
+        `- 伤害：${rules.formula === 'diminishing' || !rules.formula ? `攻击 × 威力% × ${rules.defenseScale || 600} ÷ (${rules.defenseScale || 600} + 防御)，物理用 ATK/DEF，魔法用 MATK/MDEF` : rules.formula === 'ratio' ? '比例公式 a²/(a+防御)' : '攻击 − 防御'}。命中率＝${rules.baseHit ?? 95}% + (攻方AGI − 守方AGI) × ${rules.agiFactor ?? 3}% − 地形闪避。`,
         statGuide(rules),
         '- 韧性 tough：每次防御或反击消耗 1 点；视野 vision：战争迷雾中能看到几格（默认 4，侦察兵 6–8，建筑 0）。',
         '- 建筑（kind=object，如城门、水晶）只有 hp / def / mdef，不会行动；keyTarget=true 的是关键目标（守城战要保护的我方目标、进攻战要摧毁的敌方目标）。',
@@ -88,7 +88,7 @@ export function designRules(rules = {}) {
 export function growthRules() {
     return [
         '- squad=true 表示编入小队，是属于玩家的角色，只有小队成员能成长；主要伙伴才写，一次性登场的友军不写，敌人和建筑不能编入。',
-        '- 关卡等级：地图的 levels 设定本关敌人（enemy）与友军（ally）的等级，placements 与 reinforcements 里的 level 可以单独指定（例如头目高几级）；0 或省略＝使用单位本身的数值（视为 1 级）。每高一级大约 HP +100、攻击 +35、防御 +25。后期关卡想让已有的敌人或友军变强时用等级，不要另建一个同类单位；等级参考小队成员现在的等级。对小队成员和建筑无效。',
+        `- 关卡等级：地图的 levels 设定本关敌人（enemy）与友军（ally）的等级，placements 与 reinforcements 里的 level 可以单独指定（例如头目高几级）；0 或省略＝使用单位本身的数值（视为 1 级）。每高一级，友军大约 HP +100、攻击 +35、防御 +15，敌人默认是它的 ${ENEMY_RATE}%。后期关卡想让已有的敌人或友军变强时用等级，不要另建一个同类单位；等级参考小队成员现在的等级。对小队成员和建筑无效。`,
         `- growth 成长（需要 squad=true）：战斗中获得经验并升级，全部字段可省略。focus 侧重点：${Object.entries(GROWTH_FOCUS).filter(([k]) => k !== 'custom').map(([k, f]) => `${k}（${f.label}）`).join('、')}；rate 是每级提高属性的倍率 %，xpRate 是经验倍率 %；升到下一级需要 baseXp + stepXp ×（等级 − 1）；triggers 写经验值表示开启、写 false 表示关闭：${Object.entries(XP_TRIGGERS).map(([k, t]) => `${k}（${t.label}，默认${t.on ? ` ${t.xp}` : '关闭'}）`).join('、')}。按角色定位选侧重点和时机，例如治疗者开启 support，前排开启 guard。`,
     ];
 }

@@ -255,11 +255,11 @@ export function defaultRules() {
         formula: 'diminishing', // 攻 × 威力% × 防御基准/(防御基准+防)，保留 subtract / ratio
         defenseScale: 600, // 防御等于此数值时减伤50%
         defenseReduction: 50, // 选择防御时减伤%，且不反击
-        variance: 10, // 伤害浮动 ±%
+        variance: 5, // 伤害浮动 ±%
         counter: true, // 普通攻击是否触发反击
         minDamage: 50,
         hitEnabled: true, // 命中判定
-        baseHit: 90, // 基础命中率 %
+        baseHit: 95, // 基础命中率 %
         agiFactor: 3, // 每 1 点敏捷差影响的命中率 %
         toughness: 'all', // 韧性系统：all 所有单位 ; player 仅我方角色 ; off 关闭（不受约束的 AI 单位只反击、不防御）
         airTarget: 'all', // 飞行单位：all 可以被任何攻击打到 ; antiAir 只能被对空的普通攻击 / 技能或其他飞行单位打到

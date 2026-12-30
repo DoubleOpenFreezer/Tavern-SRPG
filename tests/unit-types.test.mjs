@@ -23,7 +23,7 @@ test('兵种克制：伤害倍率与命中修正按攻防双方兵种计算，�
     const neutral = E.calcDamage({ ...b, unitTypes: {} }, r, a, 'physical', 100, rules, fixed, true);
     assert.equal(E.calcDamage(b, r, a, 'physical', 100, rules, fixed, true), Math.round(neutral * 1.5));
     assert.equal(E.calcDamage(b, a, r, 'physical', 100, rules, fixed, true), Math.round(neutral * 0.5));
-    const hitRules = { ...rules, hitEnabled: true };
+    const hitRules = { ...rules, hitEnabled: true, baseHit: 80 };
     assert.equal(E.hitChance(b, r, a, hitRules) - E.hitChance({ ...b, unitTypes: {} }, r, a, hitRules), 10);
     assert.deepEqual(E.matchup(b, a, r), { dmg: 50, hit: 0, tough: 1 });
     assert.equal(E.matchupLabel(E.matchup(b, r, a)), '伤害150%、命中+10%、韧性消耗×2');

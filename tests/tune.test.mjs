@@ -38,7 +38,7 @@ test('设计结果支持小队与成长；敌人不能成长；预设地形不�
 });
 
 const tuneRaw = {
-    summary: '更爽快', rules: { variance: 99, counter: false, formula: 'nope', magic: 1, baseHit: 90 },
+    summary: '更爽快', rules: { variance: 99, counter: false, formula: 'nope', magic: 1, baseHit: 95 },
     units: { updates: [
         { unit: '骑士', changes: { hp: 40, squad: true, growth: { focus: 'guard', level: 50, rate: 130 }, ai: 'fly' } },
         { unit: '哥布林', changes: { ai: 'ranged', squad: true } },
@@ -54,7 +54,7 @@ const tuneRaw = {
 test('调整体验：校验规则、单位和地图；会让地图无法开战的修改被忽略', () => {
     const p = sampleProfile(), t = normalizeTune(tuneRaw, p);
     assert.deepEqual(t.rules, { variance: 50, counter: false });
-    assert.deepEqual(ruleLines(t.rules, p.rules), ['伤害浮动 ±%：10 → 50', '普通攻击触发反击：开启 → 关闭']);
+    assert.deepEqual(ruleLines(t.rules, p.rules), ['伤害浮动 ±%：5 → 50', '普通攻击触发反击：开启 → 关闭']);
     const [knight, goblin, gate] = t.growth.updates;
     assert.equal(knight.patch.growth.level, 1, '等级不由 AI 修改');
     assert.equal(knight.patch.ai, undefined);

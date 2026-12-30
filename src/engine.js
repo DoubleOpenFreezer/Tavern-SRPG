@@ -596,7 +596,7 @@ export function calcHeal(caster, target, power, rules, rng = Math.random, expect
  */
 export function hitChance(b, attacker, defender, rules, mod = 0) {
     if (rules.hitEnabled === false || defender.object || !isFoe(attacker, defender)) return 100;
-    const base = Number(rules.baseHit ?? 90);
+    const base = Number(rules.baseHit ?? 95);
     const k = Number(rules.agiFactor ?? 3);
     const avoid = Number(terrainAt(b, defender.x, defender.y).avoid) || 0;
     const v = base + (stat(attacker, 'agi') - stat(defender, 'agi')) * k + (Number(mod) || 0) + matchup(b, attacker, defender).hit - avoid;

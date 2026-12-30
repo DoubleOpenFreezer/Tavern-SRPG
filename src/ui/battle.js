@@ -9,12 +9,12 @@ import { runAiPhases, previewProposals, acceptProposals, rejectProposals } from 
 import { COMMANDS } from '../commands.js';
 import { applyManualChange } from '../manual.js';
 import { playBattleEvents } from './action-process.js';
-import { exchangePreview } from '../exchange.js';
+import { exchangePreview, koFate, rangeText, FATE_TEXT } from '../exchange.js';
 import { inSquad, syncGrowth, awardGrowth, growthOf, growthReport, reportLine, commitGrowth, levelOf, mapLevel } from '../growth.js';
 import { itemLeft, itemTiles, itemArea, itemAffected, itemDamage, itemSummary, itemIntoFog, useItem, battleItems, rollDrops, settleItems, commitItems } from '../items.js';
 import { syncGauges, applyGauges, gainSummary, gaugeWord, gaugeNotice, shownSkills, specialWhen, itemGaugeLabels, itemGaugeChanges } from '../gauges.js';
 import { campPanel } from './camp.js';
-import { recordCheckpoint, rewindBattle, checkpointTitle } from '../history.js';
+import { recordCheckpoint, rewindBattle, checkpointTitle, onLine } from '../history.js';
 
 /** 战场上的地形；旧版本开始的战斗没有地块图，从资料卡里的同一地形借用 */
 function battleTerrain(app, b) {
@@ -477,14 +477,15 @@ function onHover(app, b, x, y, refs) {
             const aff = shownTargets(b, ui, E.skillAffected(b, u, sk, x, y));
             const rules = app.data.rules;
             const fx = sk.effects.filter(e => !['heal', 'heal_pct', 'temp_hp'].includes(e.type)).map(e => E.effectLabel(e));
-            preview = aff.map(t => {
-                const bits = [];
+            preview = aff.map(target => {
+                const c = E.coverFor(b, u, target, sk), t = c ? c.unit : target; // 被援护时由援护者承受
+                const bits = c ? [`援护${target.name}`] : [];
                 const hit = E.skillHitChance(b, u, sk, t, rules);
                 if (hit < 100) bits.push(`命中${hit}%`);
                 if (sk.kind !== 'support') {
-                    const p = exchangePreview(b, u, t, rules, sk);
-                    bits.push(`-${p.damage}（期望≈${approx(p.expectedDamage)}）`);
-                    if (p.counter) bits.push(`可能反击${p.counter}，命中${p.counterHit}%`);
+                    const p = exchangePreview(b, u, t, rules, sk, E.defaultReaction(b, u, t, rules, sk, !!c)), fate = koFate(p.range, t);
+                    bits.push(`-${rangeText(p.range)}（${fate ? `${FATE_TEXT[fate]}，` : ''}期望≈${approx(p.expectedDamage)}）`);
+                    if (p.counter) bits.push(`可能反击${rangeText(p.counterRange)}，命中${p.counterHit}%`);
                 }
                 for (const e of sk.effects) {
                     if (e.type === 'heal') bits.push(`+${E.calcHeal(u, t, Number(e.value) || 0, rules, Math.random, true)}`);
@@ -499,10 +500,11 @@ function onHover(app, b, x, y, refs) {
     }
     const at = seenAt(b, ui, x, y);
     if (!item && u && at && E.isFoe(at, u) && (ui.mode === 'action' || ui.mode === 'attack') && E.attackTargets(b, u).includes(at)) {
-        const p = exchangePreview(b, u, at, app.data.rules);
-        const killed = p.damage >= E.effectiveHp(at);
-        preview = `${p.firstStrike ? `${at.name}先攻：命中 ${p.counterHit}%，伤害 ${p.counter}${p.counter >= E.effectiveHp(u) ? '（可能先被击败，无法出手）' : ''}；存活后` : ''}攻击 ${at.name}：命中 ${p.hit}%，伤害 ${p.damage}${killed ? '（可击败）' : E.tempHp(at) ? `（临时HP先抵消 ${Math.min(p.damage, E.tempHp(at))}）` : ''}`
-            + (!p.firstStrike && p.counter ? `；反击${killed ? '（若未击败）' : ''}：命中 ${p.counterHit}%，伤害 ${p.counter}` : '');
+        const rules = app.data.rules, c = E.coverFor(b, u, at), t = c ? c.unit : at; // 被援护时由援护者承受
+        const p = exchangePreview(b, u, t, rules, null, E.defaultReaction(b, u, t, rules, null, !!c));
+        const fate = koFate(p.range, t);
+        preview = `${p.firstStrike ? `${t.name}先攻：命中 ${p.counterHit}%，伤害 ${rangeText(p.counterRange)}${koFate(p.counterRange, u) ? '（可能先被击败，无法出手）' : ''}；存活后` : ''}攻击 ${at.name}${c ? `（由${t.name}援护）` : ''}：命中 ${p.hit}%，伤害 ${rangeText(p.range)}${fate ? `（${FATE_TEXT[fate]}）` : E.tempHp(t) ? `（临时HP先抵消 ${Math.min(p.damage, E.tempHp(t))}）` : ''}`
+            + (!p.firstStrike && p.counter ? `；反击${fate ? '（若未击败）' : ''}：命中 ${p.counterHit}%，伤害 ${rangeText(p.counterRange)}` : '');
     }
     refs.preview.textContent = ui.engagement ? '' : preview || '';
     // 悬停在可攻击的目标上：棋子血条闪烁显示预计 HP 变化；离开后恢复战斗确认中的预览
@@ -1059,7 +1061,7 @@ function renderActive(app, root, b) {
 const approx = value => Number(value.toFixed(1));
 
 /** 预览血条：当前 HP，将损失的部分闪烁（回复为绿色），文字显示变化 */
-function hpForecast(u, after) {
+function hpForecast(u, after, fate = '') {
     const max = Math.max(1, u.maxHp);
     const next = Math.max(0, Math.min(max, after));
     const pct = v => `${Math.max(0, Math.min(100, (v / max) * 100))}%`;
@@ -1067,14 +1069,14 @@ function hpForecast(u, after) {
     const ko = next <= 0 && u.hp > 0;
     // 将损失 / 回复的部分直接画在血条上（标出 −伤害；击败时标出「击败」）
     const chunk = hi > lo ? h(`div.tsrpg-fbar-${next < u.hp ? 'loss' : 'gain'}`, { style: { left: pct(lo), width: pct(hi - lo) } },
-        h('span', ko ? '击败' : `${next < u.hp ? '−' : '+'}${hi - lo}`)) : null;
+        h('span', ko ? fate === 'maybe' ? '可能击败' : '击败' : `${next < u.hp ? '−' : '+'}${hi - lo}`)) : null;
     return h(`div.tsrpg-fbar.side-${u.side}${ko ? '.ko' : ''}`, { title: `HP ${u.hp}/${u.maxHp}${next !== u.hp ? ` → ${next}` : ''}` },
         h('div.tsrpg-fbar-keep', { style: { width: pct(lo) } }), ...tempSegments(u, 'tsrpg-fbar-temp'), chunk,
         chunk ? null : h('span.tsrpg-fbar-text', `${u.hp}/${u.maxHp}`));
 }
 
 /** 交战预测的一侧：头像、名字、HP 变化，下面是大血条和一个小标签 */
-function forecastSide(u, after, tag, rules, cls = '', tempAfter = 0) {
+function forecastSide(u, after, tag, rules, cls = '', tempAfter = 0, fate = '') {
     const next = Math.max(0, after);
     const temp = u.hp > 0 ? E.tempHp(u) : 0;
     return h(`div.tsrpg-fc-side${cls}`,
@@ -1082,7 +1084,7 @@ function forecastSide(u, after, tag, rules, cls = '', tempAfter = 0) {
             h('small.tsrpg-fc-hp', next === u.hp ? `${u.hp}/${u.maxHp}` : `${u.hp} → ${next}`),
             temp ? h('small.tsrpg-fc-temp', { title: '临时HP：先于HP承受伤害，到期消失' }, `临时 ${tempAfter === temp ? temp : `${temp}→${tempAfter}`}`) : null,
             E.toughApplies(u, rules) ? h('small.tsrpg-fc-tough', { title: '韧性：防御或反击各消耗1点' }, `🛡${E.toughLeft(u)}`) : null),
-        hpForecast(u, after),
+        hpForecast(u, after, fate),
         tag ? h('div.tsrpg-fc-tag', tag) : null);
 }
 
@@ -1128,20 +1130,22 @@ function previewCard(b, actor, target, rules, skill, reaction, defendingView = f
     const actorAfter = countered ? E.hpAfterDamage(actor, p.counter) : actor.hp;
     // 目标一侧的标签：命中率，以及防御 / 韧性耗尽等状态
     const state = reaction === 'defend' && !target.object ? ' · 防御' : !target.object && E.isFoe(actor, target) && !E.canBrace(target, rules) ? ' · 韧性耗尽' : '';
-    const hit = forecastSide(target, targetAfter, `命中 ${p.hit}%${state}`, rules, defendingView ? '' : '.right', tempLeft(target, p.hit > 0 ? p.damage : 0));
-    const strikeTag = countered ? `${p.firstStrike ? '先攻' : '反击'} 命中 ${p.counterHit}%` : p.responds ? `击败则无反击（否则反击 ${p.counter}）` : '无反击';
-    const strike = forecastSide(actor, actorAfter, strikeTag, rules, defendingView ? '.right' : '', tempLeft(actor, countered ? p.counter : 0));
+    const fate = p.hit > 0 ? koFate(p.range, target) : '', counterFate = countered && p.counterHit > 0 ? koFate(p.counterRange, actor) : '';
+    const hurt = (range, f) => ` · 伤害 ${rangeText(range)}${f ? ` · ${FATE_TEXT[f]}` : ''}`;
+    const hit = forecastSide(target, targetAfter, `命中 ${p.hit}%${state}${hurt(p.range, fate)}`, rules, defendingView ? '' : '.right', tempLeft(target, p.hit > 0 ? p.damage : 0), fate);
+    const strikeTag = countered ? `${p.firstStrike ? '先攻' : '反击'} 命中 ${p.counterHit}%${hurt(p.counterRange, counterFate)}` : p.responds ? `击败则无反击（否则反击 ${rangeText(p.counterRange)}）` : '无反击';
+    const strike = forecastSide(actor, actorAfter, strikeTag, rules, defendingView ? '.right' : '', tempLeft(actor, countered ? p.counter : 0), counterFate);
     // 兵种克制：进攻方向，以及对方反击时的方向
     const edges = [[actor, target], ...(p.responds ? [[target, actor]] : [])].map(([a, d]) => {
         const label = E.matchupLabel(E.matchup(b, a, d));
         return label ? `${E.unitTypeName(b, a)}→${E.unitTypeName(b, d)}：${label}` : '';
     }).filter(Boolean);
     const changes = E.gaugeChanges(skill?.gauges, target);
-    return h('div.tsrpg-exchange-card', { title: `命中伤害 ${p.damage}，命中率 ${p.hit}%，期望伤害 ≈${approx(p.expectedDamage)}${p.responds ? `；${p.firstStrike ? '先攻' : '存活后反击'} ${p.counter}，命中率 ${p.counterHit}%` : ''}` },
+    return h('div.tsrpg-exchange-card', { title: `命中伤害 ${rangeText(p.range)}，命中率 ${p.hit}%，期望伤害 ≈${approx(p.expectedDamage)}${p.responds ? `；${p.firstStrike ? '先攻' : '存活后反击'} ${rangeText(p.counterRange)}，命中率 ${p.counterHit}%` : ''}` },
         h('div.tsrpg-forecast', defendingView ? [hit, h('div.tsrpg-fc-vs', '⚔'), strike] : [strike, h('div.tsrpg-fc-vs', '⚔'), hit]),
         edges.length ? h('div.tsrpg-edge', h('i.fa-solid.fa-chess'), ` 兵种克制　${edges.join('；')}`) : null,
         changes.length ? h('div.tsrpg-edge', `命中后${changes.map(c => `${c.gauge.name} ${c.from}→${c.to}`).join('、')}`) : null,
-        p.firstStrike && p.counter >= E.effectiveHp(actor) ? h('div.tsrpg-warn', defendingView ? '我方先攻可能击败对手，使其无法出手。' : '我方存在先被击败、无法出手的风险。') : null);
+        p.firstStrike && counterFate ? h('div.tsrpg-warn', defendingView ? '我方先攻可能击败对手，使其无法出手。' : '我方存在先被击败、无法出手的风险。') : null);
 }
 
 /** 多目标技能：每个目标一行血条预览，攻击者合计反击 */
@@ -1153,8 +1157,9 @@ function multiForecast(b, actor, skill, targets, rules) {
             const c = E.coverFor(b, actor, t, skill);
             const v = c ? c.unit : t;
             const p = exchangePreview(b, actor, v, rules, skill, E.defaultReaction(b, actor, v, rules, skill, !!c));
-            return h('div.tsrpg-fc-row', renderToken(v), h('b', v.name), hpForecast(v, map.get(v.uid) ?? v.hp),
-                h('small', `${c ? `援护${t.name} · ` : ''}${E.isFoe(actor, v) ? '' : '误伤 · '}命中 ${p.hit}%${p.responds ? ` · 反击 ${p.counter}` : ''}`));
+            const fate = p.hit > 0 ? koFate(p.range, v) : '';
+            return h('div.tsrpg-fc-row', renderToken(v), h('b', v.name), hpForecast(v, map.get(v.uid) ?? v.hp, fate),
+                h('small', `${c ? `援护${t.name} · ` : ''}${E.isFoe(actor, v) ? '' : '误伤 · '}命中 ${p.hit}% · 伤害 ${rangeText(p.range)}${fate ? ` · ${FATE_TEXT[fate]}` : ''}${p.responds ? ` · 反击 ${rangeText(p.counterRange)}` : ''}`));
         }));
 }
 
@@ -1564,11 +1569,12 @@ function rewindDialog(app, b) {
         app.rewindDialog = null;
     };
     const list = (b.history || []).slice().reverse();
-    const rows = list.map(cp => h('div.tsrpg-checkpoint',
+    const row = cp => h('div.tsrpg-checkpoint',
         h('div',
             h('b', checkpointTitle(cp)),
             h('div.tsrpg-muted', `聊天第 ${cp.chat} 楼 · 我方 ${cp.player} 人 · 敌方 ${cp.enemy} 人 · ${clock(cp.at)}`)),
-        button('回到这里', () => { dismiss(); rewindTo(app, b, cp.id); }, { icon: 'fa-clock-rotate-left' })));
+        button('回到这里', () => { dismiss(); rewindTo(app, b, cp.id); }, { icon: 'fa-clock-rotate-left' }));
+    const rows = list.filter(cp => onLine(b, cp)).map(row), others = list.filter(cp => !onLine(b, cp)).map(row);
     const close = button('关闭', dismiss, { cls: 'primary' });
     const overlay = h('div.tsrpg-overlay', {
         onclick: e => { if (e.target === overlay) dismiss(); },
@@ -1577,6 +1583,9 @@ function rewindDialog(app, b) {
         h('div.tsrpg-section-title', '战斗回溯'),
         h('p.tsrpg-muted', '回到某个回合开始时的战场：棋盘、HP、技能冷却、状态和增援进度都恢复到那时，聊天记录不会被删除，可以直接补录对话后继续战斗。当前进度会自动保存为「回溯前的进度」，也可以用「撤销」立即返回。'),
         rows.length ? h('div.tsrpg-checkpoints', rows) : h('div.tsrpg-muted', '还没有存档。每个我方阶段开始时会自动保存（更新前开始的战斗从下一回合开始记录）。'),
+        others.length ? [h('div.tsrpg-label', '回溯前的旧进度'),
+            h('small.tsrpg-muted', '回溯时放弃的那条进度留下的存档，HP、冷却等是当时那条进度的状态，和现在的进度无关。'),
+            h('div.tsrpg-checkpoints', others)] : null,
         h('div.tsrpg-row', close)));
     app.rewindDialog = overlay;
     app.panel.append(overlay);

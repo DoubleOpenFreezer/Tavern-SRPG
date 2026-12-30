@@ -465,7 +465,7 @@ export function formatGuide() {
         '',
         '- 单位的 `growth` 还可以写 `enabled` 和 `custom`，默认值：',
         `  \`${JSON.stringify(CREATOR_SCHEMA.units[0].growth).replace(/"triggers":.*$/, '"triggers":{…}}')}\``,
-        '  - 敌人也可以写 `growth`（只有 `level`、`focus`、`rate`、`custom` 有用），不在小队的友军要同时写 `"enabled": false`：决定关卡等级每级提高多少，`level` 是该单位数值对应的等级。省略时按攻击类型自动决定。',
+        '  - 敌人也可以写 `growth`（只有 `level`、`focus`、`rate`、`custom` 有用），不在小队的友军要同时写 `"enabled": false`：决定关卡等级每级提高多少，`level` 是该单位数值对应的等级。省略时按攻击类型自动决定，敌人的 rate 默认 80；写了 growth 但省略 rate 时按 100。',
         '  - `focus` 写 `custom` 时，每级提高的属性由 `custom` 决定。',
         `- \`items\` 道具（玩家共用，使用时不消耗角色行动）。**省略时自带${defaultItems().map(i => i.name).join('、')}**；写了就只有写的这些，\`[]\` 表示没有道具。例如：`,
         `  \`{ "name": "炸弹", "icon": "💣", "desc": "投掷后爆炸", "when": "battle", "target": "tile", "range": 4, "radius": 1, "affects": "enemy", "damagePct": 30, "uses": 2 }\``,

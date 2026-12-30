@@ -1,9 +1,30 @@
 import { effectiveHp, canDefend, calcDamage, skillHitChance, defaultReaction, canRespond, previewAttack, defenseDamage, hitChance } from './engine.js';
 
+/** 计入伤害浮动后，命中时的最低与最高伤害 */
+function damageRange(b, actor, target, kind, power, rules, defending = false) {
+    return [0, 1].map(r => {
+        const n = calcDamage(b, actor, target, kind, power, rules, () => r);
+        return defending && !target.object ? defenseDamage(n, rules) : n;
+    });
+}
+
+/** 命中后能否击败：sure 必定；maybe 要看伤害浮动；空字符串＝不能 */
+export const koFate = ([min, max], unit) => min >= effectiveHp(unit) ? 'sure' : max >= effectiveHp(unit) ? 'maybe' : '';
+
+export const FATE_TEXT = { sure: '命中即击败', maybe: '可能击败' };
+
+/** 「513–567」；没有浮动时只写一个数 */
+export const rangeText = ([min, max]) => min === max ? `${min}` : `${min}–${max}`;
+
 /** UI和实际结算共用的交换预览；不掷骰、不修改单位。 */
 export function exchangePreview(b, actor, target, rules, skill = null, reaction = defaultReaction(b, actor, target, rules, skill)) {
     if (reaction === 'defend' && !canDefend(target)) reaction = 'none'; // 封印防御
-    if (!skill) return { ...previewAttack(b, actor, target, rules, reaction), reaction };
+    const range = damageRange(b, actor, target, skill ? skill.kind : actor.atkType, skill ? skill.power : 100, rules, reaction === 'defend');
+    const counterRange = responds => responds ? damageRange(b, target, actor, target.atkType, 100, rules) : [0, 0];
+    if (!skill) {
+        const p = previewAttack(b, actor, target, rules, reaction);
+        return { ...p, reaction, range, counterRange: counterRange(p.responds) };
+    }
     let damage = calcDamage(b, actor, target, skill.kind, skill.power, rules, Math.random, true);
     if (reaction === 'defend' && !target.object) damage = defenseDamage(damage, rules);
     const hit = skillHitChance(b, actor, skill, target, rules);
@@ -11,5 +32,5 @@ export function exchangePreview(b, actor, target, rules, skill = null, reaction 
     const counter = responds ? calcDamage(b, target, actor, target.atkType, 100, rules, Math.random, true) : 0;
     const counterHit = responds ? hitChance(b, target, actor, rules) : 0;
     const survives = damage >= effectiveHp(target) ? 1 - hit / 100 : 1;
-    return { damage, hit, counter, counterHit, responds, expectedDamage: damage * hit / 100, expectedCounter: counter * counterHit / 100 * survives, reaction, firstStrike: false };
+    return { damage, hit, counter, counterHit, responds, expectedDamage: damage * hit / 100, expectedCounter: counter * counterHit / 100 * survives, reaction, firstStrike: false, range, counterRange: counterRange(responds) };
 }

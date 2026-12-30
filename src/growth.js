@@ -16,13 +16,16 @@ export const XP_TRIGGERS = {
     defeat: { label: '战斗失败', xp: 20, on: false, help: '参战的角色获得，已倒下的也算' },
 };
 
-/** 侧重点：成长倍率 100% 时每级提高的属性（小数会累积，满 1 才提高） */
+/**
+ * 侧重点：成长倍率 100% 时每级提高的属性（小数会累积，满 1 才提高）。
+ * 防御提高得慢一些：攻防同步增长时，减伤会抵消攻击的提升，等级越高打得越久。
+ */
 export const GROWTH_FOCUS = {
-    balanced: { label: '均衡', gains: { hp: 100, atk: 35, matk: 35, def: 25, mdef: 25, agi: 0.3 } },
-    power: { label: '力量（物理攻击）', gains: { hp: 100, atk: 60, matk: 5, def: 25, mdef: 10, agi: 0.3 } },
-    magic: { label: '魔力（魔法攻击）', gains: { hp: 60, atk: 5, matk: 60, def: 10, mdef: 35, agi: 0.3 } },
-    guard: { label: '坚守（生命与防御）', gains: { hp: 160, atk: 25, matk: 5, def: 50, mdef: 30, agi: 0.1 } },
-    speed: { label: '敏捷（命中与闪避）', gains: { hp: 70, atk: 40, matk: 10, def: 15, mdef: 15, agi: 0.8 } },
+    balanced: { label: '均衡', gains: { hp: 100, atk: 35, matk: 35, def: 15, mdef: 15, agi: 0.3 } },
+    power: { label: '力量（物理攻击）', gains: { hp: 100, atk: 60, matk: 5, def: 15, mdef: 6, agi: 0.3 } },
+    magic: { label: '魔力（魔法攻击）', gains: { hp: 60, atk: 5, matk: 60, def: 6, mdef: 21, agi: 0.3 } },
+    guard: { label: '坚守（生命与防御）', gains: { hp: 160, atk: 25, matk: 5, def: 30, mdef: 18, agi: 0.1 } },
+    speed: { label: '敏捷（命中与闪避）', gains: { hp: 70, atk: 40, matk: 10, def: 9, mdef: 9, agi: 0.8 } },
     custom: { label: '自定义', gains: null },
 };
 
@@ -140,8 +143,11 @@ export const canSetLevel = def => !!def && def.kind !== 'object' && !inSquad(def
 
 export const cleanLevel = v => int(v, 0, 0, 999);
 
+/** 敌人的默认成长倍率 %：敌人的基础属性通常比主角低，每级提高同样多会让同等级的敌人越来越难打 */
+export const ENEMY_RATE = 80;
+
 /** 每级提高多少：没有设置过时按攻击类型决定侧重点。cfg.level 是资料卡数值对应的等级 */
-export const levelConfig = def => growthConfig(def.growth || { focus: def.atkType === 'magical' ? 'magic' : 'balanced' });
+export const levelConfig = def => growthConfig(def.growth || { focus: def.atkType === 'magical' ? 'magic' : 'balanced', rate: def.side === 'enemy' ? ENEMY_RATE : 100 });
 
 /** 某个单位在关卡中的等级；0＝没有设定。own 为放置处或增援波次单独指定的等级 */
 export function mapLevel(levels, def, own = 0) {

@@ -89,3 +89,18 @@ test('普通技能可反击，MAP只能防御；技能未命中也完整记录�
     assert.equal(ev.results[0].missed, true);
     assert.match(formatEvent(ev), /未命中.*反击造成/);
 });
+
+test('预览给出伤害范围，区分「命中即击败」与「可能击败」', async () => {
+    const { exchangePreview, koFate, rangeText } = await import('../src/exchange.js');
+    const mk = (id, side, x) => ({ ...makeUnit({ id, side, hp: 2000, atk: 1000, def: 0 }), x });
+    const defs = [mk('a', 'player', 0), mk('d', 'enemy', 1)];
+    const b = E.createBattle(makeMap({ w: 3, h: 1, placements: defs.map(u => ({ unitId: u.id, x: u.x, y: 0 })) }), defs, []);
+    const [a, d] = b.units, r = { ...rules, variance: 5 };
+    const p = exchangePreview(b, a, d, r, null, 'none');
+    assert.deepEqual(p.range, [950, 1050]);
+    assert.equal(rangeText(p.range), '950–1050');
+    assert.deepEqual([950, 951, 1050, 1051].map(hp => koFate(p.range, { hp, statuses: [] })), ['sure', 'maybe', 'maybe', '']);
+    assert.deepEqual(exchangePreview(b, a, d, r, null, 'defend').range, [475, 525]);
+    assert.deepEqual(exchangePreview(b, a, d, r, null, 'counter').counterRange, [950, 1050]);
+    assert.equal(rangeText(exchangePreview(b, a, d, rules, null, 'none').range), '1000');
+});

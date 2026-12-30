@@ -37,7 +37,7 @@
 
 ## 内容规则
 
-- 伤害：攻击 × 威力% × 600 ÷ (600 + 防御)，物理用 ATK/DEF，魔法用 MATK/MDEF。命中率＝90% + (攻方AGI − 守方AGI) × 3% − 地形闪避。
+- 伤害：攻击 × 威力% × 600 ÷ (600 + 防御)，物理用 ATK/DEF，魔法用 MATK/MDEF。命中率＝95% + (攻方AGI − 守方AGI) × 3% − 地形闪避。
 - 数值量级（开局强度）：HP 普通敌人 600–900、我方 1000–1500、首领 2000–3500；ATK / MATK 350–600；DEF / MDEF 50–400；AGI 3–11（只影响命中，不随量级放大）；MOV 4–6。资料卡里已有单位时，以它们的数值为准。
 - 韧性 tough：每次防御或反击消耗 1 点；视野 vision：战争迷雾中能看到几格（默认 4，侦察兵 6–8，建筑 0）。
 - 建筑（kind=object，如城门、水晶）只有 hp / def / mdef，不会行动；keyTarget=true 的是关键目标（守城战要保护的我方目标、进攻战要摧毁的敌方目标）。
@@ -56,15 +56,15 @@
 - 单位放在能站立的格子上，不要两个单位放在同一格；我方通常在一侧，敌方在另一侧，留出接敌的空间。
 - 玩家本人的单位 aliases 写 {{user}}，角色卡主角的单位写 {{char}}（可以再加其他称呼）：聊天 AI 靠它把棋子和人物对上，头像也会自动使用。hero=true 指定叙述时聚焦的主角，只有主角的 aliases 没写 {{user}} 时才需要，最多一个。
 - squad=true 表示编入小队，是属于玩家的角色，只有小队成员能成长；主要伙伴才写，一次性登场的友军不写，敌人和建筑不能编入。
-- 关卡等级：地图的 levels 设定本关敌人（enemy）与友军（ally）的等级，placements 与 reinforcements 里的 level 可以单独指定（例如头目高几级）；0 或省略＝使用单位本身的数值（视为 1 级）。每高一级大约 HP +100、攻击 +35、防御 +25。后期关卡想让已有的敌人或友军变强时用等级，不要另建一个同类单位；等级参考小队成员现在的等级。对小队成员和建筑无效。
+- 关卡等级：地图的 levels 设定本关敌人（enemy）与友军（ally）的等级，placements 与 reinforcements 里的 level 可以单独指定（例如头目高几级）；0 或省略＝使用单位本身的数值（视为 1 级）。每高一级，友军大约 HP +100、攻击 +35、防御 +15，敌人默认是它的 80%。后期关卡想让已有的敌人或友军变强时用等级，不要另建一个同类单位；等级参考小队成员现在的等级。对小队成员和建筑无效。
 - growth 成长（需要 squad=true）：战斗中获得经验并升级，全部字段可省略。focus 侧重点：balanced（均衡）、power（力量（物理攻击））、magic（魔力（魔法攻击））、guard（坚守（生命与防御））、speed（敏捷（命中与闪避））；rate 是每级提高属性的倍率 %，xpRate 是经验倍率 %；升到下一级需要 baseXp + stepXp ×（等级 − 1）；triggers 写经验值表示开启、写 false 表示关闭：kill（击败敌人，默认 30）、hit（攻击命中，默认关闭）、support（使用辅助技能，默认关闭）、guard（承受攻击并存活，默认关闭）、turn（每经过一回合，默认关闭）、victory（战斗胜利，默认 50）、defeat（战斗失败，默认关闭）。按角色定位选侧重点和时机，例如治疗者开启 support，前排开启 guard。
 - wbEntry：如果单位对应世界书里的某个角色或种族条目，写上条目名（与下方世界书标题一致），插件会自动绑定。
 
 ## 创作者专用字段
 
 - 单位的 `growth` 还可以写 `enabled` 和 `custom`，默认值：
-  `{"enabled":true,"level":1,"maxLevel":20,"baseXp":100,"stepXp":20,"xpRate":100,"rate":100,"focus":"balanced|power|magic|guard|speed|custom","custom":{"hp":100,"atk":35,"matk":35,"def":25,"mdef":25,"agi":0.3},"triggers":{…}}`
-  - 敌人也可以写 `growth`（只有 `level`、`focus`、`rate`、`custom` 有用），不在小队的友军要同时写 `"enabled": false`：决定关卡等级每级提高多少，`level` 是该单位数值对应的等级。省略时按攻击类型自动决定。
+  `{"enabled":true,"level":1,"maxLevel":20,"baseXp":100,"stepXp":20,"xpRate":100,"rate":100,"focus":"balanced|power|magic|guard|speed|custom","custom":{"hp":100,"atk":35,"matk":35,"def":15,"mdef":15,"agi":0.3},"triggers":{…}}`
+  - 敌人也可以写 `growth`（只有 `level`、`focus`、`rate`、`custom` 有用），不在小队的友军要同时写 `"enabled": false`：决定关卡等级每级提高多少，`level` 是该单位数值对应的等级。省略时按攻击类型自动决定，敌人的 rate 默认 80；写了 growth 但省略 rate 时按 100。
   - `focus` 写 `custom` 时，每级提高的属性由 `custom` 决定。
 - `items` 道具（玩家共用，使用时不消耗角色行动）。**省略时自带生命药水、战斗手册、炸弹、战旗**；写了就只有写的这些，`[]` 表示没有道具。例如：
   `{ "name": "炸弹", "icon": "💣", "desc": "投掷后爆炸", "when": "battle", "target": "tile", "range": 4, "radius": 1, "affects": "enemy", "damagePct": 30, "uses": 2 }`
@@ -86,7 +86,7 @@
 - 单位的 `avatar` 头像：写法同 `portrait`，用在棋子上；省略时从立绘自动截取头部，通常不用写。
 - 单位的 `face` 头像取景：`x` / `y` 是横向 / 纵向位置（0–100，y 越小越靠上），`zoom` 是放大倍数（1–5）。`pose` 是立绘的取景，写法相同。两者省略时会按图片内容自动取景，通常不用写。
 - 单位的 `mapReckless: false`：AI 使用 MAP 攻击时会避免误伤同伴。
-- `rules` 战斗规则，只写要改的：`{"formula":"diminishing","defenseScale":600,"defenseReduction":50,"variance":10,"counter":true,"minDamage":50,"hitEnabled":true,"baseHit":90,"agiFactor":3,"toughness":"all","airTarget":"all"}`。可选值：formula = diminishing|subtract|ratio；toughness = all|player|off；airTarget = all|antiAir。
+- `rules` 战斗规则，只写要改的：`{"formula":"diminishing","defenseScale":600,"defenseReduction":50,"variance":5,"counter":true,"minDamage":50,"hitEnabled":true,"baseHit":95,"agiFactor":3,"toughness":"all","airTarget":"all"}`。可选值：formula = diminishing|subtract|ratio；toughness = all|player|off；airTarget = all|antiAir。
 - `aliases` 可以写 `{{user}}` 和 `{{char}}`，会替换成真实名字。
 
 ## 可以直接在 legend 里使用的地形

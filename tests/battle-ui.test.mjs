@@ -148,6 +148,25 @@ test('回溯回到之前回合的战场，聊天不受影响，可撤销返回',
     assert.equal(context.chatMetadata[META_KEY].turn, 2);
 });
 
+test('回溯列表把旧进度的存档单独列出', async t => {
+    const { app, context, click } = setup(t);
+    app.settings.send.autoOnEndTurn = false;
+    click('开始战斗');
+    const now = () => context.chatMetadata[META_KEY];
+    const end = async () => { now().units.forEach(u => { u.hp = u.maxHp; if (u.side === 'player') u.acted = true; }); await click('结束回合'); };
+    await end();
+    click('回溯');
+    assert.ok(!app.panel.children.at(-1).textContent.includes('回溯前的旧进度'));
+    const buttons = [];
+    find(app.panel.children.at(-1), n => { if (n.tag === 'button' && n.textContent === '回到这里') buttons.push(n); return false; });
+    buttons.at(-1).listeners.click();
+    await end();
+    click('回溯');
+    const [current, old] = app.panel.children.at(-1).textContent.split('回溯前的旧进度');
+    assert.equal(current.match(/第 2 回合开始/g).length, 1);
+    assert.equal(old.match(/第 2 回合开始/g).length, 1);
+});
+
 test('速攻技能在移动前即可使用，不消耗行动，结算后仍可移动', async t => {
     const { app, root, context, click } = setup(t);
     const hero = app.data.units.find(u => u.side === 'player' && u.kind !== 'object');

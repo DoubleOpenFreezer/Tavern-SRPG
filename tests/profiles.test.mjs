@@ -18,7 +18,7 @@ test('旧版设置自动打包成资料卡，并补上示例', () => {
     assert.equal(mine.units[0].skills[0].kind, 'support');
     assert.equal(mine.units[0].agi, 5);
     assert.equal(mine.rules.formula, 'ratio');
-    assert.equal(mine.rules.baseHit, 90);
+    assert.equal(mine.rules.baseHit, 95);
     assert.equal(mine.terrains[0].avoid, 0);
     assert.deepEqual(old.narration, { move: false }, '全局设置保留');
 });
