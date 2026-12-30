@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { makeUnit, makeMap, makeWave, makeProfile, sampleProfile, DEFAULT_TERRAINS } from '../src/defaults.js';
+import { makeUnit, makeMap, makeWave, makeProfile, sampleProfile, DEFAULT_TERRAINS } from './helpers/small.mjs';
 import * as E from '../src/engine.js';
 import { growthConfig, levelBonus, levelOf, mapLevel, awardGrowth, syncGrowth } from '../src/growth.js';
 import { applyManualChange } from '../src/manual.js';
@@ -22,8 +22,8 @@ test('地图等级提高敌人与友军的属性；单独指定优先；小队�
     const defs = units(), before = structuredClone(defs);
     const b = E.createBattle(map({ levels: { enemy: 5, ally: 3 } }), defs, DEFAULT_TERRAINS);
     assert.deepEqual(b.units.map(u => u.level || 0), [0, 5, 9, 5, 3, 0]);
-    assert.deepEqual(b.units.map(u => u.maxHp), [30, 28, 36, 24, 24, 40]);
-    assert.ok(b.units[1].hp === 28 && b.units[1].atk === 10 && b.units[3].matk === 12, '魔法单位偏魔力');
+    assert.deepEqual(b.units.map(u => u.maxHp), [30, 420, 820, 260, 220, 40]);
+    assert.ok(b.units[1].hp === 420 && b.units[1].atk === 148 && b.units[3].matk === 248, '魔法单位偏魔力');
     syncGrowth(b, defs);
     assert.deepEqual([levelOf(b, b.units[0]), levelOf(b, b.units[1])], [7, 5]);
     assert.deepEqual(defs, before);
@@ -33,7 +33,7 @@ test('地图等级提高敌人与友军的属性；单独指定优先；小队�
 
 test('资料卡等级是起点，倍率与侧重点可以设置；更低的等级不会削弱', () => {
     const orc = makeUnit({ side: 'enemy', hp: 20, growth: growthConfig({ level: 4, focus: 'guard', rate: 200 }) });
-    assert.equal(levelBonus(orc, mapLevel({ enemy: 6 }, orc)).hp, 12);
+    assert.equal(levelBonus(orc, mapLevel({ enemy: 6 }, orc)).hp, 640);
     assert.equal(mapLevel({ enemy: 2 }, orc), 4);
     assert.equal(levelBonus(orc, 4).hp, 0);
     assert.equal(mapLevel({ enemy: 'x' }, orc), 0);
@@ -45,7 +45,7 @@ test('增援、手动加入的单位使用地图等级，波次可以单独指�
     const b = E.createBattle(m, defs, DEFAULT_TERRAINS);
     assert.match(upcomingWaves(b), /兽人 Lv\.5×1.*兽人 Lv\.11×1/);
     E.processReinforcements(b);
-    assert.deepEqual(b.units.slice(-2).map(u => [u.level, u.maxHp]), [[5, 28], [11, 40]]);
+    assert.deepEqual(b.units.slice(-2).map(u => [u.level, u.maxHp]), [[5, 420], [11, 1020]]);
     applyManualChange(b, { type: 'spawn', defId: 'orc', x: 3, y: 3 }, { units: defs });
     assert.equal(b.units.at(-1).level, 5);
     const again = structuredClone(b);
@@ -58,7 +58,7 @@ test('战斗中更新资料卡属性时保留等级带来的提高', () => {
     const b = E.createBattle(map({ levels: { ally: 3 } }), p.units, DEFAULT_TERRAINS);
     applyGrowth(p, { updates: [{ id: 'g', unitId: 'pal', patch: { hp: 25 }, addSkills: [], editSkills: [], removeSkills: [], addTraits: [], removeTraits: [] }], design: { units: [] } }, new Set(['g']), b);
     assert.equal(p.units[3].hp, 25);
-    assert.equal(b.units.find(u => u.defId === 'pal').maxHp, 29);
+    assert.equal(b.units.find(u => u.defId === 'pal').maxHp, 225);
 });
 
 test('AI 调整可以修改地图等级并撤销', () => {

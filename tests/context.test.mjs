@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { flatDefaults as defaultSettings } from '../src/defaults.js';
+import { flatDefaults as defaultSettings } from './helpers/small.mjs';
 import * as E from '../src/engine.js';
 import { composeMessage } from '../src/narrator.js';
 import { buildBattleContext, defaultContextOptions, unitLabels } from '../src/context.js';

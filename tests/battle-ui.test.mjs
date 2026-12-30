@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { defaultSettings, META_KEY, makeUnit, makeMap, makeSkill } from '../src/defaults.js';
+import { defaultSettings, META_KEY, makeUnit, makeMap, makeSkill } from './helpers/small.mjs';
 import { newBattleUi, renderBattleTab } from '../src/ui/battle.js';
 import * as E from '../src/engine.js';
 import { formatEvent } from '../src/narrator.js';
@@ -727,7 +727,7 @@ test('成长：升级可撤销，结束战斗时确认后写入资料卡，中�
     click('结算成长并结束战斗');
     dialogClick('确认结束战斗');
     assert.equal(context.chatMetadata[META_KEY], undefined);
-    assert.deepEqual([hero.growth.level, hero.growth.xp, hero.atk, hero.hp], [2, 0, 13, 34]);
+    assert.deepEqual([hero.growth.level, hero.growth.xp, hero.atk, hero.hp], [2, 0, 72, 132]);
     // 中途放弃：默认不写入
     click('开始战斗');
     const next = context.chatMetadata[META_KEY];
@@ -757,7 +757,7 @@ test('单位编辑器：成长开关、时机与自定义侧重点', async t => 
     input('侧重点').listeners.change({ target: { value: 'guard' } });
     input('侧重点').listeners.change({ target: { value: 'custom' } });
     assert.equal(u.growth.triggers.support.on, true);
-    assert.equal(u.growth.custom.hp, 3.2, '以原侧重点为起点');
+    assert.equal(u.growth.custom.hp, 160, '以原侧重点为起点');
     app.ed.unitId = 'unit_sample_goblin'; app.render();
     assert.ok(!root.textContent.includes('允许这个角色成长'));
     assert.ok(!root.textContent.includes('编入小队'), '敌人不能编入小队');

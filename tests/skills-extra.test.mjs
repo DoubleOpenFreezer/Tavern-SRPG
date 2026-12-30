@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { makeUnit, makeSkill, makeMap, DEFAULT_TERRAINS, defaultRules } from '../src/defaults.js';
+import { makeUnit, makeSkill, makeMap, DEFAULT_TERRAINS, defaultRules } from './helpers/small.mjs';
 import * as E from '../src/engine.js';
 import { formatEvent, skillSummary } from '../src/narrator.js';
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { makeMap, makeUnit, defaultRules, DEFAULT_TERRAINS, makeProfile } from '../src/defaults.js';
+import { makeMap, makeUnit, defaultRules, DEFAULT_TERRAINS, makeProfile } from './helpers/small.mjs';
 import * as E from '../src/engine.js';
 import { applyManualChange } from '../src/manual.js';
 import { formatEvent } from '../src/narrator.js';

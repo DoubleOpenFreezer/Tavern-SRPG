@@ -10,10 +10,10 @@ import { experienceLines } from './experience.js';
 /** 战斗规则：[名称, 取值]；取值为 [最小, 最大]、可选值表或 null（开关） */
 export const RULE_FIELDS = {
     formula: ['伤害公式', { diminishing: '递减防御', subtract: '攻击 − 防御', ratio: '比例' }],
-    defenseScale: ['防御基准', [1, 999]],
+    defenseScale: ['防御基准', [1, 99999]],
     defenseReduction: ['防御减伤 %', [0, 100]],
     variance: ['伤害浮动 ±%', [0, 50]],
-    minDamage: ['最低伤害', [0, 999]],
+    minDamage: ['最低伤害', [0, 99999]],
     counter: ['普通攻击触发反击', null],
     hitEnabled: ['命中判定', null],
     baseHit: ['基础命中率 %', [0, 200]],

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { sampleProfile, makeMap } from '../src/defaults.js';
+import { sampleProfile, makeMap } from './helpers/small.mjs';
 import * as E from '../src/engine.js';
 import { countReplies, syncWindow, buildSyncPrompt, normalizeSync, buildGrowthPrompt, normalizeGrowth, applyGrowth, revertGrowth, growthLines, growthIds, growthSummary } from '../src/story.js';
 import { buildDesignPrompt, parseDesignReply } from '../src/designer.js';

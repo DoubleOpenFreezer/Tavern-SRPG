@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { sampleProfile, defaultRules } from '../src/defaults.js';
+import { sampleProfile, defaultRules } from './helpers/small.mjs';
 import { buildDesignPrompt, normalizeDesign } from '../src/designer.js';
 import { experienceLines, EXPERIENCE } from '../src/experience.js';
 import { RULE_FIELDS, buildTunePrompt, normalizeTune, applyTune, revertTune, tuneIds, ruleLines } from '../src/tune.js';

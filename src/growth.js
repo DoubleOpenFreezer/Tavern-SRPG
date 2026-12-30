@@ -18,11 +18,11 @@ export const XP_TRIGGERS = {
 
 /** 侧重点：成长倍率 100% 时每级提高的属性（小数会累积，满 1 才提高） */
 export const GROWTH_FOCUS = {
-    balanced: { label: '均衡', gains: { hp: 2, atk: 0.7, matk: 0.7, def: 0.5, mdef: 0.5, agi: 0.3 } },
-    power: { label: '力量（物理攻击）', gains: { hp: 2, atk: 1.2, matk: 0.1, def: 0.5, mdef: 0.2, agi: 0.3 } },
-    magic: { label: '魔力（魔法攻击）', gains: { hp: 1.2, atk: 0.1, matk: 1.2, def: 0.2, mdef: 0.7, agi: 0.3 } },
-    guard: { label: '坚守（生命与防御）', gains: { hp: 3.2, atk: 0.5, matk: 0.1, def: 1, mdef: 0.6, agi: 0.1 } },
-    speed: { label: '敏捷（命中与闪避）', gains: { hp: 1.4, atk: 0.8, matk: 0.2, def: 0.3, mdef: 0.3, agi: 0.8 } },
+    balanced: { label: '均衡', gains: { hp: 100, atk: 35, matk: 35, def: 25, mdef: 25, agi: 0.3 } },
+    power: { label: '力量（物理攻击）', gains: { hp: 100, atk: 60, matk: 5, def: 25, mdef: 10, agi: 0.3 } },
+    magic: { label: '魔力（魔法攻击）', gains: { hp: 60, atk: 5, matk: 60, def: 10, mdef: 35, agi: 0.3 } },
+    guard: { label: '坚守（生命与防御）', gains: { hp: 160, atk: 25, matk: 5, def: 50, mdef: 30, agi: 0.1 } },
+    speed: { label: '敏捷（命中与闪避）', gains: { hp: 70, atk: 40, matk: 10, def: 15, mdef: 15, agi: 0.8 } },
     custom: { label: '自定义', gains: null },
 };
 
@@ -164,7 +164,7 @@ export function atLevel(def, level) {
 /** 棋子的等级：小队成员看成长，其他单位看关卡设定；没有时为 0 */
 export const levelOf = (b, u) => growthOf(b, u)?.level || u?.level || 0;
 
-/** 「HP+2 ATK+1」 */
+/** 「HP+100 ATK+35」 */
 export function gainText(gain) {
     return KEYS.filter(k => gain?.[k]).map(k => `${GROWTH_STATS[k]}+${gain[k]}`).join(' ');
 }

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { buildFromDesign, designFromProfile, formatGuide, isDesign, DESIGN_FORMAT } from '../src/creator.js';
 import { readCard, writeCard, cardEntries, cardPayload } from '../creator/card-file.mjs';
-import { sampleProfile } from '../src/defaults.js';
+import { sampleProfile } from './helpers/small.mjs';
 import { profilePayload } from '../src/profiles.js';
 import { normalizeProfile } from '../src/st.js';
 import { createBattle, alive } from '../src/engine.js';

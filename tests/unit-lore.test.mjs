@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { sampleProfile, makeTrait } from '../src/defaults.js';
+import { sampleProfile, makeTrait } from './helpers/small.mjs';
 import { unitLoreList, unitLoreText, buildUnitLore, loreTriggered, UNIT_LORE_HEADER } from '../src/unit-lore.js';
 
 function profile() {

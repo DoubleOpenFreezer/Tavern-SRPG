@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { flatDefaults as defaultSettings, makeMap, makeUnit } from '../src/defaults.js';
+import { flatDefaults as defaultSettings, makeMap, makeUnit } from './helpers/small.mjs';
 import * as E from '../src/engine.js';
 import { formatEvent } from '../src/narrator.js';
 import { parseCommands, applyCommand, previewCommands, commandGuide, findUnit } from '../src/commands.js';

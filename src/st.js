@@ -5,6 +5,7 @@ import { profileFor } from './profiles.js';
 import { growthConfig } from './growth.js';
 import { normalizeItem } from './items.js';
 import { normalizeGauge } from './gauges.js';
+import { upgradeProfileStats, upgradeBattleStats } from './scale.js';
 
 export const ctx = () => SillyTavern.getContext();
 
@@ -57,7 +58,7 @@ export function migrateToProfiles(st) {
     for (const k of PROFILE_KEYS) if (k in st) { legacy[k] = st[k]; delete st[k]; }
     st.profiles = [];
     if (legacy.units || legacy.maps) {
-        const mine = makeProfile({ name: '我的资料卡', desc: '由旧版数据自动转换', ...legacy });
+        const mine = makeProfile({ name: '我的资料卡', desc: '由旧版数据自动转换', statScale: 0, ...legacy });
         st.profiles.push(mine);
         st.activeProfile = mine.id;
         st.defaultProfile = mine.id;
@@ -70,6 +71,7 @@ export function migrateToProfiles(st) {
 
 /** 补齐资料卡字段，升级旧格式的技能 / 单位 / 地形 */
 export function normalizeProfile(p) {
+    upgradeProfileStats(p); // v0.46 数值改为百、千量级；要在补齐新默认值之前
     const fresh = makeProfile();
     for (const k of ['terrains', 'unitTypes', 'units', 'maps', 'items', 'gauges']) if (!Array.isArray(p[k])) p[k] = fresh[k]; // v0.36 新增道具：旧资料卡补上自带道具
     p.items = p.items.filter(i => i && typeof i === 'object').map(normalizeItem);
@@ -120,7 +122,9 @@ export function getBattle() {
     if (!bound) return null;
     const meta = ctx().chatMetadata;
     const battle = meta?.[META_KEY];
-    return battle && (!battle.profileId || battle.profileId === bound.id) ? battle : null;
+    if (!battle || (battle.profileId && battle.profileId !== bound.id)) return null;
+    upgradeBattleStats(battle);
+    return battle;
 }
 
 /** 暂停的数据仍可用于继续界面，但不参与聊天与生成。 */

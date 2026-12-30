@@ -1,5 +1,6 @@
 // 创作者工具（纯逻辑，浏览器与 Node 共用）：把按名字引用的「战棋设计」JSON 转成资料卡，或反向导出。
 // 校验与转换复用 AI 设计助手（designer.js）；这里额外检查拼写错误的字段、无效取值和被修正的数值，因为写卡的 agent 需要明确的反馈，而不是默默兜底。
+import { STAT_SCALE, upgradeDesignStats } from './scale.js';
 import { makeProfile, defaultRules, defaultItems, makeItem, DEFAULT_TERRAINS } from './defaults.js';
 import { SCHEMA, designRules, existingContent, normalizeDesign, growthFrom, applyDesign, designItems, arr, str } from './designer.js';
 import { enterCost } from './engine.js';
@@ -229,6 +230,8 @@ function stableIds(profile) {
 export function buildFromDesign(raw, { id, entries = null } = {}) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('设计文件应为一个 JSON 对象');
     const errors = [], hints = [];
+    const scaled = upgradeDesignStats(raw);
+    if (scaled !== raw) { raw = scaled; hints.push(`设计用的是旧版的小数值（HP 几十），已按 ${STAT_SCALE} 倍换算 HP、攻防与固定伤害；建议把设计文件改成新量级`); }
     if (raw.format !== DESIGN_FORMAT) errors.push(`format 应为 "${DESIGN_FORMAT}"`);
     if (!str(raw.name)) errors.push('缺少 name（资料卡名）');
     lint(raw, CREATOR_SCHEMA, '', errors);

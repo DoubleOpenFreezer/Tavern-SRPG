@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { makeUnit, makeSkill, makeMap, DEFAULT_TERRAINS, defaultRules, defaultSettings } from '../src/defaults.js';
+import { makeUnit, makeSkill, makeMap, DEFAULT_TERRAINS, defaultRules, defaultSettings } from './helpers/small.mjs';
 import * as E from '../src/engine.js';
 import { formatEvent, skillSummary } from '../src/narrator.js';
 import { describePlan } from '../src/commander.js';
@@ -180,8 +180,8 @@ test('过程可跳过，聊天切换会取消，不修改当前聊天或最终�
     assert.equal(app.bs.playback, null);
     assert.equal(app.bs.busy, null);
     assert.equal(b.units[0].x, 3);
-    app.render = () => { if (app.bs.playback) current = { active: true, units: [] }; };
+    app.render = () => { if (app.bs.playback) current = { active: true, statScale: 50, units: [] }; };
     await playBattleEvents(app, b, before, [ev]);
-    assert.deepEqual(current, { active: true, units: [] });
+    assert.deepEqual(current, { active: true, statScale: 50, units: [] });
     assert.equal(b.units[0].x, 3);
 });

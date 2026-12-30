@@ -52,10 +52,17 @@ function unitLine(u, types) {
     return `- ${u.name}｜${{ player: '我方', enemy: '敌方', ally: '友军' }[u.side]}${u.kind === 'object' ? '｜建筑' : ''}${type ? `｜兵种：${type}` : ''}${isGrowing(u) ? `｜小队 Lv.${growthConfig(u.growth).level}` : ''}｜${stats}${air ? `｜${air}` : ''}${skills ? `｜技能：${skills}` : ''}`;
 }
 
+/** 数值的参考范围：按防御基准换算，玩家改过基准的资料卡也适用 */
+function statGuide(rules) {
+    const r = (a, b) => [a, b].map(v => Math.round(v * (Number(rules.defenseScale) || 600) / 600)).join('–');
+    return `- 数值量级（开局强度）：HP 普通敌人 ${r(600, 900)}、我方 ${r(1000, 1500)}、首领 ${r(2000, 3500)}；ATK / MATK ${r(350, 600)}；DEF / MDEF ${r(50, 400)}；AGI 3–11（只影响命中，不随量级放大）；MOV 4–6。资料卡里已有单位时，以它们的数值为准。`;
+}
+
 /** 伤害、命中、效果预设、对空等规则说明（设计与成长共用） */
 export function designRules(rules = {}) {
     return [
-        `- 伤害：${rules.formula === 'diminishing' || !rules.formula ? `攻击 × 威力% × ${rules.defenseScale || 12} ÷ (${rules.defenseScale || 12} + 防御)，物理用 ATK/DEF，魔法用 MATK/MDEF` : rules.formula === 'ratio' ? '比例公式 a²/(a+防御)' : '攻击 − 防御'}。命中率＝${rules.baseHit ?? 90}% + (攻方AGI − 守方AGI) × ${rules.agiFactor ?? 3}% − 地形闪避。`,
+        `- 伤害：${rules.formula === 'diminishing' || !rules.formula ? `攻击 × 威力% × ${rules.defenseScale || 600} ÷ (${rules.defenseScale || 600} + 防御)，物理用 ATK/DEF，魔法用 MATK/MDEF` : rules.formula === 'ratio' ? '比例公式 a²/(a+防御)' : '攻击 − 防御'}。命中率＝${rules.baseHit ?? 90}% + (攻方AGI − 守方AGI) × ${rules.agiFactor ?? 3}% − 地形闪避。`,
+        statGuide(rules),
         '- 韧性 tough：每次防御或反击消耗 1 点；视野 vision：战争迷雾中能看到几格（默认 4，侦察兵 6–8，建筑 0）。',
         '- 建筑（kind=object，如城门、水晶）只有 hp / def / mdef，不会行动；keyTarget=true 的是关键目标（守城战要保护的我方目标、进攻战要摧毁的敌方目标）。',
         '- 任务 mission.type：annihilate 歼灭（turns 为回合限制，0 不限）；defend 守城（需要我方关键目标，turns 为坚守回合）；assault 进攻（需要敌方关键目标）。',
@@ -80,7 +87,7 @@ export function designRules(rules = {}) {
 export function growthRules() {
     return [
         '- squad=true 表示编入小队，是属于玩家的角色，只有小队成员能成长；主要伙伴才写，一次性登场的友军不写，敌人和建筑不能编入。',
-        '- 关卡等级：地图的 levels 设定本关敌人（enemy）与友军（ally）的等级，placements 与 reinforcements 里的 level 可以单独指定（例如头目高几级）；0 或省略＝使用单位本身的数值（视为 1 级）。每高一级大约 HP +2、攻击 +0.7、防御 +0.5。后期关卡想让已有的敌人或友军变强时用等级，不要另建一个同类单位；等级参考小队成员现在的等级。对小队成员和建筑无效。',
+        '- 关卡等级：地图的 levels 设定本关敌人（enemy）与友军（ally）的等级，placements 与 reinforcements 里的 level 可以单独指定（例如头目高几级）；0 或省略＝使用单位本身的数值（视为 1 级）。每高一级大约 HP +100、攻击 +35、防御 +25。后期关卡想让已有的敌人或友军变强时用等级，不要另建一个同类单位；等级参考小队成员现在的等级。对小队成员和建筑无效。',
         `- growth 成长（需要 squad=true）：战斗中获得经验并升级，全部字段可省略。focus 侧重点：${Object.entries(GROWTH_FOCUS).filter(([k]) => k !== 'custom').map(([k, f]) => `${k}（${f.label}）`).join('、')}；rate 是每级提高属性的倍率 %，xpRate 是经验倍率 %；升到下一级需要 baseXp + stepXp ×（等级 − 1）；triggers 写经验值表示开启、写 false 表示关闭：${Object.entries(XP_TRIGGERS).map(([k, t]) => `${k}（${t.label}，默认${t.on ? ` ${t.xp}` : '关闭'}）`).join('、')}。按角色定位选侧重点和时机，例如治疗者开启 support，前排开启 guard。`,
     ];
 }
@@ -289,8 +296,8 @@ export function normalizeDesign(raw, profile, { entries = [] } = {}) {
             id: uid('ter'), name: uniqueName(name, terrainNames), symbol: Array.from(str(r.symbol))[0] || '', color: color(r.color, TILES[tile]?.color || '#a1887f'), tile,
             moveCost: num(r.moveCost, 1, 0.1, 99), passable: bool(r.passable, true), flyable: bool(r.flyable, true),
             avoid: int(r.avoid, 0, -100, 100), defBonus: int(r.defBonus, 0, -100, 100), healPct: int(r.healPct, 0, 0, 100),
-            enterDamage: int(r.enterDamage, 0, 0, 999), enterDamagePct: int(r.enterDamagePct, 0, 0, 100),
-            turnDamage: int(r.turnDamage, 0, 0, 999), turnDamagePct: int(r.turnDamagePct, 0, 0, 100), damageFlying: bool(r.damageFlying),
+            enterDamage: int(r.enterDamage, 0, 0, 99999), enterDamagePct: int(r.enterDamagePct, 0, 0, 100),
+            turnDamage: int(r.turnDamage, 0, 0, 99999), turnDamagePct: int(r.turnDamagePct, 0, 0, 100), damageFlying: bool(r.damageFlying),
             visionBonus: int(r.visionBonus, 0, -10, 10), conceal: int(r.conceal, 0, 0, 20), blockSight: bool(r.blockSight), desc: str(r.desc),
             effects: arr(r.effects).map(e => {
                 const type = effectId(TERRAIN_EFFECTS, e?.type);
@@ -323,7 +330,7 @@ export function normalizeDesign(raw, profile, { entries = [] } = {}) {
         const u = makeUnit({
             name: uniqueName(name, unitNames), side: pick(r.side, SIDES, 'enemy'), kind: object ? 'object' : 'unit', typeId: type?.id || '',
             icon: Array.from(str(r.icon))[0] || '', color: color(r.color), aliases: str(r.aliases), keyTarget: bool(r.keyTarget), notes: str(r.notes),
-            hp: int(r.hp, 20, 1, 9999), atk: int(r.atk, 8, 0, 999), matk: int(r.matk, 4, 0, 999), def: int(r.def, 4, 0, 999), mdef: int(r.mdef, 3, 0, 999),
+            hp: int(r.hp, 1000, 1, 999999), atk: int(r.atk, 400, 0, 99999), matk: int(r.matk, 200, 0, 99999), def: int(r.def, 200, 0, 99999), mdef: int(r.mdef, 150, 0, 99999),
             agi: int(r.agi, 5, 0, 999), mov: int(r.mov, 5, 0, 20), tough: int(r.tough, 2, 0, 10), vision: int(r.vision, object ? 0 : DEFAULT_VISION, 0, 20),
             rangeMin, rangeMax: Math.max(rangeMin, int(r.rangeMax, rangeMin, 1, 20)),
             atkType: pick(r.atkType, ['physical', 'magical'], 'physical'), attackOrder: pick(r.attackOrder, ['normal', 'last'], 'normal'),
@@ -364,7 +371,7 @@ export function traitFrom(t, u, warnings) {
         effects: arr(t?.effects).map(e => {
             const type = effectId(TRAIT_EFFECTS, e?.type);
             if (!type) { warnings.push(`单位「${u.name}」的特质效果「${str(e?.type)}」不是预设效果，已忽略`); return null; }
-            return { type, value: num(e.value, TRAIT_EFFECTS[type].value, 0, 999), ...(TRAIT_EFFECTS[type].stat && !TRAIT_EFFECTS[type].flat && bool(e.flat) ? { flat: true } : {}) };
+            return { type, value: num(e.value, TRAIT_EFFECTS[type].value, 0, 99999), ...(TRAIT_EFFECTS[type].stat && !TRAIT_EFFECTS[type].flat && bool(e.flat) ? { flat: true } : {}) };
         }).filter(Boolean),
     });
 }

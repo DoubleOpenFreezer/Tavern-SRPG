@@ -12,16 +12,16 @@
   ],
   "units": [
     { "name": "旅人", "side": "player", "icon": "旅", "aliases": "{{user}}", "squad": true, "growth": { "focus": "speed" },
-      "hp": 22, "atk": 9, "matk": 5, "def": 4, "mdef": 4, "agi": 8, "mov": 5, "vision": 5, "weaponName": "短弓", "rangeMin": 2, "rangeMax": 3, "antiAir": true,
+      "hp": 1100, "atk": 450, "matk": 250, "def": 200, "mdef": 200, "agi": 8, "mov": 5, "vision": 5, "weaponName": "短弓", "rangeMin": 2, "rangeMax": 3, "antiAir": true,
       "skills": [{ "name": "照明箭", "kind": "support", "target": "enemy", "rangeMin": 1, "rangeMax": 5, "radius": 1, "cooldown": 3, "effects": [{ "type": "reveal", "turns": 2 }], "desc": "一箭划破浓雾，照出藏在暗处的敌人" }] },
     { "name": "艾琳", "side": "player", "type": "剑士", "icon": "琳", "aliases": "{{char}}，灯塔骑士", "squad": true,
       "growth": { "focus": "guard", "triggers": { "kill": 30, "guard": 8, "victory": 50 } },
-      "hp": 30, "atk": 10, "matk": 2, "def": 8, "mdef": 4, "agi": 5, "mov": 4, "tough": 3, "weaponName": "长剑",
+      "hp": 1500, "atk": 500, "matk": 100, "def": 400, "mdef": 200, "agi": 5, "mov": 4, "tough": 3, "weaponName": "长剑",
       "traits": [{ "name": "灯塔誓约", "desc": "守护之心让她更加坚韧", "effects": [{ "type": "def_up", "value": 10 }] }],
       "skills": [{ "name": "盾击", "kind": "physical", "power": 120, "cooldown": 2, "effects": [{ "type": "stun", "turns": 1 }], "desc": "用盾牌猛撞，令敌人眩晕" }] },
-    { "name": "灯塔", "side": "ally", "kind": "object", "keyTarget": true, "icon": "塔", "hp": 40, "def": 6, "mdef": 6 },
-    { "name": "走私者", "side": "enemy", "type": "枪兵", "icon": "私", "hp": 16, "atk": 8, "def": 3, "agi": 5, "weaponName": "鱼叉" },
-    { "name": "海鸥使魔", "side": "enemy", "icon": "鸥", "flying": true, "hp": 9, "atk": 6, "def": 1, "agi": 9, "mov": 6 }
+    { "name": "灯塔", "side": "ally", "kind": "object", "keyTarget": true, "icon": "塔", "hp": 2000, "def": 300, "mdef": 300 },
+    { "name": "走私者", "side": "enemy", "type": "枪兵", "icon": "私", "hp": 800, "atk": 400, "def": 150, "agi": 5, "weaponName": "鱼叉" },
+    { "name": "海鸥使魔", "side": "enemy", "icon": "鸥", "flying": true, "hp": 450, "atk": 300, "def": 50, "agi": 9, "mov": 6 }
   ],
   "maps": [
     { "name": "灯塔攻防", "desc": "浓雾笼罩的海岸，走私者的小船靠上了栈桥。",

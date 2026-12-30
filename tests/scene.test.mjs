@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { flatDefaults as defaultSettings, DEFAULT_HEADER, DETAIL_HEADER, headerFor } from '../src/defaults.js';
+import { flatDefaults as defaultSettings, DEFAULT_HEADER, DETAIL_HEADER, headerFor } from './helpers/small.mjs';
 import * as E from '../src/engine.js';
 import { composeMessage } from '../src/narrator.js';
 import { eventWeight, heroView, isKeyMoment, onlyMoves, pickFocus } from '../src/scene.js';

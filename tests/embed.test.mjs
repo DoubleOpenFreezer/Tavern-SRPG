@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { defaultSettings, sampleProfile, MODULE_NAME } from '../src/defaults.js';
+import { defaultSettings, sampleProfile, MODULE_NAME } from './helpers/small.mjs';
 import { embedStamp } from '../src/embed.js';
 import { checkEmbed, ownerRenamed, ownerDeleted } from '../src/ui/embed-flow.js';
 import * as ST from '../src/st.js';

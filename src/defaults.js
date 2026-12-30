@@ -1,4 +1,6 @@
 // 默认数据：地形、示例单位、示例地图、插件设置
+import { STAT_SCALE } from './scale.js';
+
 export const MODULE_NAME = 'tavern_srpg';
 export const META_KEY = 'tavern_srpg';
 
@@ -16,7 +18,7 @@ export const DEFAULT_TERRAINS = [
     { id: 'desert', tile: 'dune', name: '沙地', symbol: '∴', color: '#ffe082', moveCost: 2, passable: true, flyable: true, avoid: -10, defBonus: 0, healPct: 0, desc: '松软的沙地，拖慢行军，难以闪避' },
     { id: 'fort', tile: 'fort', name: '堡垒', symbol: '⌂', color: '#b0bec5', moveCost: 1, passable: true, flyable: true, avoid: 10, defBonus: 30, healPct: 10, visionBonus: 1, desc: '坚固的据点，回合开始时恢复10%生命' },
     { id: 'wall', tile: 'castle_wall', name: '城墙', symbol: '█', color: '#455a64', moveCost: 1, passable: false, flyable: false, avoid: 0, defBonus: 0, healPct: 0, blockSight: true, desc: '高耸的石墙，任何单位都无法通过' },
-    { id: 'lava', tile: 'lava', name: '熔岩', symbol: '♨', color: '#e64a19', moveCost: 2, passable: true, flyable: true, avoid: 0, defBonus: 0, healPct: 0, enterDamage: 5, enterDamagePct: 0, turnDamage: 0, turnDamagePct: 10, damageFlying: false, desc: '落脚时受到5点伤害；阵营回合开始时损失最大HP的10%，飞行单位免疫' },
+    { id: 'lava', tile: 'lava', name: '熔岩', symbol: '♨', color: '#e64a19', moveCost: 2, passable: true, flyable: true, avoid: 0, defBonus: 0, healPct: 0, enterDamage: 250, enterDamagePct: 0, turnDamage: 0, turnDamagePct: 10, damageFlying: false, desc: '落脚时受到250点伤害；阵营回合开始时损失最大HP的10%，飞行单位免疫' },
 ];
 
 export function makeUnit(over = {}) {
@@ -30,7 +32,7 @@ export function makeUnit(over = {}) {
         color: '',
         portrait: '', // 立绘，见 portraits.js
         face: null, // 头像取景 { x, y, zoom }；null＝默认
-        hp: 20, atk: 8, matk: 4, def: 4, mdef: 3, agi: 5, mov: 5,
+        hp: 1000, atk: 400, matk: 200, def: 200, mdef: 150, agi: 5, mov: 5,
         tough: 2, // 韧性：每次防御或反击消耗 1 点，耗尽后只能承受伤害；己方阶段开始时回满
         vision: 4, // 视野（格）：战争迷雾中能看到多远；建筑默认 0
         typeId: '', // 兵种（资料卡 unitTypes 中的 id），用于克制关系
@@ -130,13 +132,13 @@ export function makeWave(over = {}) {
 }
 
 function sampleData() {
-    const knight = makeUnit({ id: 'unit_sample_knight', name: '骑士', side: 'player', icon: '骑', hp: 32, atk: 12, matk: 2, def: 9, mdef: 3, agi: 4, mov: 5,
+    const knight = makeUnit({ id: 'unit_sample_knight', name: '骑士', side: 'player', icon: '骑', hp: 1600, atk: 600, matk: 100, def: 450, mdef: 150, agi: 4, mov: 5,
         skills: [
             makeSkill({ id: 'sk_sample_charge', name: '冲锋', kind: 'physical', power: 160, cooldown: 2, sureHit: true, desc: '全力冲刺后的重击' }),
             makeSkill({ id: 'sk_sample_provoke', name: '挑衅', kind: 'support', target: 'self', rangeMin: 0, rangeMax: 0, cooldown: 3,
                 effects: [{ type: 'taunt', value: 0, turns: 1 }, { type: 'def_up', value: 20, turns: 1 }], desc: '高举盾牌大声挑衅，吸引所有敌人的攻击' }),
         ] });
-    const mage = makeUnit({ id: 'unit_sample_mage', name: '法师', side: 'player', icon: '法', hp: 22, atk: 3, matk: 13, def: 3, mdef: 9, agi: 6, mov: 4, rangeMin: 1, rangeMax: 2, atkType: 'magical',
+    const mage = makeUnit({ id: 'unit_sample_mage', name: '法师', side: 'player', icon: '法', hp: 1100, atk: 150, matk: 650, def: 150, mdef: 450, agi: 6, mov: 4, rangeMin: 1, rangeMax: 2, atkType: 'magical',
         skills: [
             makeSkill({ id: 'sk_sample_fireball', name: '火球术', kind: 'magical', power: 130, rangeMin: 1, rangeMax: 3, radius: 1, cooldown: 2, hitMod: 10, antiAir: true, desc: '在目标处炸开的火球' }),
             makeSkill({ id: 'sk_sample_heal', name: '治愈', kind: 'support', target: 'ally', rangeMin: 0, rangeMax: 2, cooldown: 1,
@@ -144,8 +146,8 @@ function sampleData() {
             makeSkill({ id: 'sk_sample_guard', name: '守护之光', kind: 'support', target: 'ally', rangeMin: 0, rangeMax: 2, radius: 1, cooldown: 3,
                 effects: [{ type: 'def_up', value: 30, turns: 2 }, { type: 'mdef_up', value: 30, turns: 2 }], desc: '笼罩同伴的金色光幕' }),
         ] });
-    const goblin = makeUnit({ id: 'unit_sample_goblin', name: '哥布林', side: 'enemy', icon: '哥', hp: 18, atk: 9, matk: 0, def: 3, mdef: 1, agi: 8, mov: 5 });
-    const archer = makeUnit({ id: 'unit_sample_archer', name: '哥布林弓手', side: 'enemy', icon: '弓', hp: 15, atk: 8, matk: 0, def: 2, mdef: 2, agi: 9, mov: 4, rangeMin: 2, rangeMax: 3, ai: 'defensive', antiAir: true,
+    const goblin = makeUnit({ id: 'unit_sample_goblin', name: '哥布林', side: 'enemy', icon: '哥', hp: 900, atk: 450, matk: 0, def: 150, mdef: 50, agi: 8, mov: 5 });
+    const archer = makeUnit({ id: 'unit_sample_archer', name: '哥布林弓手', side: 'enemy', icon: '弓', hp: 750, atk: 400, matk: 0, def: 100, mdef: 100, agi: 9, mov: 4, rangeMin: 2, rangeMax: 3, ai: 'defensive', antiAir: true,
         skills: [makeSkill({ id: 'sk_sample_poison', name: '毒箭', kind: 'physical', power: 80, rangeMin: 2, rangeMax: 3, cooldown: 3,
             effects: [{ type: 'poison', value: 10, turns: 2 }], desc: '箭头涂着绿色的毒液' })] });
 
@@ -167,7 +169,7 @@ function sampleData() {
         ] });
 
     // 守城战示例：守住城门 5 回合，敌人每 2 回合从东边增援
-    const gate = makeUnit({ id: 'unit_sample_gate', name: '城门', kind: 'object', keyTarget: true, side: 'player', icon: '门', color: '#8d6e63', hp: 60, def: 8, mdef: 6, mov: 0 });
+    const gate = makeUnit({ id: 'unit_sample_gate', name: '城门', kind: 'object', keyTarget: true, side: 'player', icon: '门', color: '#8d6e63', hp: 3000, def: 400, mdef: 300, mov: 0 });
     const dw = 12, dh = 9;
     const dtiles = new Array(dw * dh).fill('plain');
     const dset = (x, y, t) => { dtiles[y * dw + x] = t; };
@@ -187,7 +189,7 @@ function sampleData() {
         reinforcements: [makeWave({ id: 'wave_sample_def', unitId: goblin.id, x: 11, y: 4, count: 2, startTurn: 1, every: 2, times: 0 })] });
 
     // 进攻战示例：破坏敌阵后方的魔法水晶，敌人第 2 回合起每 3 回合增援，最多 2 次
-    const crystal = makeUnit({ id: 'unit_sample_crystal', name: '魔法水晶', kind: 'object', keyTarget: true, side: 'enemy', icon: '晶', color: '#7e57c2', hp: 40, def: 6, mdef: 12, mov: 0 });
+    const crystal = makeUnit({ id: 'unit_sample_crystal', name: '魔法水晶', kind: 'object', keyTarget: true, side: 'enemy', icon: '晶', color: '#7e57c2', hp: 2000, def: 300, mdef: 600, mov: 0 });
     const aw = 12, ah = 8;
     const atiles = new Array(aw * ah).fill('plain');
     const aset = (x, y, t) => { atiles[y * aw + x] = t; };
@@ -207,7 +209,7 @@ function sampleData() {
         reinforcements: [makeWave({ id: 'wave_sample_asl', unitId: goblin.id, x: 11, y: 4, count: 1, startTurn: 2, every: 3, times: 2 })] });
 
     // 战争迷雾示例：森林里埋伏着哥布林，斥候视野开阔，负责探路
-    const scout = makeUnit({ id: 'unit_sample_scout', name: '斥候', side: 'player', icon: '斥', hp: 20, atk: 8, matk: 0, def: 3, mdef: 3, agi: 11, mov: 6, vision: 7, tough: 1,
+    const scout = makeUnit({ id: 'unit_sample_scout', name: '斥候', side: 'player', icon: '斥', hp: 1000, atk: 400, matk: 0, def: 150, mdef: 150, agi: 11, mov: 6, vision: 7, tough: 1,
         skills: [makeSkill({ id: 'sk_sample_flare', name: '照明弹', kind: 'support', target: 'enemy', rangeMin: 1, rangeMax: 5, radius: 1, cooldown: 3, sureHit: true,
             effects: [{ type: 'reveal', value: 0, turns: 2 }], desc: '向夜空打出一枚照明弹，照亮躲在暗处的敌人' })] });
     const fw = 12, fh = 8;
@@ -251,11 +253,11 @@ export function headerFor(settings) {
 export function defaultRules() {
     return {
         formula: 'diminishing', // 攻 × 威力% × 防御基准/(防御基准+防)，保留 subtract / ratio
-        defenseScale: 12, // 防御等于此数值时减伤50%
+        defenseScale: 600, // 防御等于此数值时减伤50%
         defenseReduction: 50, // 选择防御时减伤%，且不反击
         variance: 10, // 伤害浮动 ±%
         counter: true, // 普通攻击是否触发反击
-        minDamage: 1,
+        minDamage: 50,
         hitEnabled: true, // 命中判定
         baseHit: 90, // 基础命中率 %
         agiFactor: 3, // 每 1 点敏捷差影响的命中率 %
@@ -307,6 +309,7 @@ export function makeProfile(over = {}) {
         items: defaultItems(),
         gauges: [], // 自定义变量（奥义条、MP……），见 gauges.js
         rules: defaultRules(),
+        statScale: STAT_SCALE, // 数值量级，见 scale.js；没有这一项的是 v0.45 及更早的资料卡
         updatedAt: Date.now(),
         ...over,
     };

@@ -109,7 +109,7 @@ export function renderSettingsTab(app, root) {
         h('div.tsrpg-section-title', h('i.fa-solid.fa-scale-balanced'), ' ', '战斗规则', h('small.tsrpg-muted', `（属于当前资料卡「${app.data.name}」）`)),
         h('div.tsrpg-grid4',
             field('伤害公式', select([['diminishing', '递减防御（推荐）'], ['subtract', '旧版减法：攻 − 防'], ['ratio', '比例：攻² ÷ (攻 + 防)']], app.data.rules.formula, on(app.data.rules, 'formula'))),
-            field('防御基准', numInput(app.data.rules.defenseScale ?? 12, on(app.data.rules, 'defenseScale'), { min: 1 }), '递减公式中，防御等于此数值时减伤50%'),
+            field('防御基准', numInput(app.data.rules.defenseScale ?? 600, on(app.data.rules, 'defenseScale'), { min: 1 }), '递减公式中，防御等于此数值时减伤50%'),
             field('防御减伤 %', numInput(app.data.rules.defenseReduction ?? 50, on(app.data.rules, 'defenseReduction'), { min: 0, max: 100 }), '选择防御时额外减伤，放弃反击'),
             field('伤害浮动 ±%', numInput(app.data.rules.variance, on(app.data.rules, 'variance'), { min: 0, max: 50 })),
             field('最低伤害', numInput(app.data.rules.minDamage, on(app.data.rules, 'minDamage'), { min: 0 })),

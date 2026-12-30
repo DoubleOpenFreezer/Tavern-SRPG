@@ -241,8 +241,8 @@ export function commandGuide(opt) {
     const effects = Object.entries(EFFECTS).filter(([, d]) => !d.instant || d.name === '驱散减益')
         .map(([id, d]) => `${id}（${d.name}${d.noValue ? '' : `，数值单位：${d.unit}`}）`).join('、');
     const examples = {
-        damage: 'damage E1 5 被落石砸中',
-        heal: 'heal P2 8 喝下了药水',
+        damage: 'damage E1 250 被落石砸中',
+        heal: 'heal P2 400 喝下了药水',
         status: 'status P1 atk_up 30 2 受到同伴的鼓舞',
         unstatus: 'unstatus P1 poison 服下解毒剂',
         move: 'move E2 6 5 被冲击波击退',

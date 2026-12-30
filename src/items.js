@@ -37,7 +37,7 @@ export function normalizeItem(item) {
     item.affects = oneOf(ITEM_AFFECTS, item.affects, 'enemy');
     item.range = int(item.range, 0, 0, 99);
     item.radius = int(item.radius, 0, 0, 10);
-    item.damage = int(item.damage, 0, 0, 9999);
+    item.damage = int(item.damage, 0, 0, 99999);
     item.damagePct = int(item.damagePct, 0, 0, 100);
     item.xp = int(item.xp, 0, 0, 99999);
     item.uses = int(item.uses, 1, 1, 99);

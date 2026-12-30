@@ -38,7 +38,7 @@ export const GROWTH_SCHEMA = `{
   "updates": [{
     "unit": "要修改的已有单位名",
     "reason": "剧情依据（一句话）",
-    "changes": { "hp": 36, "atk": 14, "matk": 6, "def": 9, "mdef": 4, "agi": 5, "mov": 5, "tough": 3, "vision": 4, "rangeMin": 1, "rangeMax": 1,
+    "changes": { "hp": 1800, "atk": 700, "matk": 300, "def": 450, "mdef": 200, "agi": 5, "mov": 5, "tough": 3, "vision": 4, "rangeMin": 1, "rangeMax": 1,
       "atkType": "physical|magical", "attackOrder": "normal|last", "weaponName": "新武器名", "flying": false, "antiAir": false, "type": "兵种名", "aliases": "故事中的称呼" },
     "addSkills": [ 技能，格式同下方 units[].skills ],
     "editSkills": [{ "name": "原技能名", "newName": "改名（可省略）", ...只写需要修改的技能字段 }],
@@ -83,7 +83,7 @@ const growthBrief = ({ maxLevel, baseXp, stepXp, xpRate, rate, focus, triggers }
 
 const GROWTH_RULES = [
     '只修改剧情明确支持的部分：学会新能力就加技能，装备了新武器就改武器和相应属性，修行成长就小幅提高属性；没有发生变化的角色不要输出。',
-    '成长要克制：一次剧情事件一般只让属性提高 1–3 点，新技能的强度与角色现有技能相当；能力要符合世界观设定（世界书与角色设定）。',
+    '成长要克制：一次剧情事件一般只让攻防提高 50–150、HP 提高 100–300（敏捷 1–3 点），新技能的强度与角色现有技能相当；能力要符合世界观设定（世界书与角色设定）。',
     '新同伴加入时放在 newUnits 里（side 为 player 或 ally；成为玩家的长期伙伴时写 squad: true 并按定位写 growth），数值参考同等级的已有我方单位。',
 ];
 

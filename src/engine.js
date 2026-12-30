@@ -3,6 +3,7 @@
 
 const IMPASSABLE = Infinity;
 
+import { STAT_SCALE } from './scale.js';
 import { atLevel, mapLevel } from './growth.js';
 
 export const SIDE_NAMES = { player: '我方', enemy: '敌方', ally: '友军' };
@@ -395,7 +396,7 @@ export const TERRAIN_EFFECTS = Object.fromEntries(Object.entries(EFFECTS).filter
 export const TRAIT_EFFECTS = {
     ...Object.fromEntries(Object.entries(EFFECTS).filter(([, d]) => d.stat)),
     regen: { name: '回合开始恢复HP（比例）', value: 10, unit: '% 最大HP' },
-    regen_flat: { name: '回合开始恢复HP（固定）', value: 5, unit: 'HP' },
+    regen_flat: { name: '回合开始恢复HP（固定）', value: 250, unit: 'HP' },
     attract: { name: '吸引敌人优先攻击', value: 3, unit: '格（0＝全图）' },
 };
 
@@ -516,7 +517,7 @@ export function calcDamage(b, attacker, defender, kind, power, rules, rng = Math
     let dmg;
     if (rules.formula === 'diminishing') {
         // 防御只影响减伤比例；技能倍率线性作用于最终伤害。
-        const scale = Math.max(1, Number(rules.defenseScale) || 12);
+        const scale = Math.max(1, Number(rules.defenseScale) || STAT_SCALE * 12);
         dmg = Math.max(0, atk) * scale / (scale + Math.max(0, def));
     } else if (rules.formula === 'ratio') {
         dmg = atk <= 0 ? 0 : (atk * atk) / (atk + Math.max(0, def));
@@ -1242,8 +1243,13 @@ export function commit(b, ev) {
 
 // ---------------------------------------------------------------- AI
 
+/** 估值里「1 点生命」相当于多少 HP：按场上平均最大HP 换算，HP 高低不影响伤害与效果之间的取舍 */
+function hpUnit(b) {
+    return Math.max(1, b.units.reduce((n, u) => n + (Number(u.maxHp) || 0), 0) / (b.units.length || 1) / 20);
+}
+
 /** AI 对“给 t 施加效果 e”的估值 */
-function effectScore(b, caster, t, e, rules) {
+function effectScore(b, caster, t, e, rules, unit = hpUnit(b)) {
     const def = EFFECTS[e.type];
     if (!def) return 0;
     const v = Number(e.value) || 0;
@@ -1268,9 +1274,9 @@ function effectScore(b, caster, t, e, rules) {
             return Math.min(16, guarded * 4);
         }
         case 'heal':
-            return missing / t.maxHp < 0.3 ? 0 : Math.min(missing, calcHeal(caster, t, v, rules, Math.random, true));
+            return missing / t.maxHp < 0.3 ? 0 : Math.min(missing, calcHeal(caster, t, v, rules, Math.random, true)) / unit;
         case 'heal_pct':
-            return missing / t.maxHp < 0.3 ? 0 : Math.min(missing, Math.round(t.maxHp * v / 100));
+            return missing / t.maxHp < 0.3 ? 0 : Math.min(missing, Math.round(t.maxHp * v / 100)) / unit;
         case 'cleanse':
             return 8 * (t.statuses || []).filter(x => EFFECTS[x.type]?.debuff).length;
         case 'temp_hp': {
@@ -1301,7 +1307,7 @@ function effectScore(b, caster, t, e, rules) {
 function candidatesAt(b, unit, x, y, rules, filter, mode) {
     const ox = unit.x, oy = unit.y;
     unit.x = x; unit.y = y;
-    const preferred = attractionTargets(b, unit);
+    const preferred = attractionTargets(b, unit), perHp = hpUnit(b);
     const list = [];
     const consider = (cand) => { if (cand.score > 0) list.push(cand); };
     if (mode === 'attack') {
@@ -1311,10 +1317,10 @@ function candidatesAt(b, unit, x, y, rules, filter, mode) {
             const hit = preview.hit / 100;
             if (!hit) continue; // 不会去打完全打不中的目标
             const life = effectiveHp(t);
-            let score = 1 + (Math.min(dmg, life) + (dmg >= life ? 100 : 0)) * hit;
+            let score = 1 + (Math.min(dmg, life) / perHp + (dmg >= life ? 100 : 0)) * hit;
             if (preview.counter) {
                 const survive = preview.firstStrike ? 1 : dmg >= life ? 1 - hit : 1;
-                score -= calcDamage(b, t, unit, t.atkType, 100, rules, Math.random, true) * (hitChance(b, t, unit, rules) / 100) * survive * 0.3;
+                score -= calcDamage(b, t, unit, t.atkType, 100, rules, Math.random, true) * (hitChance(b, t, unit, rules) / 100) * survive * 0.3 / perHp;
                 if (preview.firstStrike && preview.counter >= effectiveHp(unit)) score *= 1 - preview.counterHit / 100;
             }
             consider({ kind: 'attack', x, y, target: t, score: Math.max(0.5, score) + (preferred.includes(t) ? 10000 : 0) });
@@ -1344,7 +1350,7 @@ function candidatesAt(b, unit, x, y, rules, filter, mode) {
                     if (defaultReaction(b, unit, t, rules, sk) === 'defend' && !t.object) dmg = defenseDamage(dmg, rules);
                     const hit = skillHitChance(b, unit, sk, t, rules) / 100;
                     const life = effectiveHp(t);
-                    const value = 1 + (Math.min(dmg, life) + (dmg >= life ? 100 : 0)) * hit;
+                    const value = 1 + (Math.min(dmg, life) / perHp + (dmg >= life ? 100 : 0)) * hit;
                     score += foe ? value : -value * 2;
                     if (foe && dmg < life) for (const e of sk.effects) score += effectScore(b, unit, t, e, rules) * 0.5 * hit;
                 }
@@ -2010,6 +2016,7 @@ export function createBattle(map, unitDefs, terrainDefs, unitTypes = []) {
     reinforcements.forEach(w => { const { portrait, avatar, face, pose, ...def } = defs.get(w.unitId); unitDefs2[w.unitId] = structuredClone(def); });
     const b = {
         active: true,
+        statScale: STAT_SCALE,
         mapId: map.id,
         mapName: map.name,
         mapDesc: map.desc || '',

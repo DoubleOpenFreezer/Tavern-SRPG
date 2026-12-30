@@ -26,7 +26,7 @@ export function profilesFromPayload(data, fallbackName = '导入的资料卡') {
     if (data.format === ALL_FORMAT && (data.units || data.maps)) {
         const legacy = {};
         for (const k of PROFILE_KEYS) if (k in data) legacy[k] = data[k];
-        return [makeProfile({ name: fallbackName, desc: '由旧版导出文件转换', ...legacy })];
+        return [makeProfile({ name: fallbackName, desc: '由旧版导出文件转换', statScale: 0, ...legacy })];
     }
     throw new Error('不是 Tavern-SRPG 的导出文件');
 }

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { flatDefaults as defaultSettings, makeMap, makeUnit, makeSkill } from '../src/defaults.js';
+import { flatDefaults as defaultSettings, makeMap, makeUnit, makeSkill } from './helpers/small.mjs';
 import * as E from '../src/engine.js';
 import { formatEvent } from '../src/narrator.js';
 import { buildBattleContext } from '../src/context.js';
 import { exchangePreview } from '../src/exchange.js';
 import { skillFrom, normalizeDesign, buildDesignPrompt } from '../src/designer.js';
-import { makeProfile } from '../src/defaults.js';
+import { makeProfile } from './helpers/small.mjs';
 
 const S = defaultSettings();
 const rules = { ...S.rules, variance: 0, counter: true, hitEnabled: false };
