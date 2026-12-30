@@ -1,6 +1,6 @@
 // 浮动主面板：标签页切换、拖动、尺寸记忆
 import { h, clear, button, useTiles, usePortraits } from './dom.js';
-import { portraitUrl, faceOf } from '../portraits.js';
+import { pictureOf } from '../portraits.js';
 import { renderBattleTab, newBattleUi } from './battle.js';
 import { renderUnitsTab, renderTypesTab, renderTerrainsTab, renderMapsTab, newEditorUi } from './editors.js';
 import { renderSettingsTab } from './settings.js';
@@ -349,10 +349,7 @@ export class App {
         const s = this.settings;
         useTiles(s.ui.tiles !== false);
         const avatars = ST.chatAvatars(), defs = new Map(this.data.units.map(u => [u.id, u]));
-        usePortraits(u => {
-            const def = defs.get(u.defId || u.id) || u;
-            return { url: portraitUrl(def, avatars), face: faceOf(def) };
-        }, s.ui.faces !== false);
+        usePortraits((u, kind) => pictureOf(defs.get(u.defId || u.id) || u, kind, avatars), s.ui.faces !== false);
         if (!TABS.some(t => t[0] === s.ui.tab)) s.ui.tab = 'battle';
         clear(this.tabBar).append(...TABS.map(([id, label, icon]) =>
             h(`div.tsrpg-tab${id === s.ui.tab ? '.active' : ''}`, { onclick: () => this.setTab(id), title: label },

@@ -48,31 +48,34 @@ export function pickImage() {
     });
 }
 
+/** 单位上存放图片地址的字段 */
+const eachImage = profiles => profiles.flatMap(p => p.units || []).flatMap(u => ['portrait', 'avatar'].filter(k => u[k]).map(k => [u, k]));
+
 /** 分享前：把本机图片换成内嵌图片（直接修改传入的资料卡副本）。返回没能读取的单位名 */
 export async function inlineImages(profiles) {
-    const failed = [];
-    for (const u of profiles.flatMap(p => p.units || [])) {
-        if (!isLocalImage(u.portrait)) continue;
+    const failed = new Set();
+    for (const [u, k] of eachImage(profiles)) {
+        if (!isLocalImage(u[k])) continue;
         try {
-            const res = await fetch(u.portrait.replace(/^\/?/, '/'));
+            const res = await fetch(u[k].replace(/^\/?/, '/'));
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            u.portrait = await readUrl(await shrink(await res.blob(), EMBEDDED));
+            u[k] = await readUrl(await shrink(await res.blob(), EMBEDDED));
         } catch {
-            u.portrait = '';
-            failed.push(u.name);
+            if (k === 'portrait') u[k] = ''; else delete u[k];
+            failed.add(u.name);
         }
     }
-    return failed;
+    return [...failed];
 }
 
 /** 导入后：把内嵌图片存成本机文件，避免设置文件变大。失败时保留内嵌 */
 export async function adoptImages(profiles) {
     let changed = false;
-    for (const u of profiles.flatMap(p => p.units || [])) {
-        if (!u.portrait?.startsWith?.('data:image/')) continue;
+    for (const [u, k] of eachImage(profiles)) {
+        if (!u[k].startsWith?.('data:image/')) continue;
         try {
-            const path = await storeImage(await (await fetch(u.portrait)).blob(), u.id);
-            if (!path.startsWith('data:')) { u.portrait = path; changed = true; }
+            const path = await storeImage(await (await fetch(u[k])).blob(), k === 'avatar' ? `${u.id}_avatar` : u.id);
+            if (!path.startsWith('data:')) { u[k] = path; changed = true; }
         } catch (err) {
             console.warn('[Tavern-SRPG] 导入图片失败', err);
         }

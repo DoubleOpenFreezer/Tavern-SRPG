@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { portraitUrl, faceOf, isImageUrl, comparablePortrait, DEFAULT_FACE } from '../src/portraits.js';
+import { portraitUrl, avatarUrl, pictureOf, analyzeImage, autoFrame, SHAPES, faceOf, isImageUrl, comparablePortrait, DEFAULT_FACE } from '../src/portraits.js';
 import { flatDefaults as defaultSettings, makeMap, makeUnit, makeWave } from '../src/defaults.js';
 import * as E from '../src/engine.js';
 import { actionFrames } from '../src/ui/action-process.js';
@@ -50,4 +50,61 @@ test('创作者工具：portrait 写入并还原，无效地址报错，本机�
     assert.ok(make('a.png').errors.some(e => e.includes('portrait')));
     ok.profile.units[0].portrait = '/user/images/Tavern-SRPG/a.webp';
     assert.equal(designFromProfile(ok.profile).units[0].portrait, undefined);
+});
+
+test('头像与立绘分开：头像默认取自立绘，只有头像时立绘的位置用头像', () => {
+    const p = 'https://a/p.png', a = 'https://a/a.png', face = { x: 1, y: 2, zoom: 3 }, pose = { x: 4, y: 5, zoom: 1 };
+    assert.equal(avatarUrl({ portrait: p }), p);
+    assert.equal(avatarUrl({ portrait: p, avatar: a }), a);
+    assert.equal(avatarUrl({ portrait: p, avatar: 'none' }), '');
+    assert.deepEqual(pictureOf({ portrait: p, avatar: a, face, pose }, 'face'), { url: a, frame: face });
+    assert.deepEqual(pictureOf({ portrait: p, avatar: a, face, pose }, 'portrait'), { url: p, frame: pose });
+    assert.deepEqual(pictureOf({ portrait: p, face }, 'portrait'), { url: p, frame: null }, '头像取景不影响立绘');
+    assert.equal(pictureOf({ avatar: a }, 'portrait').url, a);
+    assert.equal(pictureOf({ portrait: 'none', avatar: a }, 'portrait').url, '');
+});
+
+/** 画一个人：圆头、细脖子、宽肩；bg 为背景 RGBA */
+function drawPerson(w, h, { cx, top, r, bg = [0, 0, 0, 0], staff = false }) {
+    const px = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const dy = y - top, on = Math.hypot(x - cx, dy - r) <= r || (dy > r && dy < r * 2.6 && Math.abs(x - cx) < r * 0.35)
+            || (dy >= r * 2.6 && dy < r * 12 && Math.abs(x - cx) < r * 2) || (staff && Math.abs(x - cx - r * 2.6) < 1);
+        px.set(on ? [200, 90, 60, 255] : bg, (y * w + x) * 4);
+    }
+    return px;
+}
+
+/** 取景后看得到的区域（与 setFrame 的显示方式一致） */
+function visible(art, shape) {
+    const f = autoFrame(art, shape), w = Math.min(art.w, art.h * SHAPES[shape]) / f.zoom, h = w / SHAPES[shape];
+    const x = (art.w - w) * f.x / 100, y = (art.h - h) * f.y / 100;
+    return { x, y, r: x + w, b: y + h, w };
+}
+
+test('自动取景：找到头部，不受位置、背景色与高举的武器影响', () => {
+    for (const opt of [{ cx: 26, top: 6, r: 8 }, { cx: 70, top: 20, r: 8 }, { cx: 40, top: 30, r: 7, staff: true }, { cx: 45, top: 10, r: 9, bg: [250, 250, 250, 255] }]) {
+        const art = analyzeImage(drawPerson(96, 128, opt), 96, 128), { cx, top, r } = opt;
+        assert.ok(Math.abs(art.head.x - cx) < 3 && Math.abs(art.head.y - top - r) < r, JSON.stringify([opt, art.head]));
+        const v = visible(art, 'face');
+        assert.ok(v.x <= cx - r + 1 && v.r >= cx + r - 1 && v.y <= top + 1 && v.b >= top + 2 * r - 1, `头像包含整个头 ${JSON.stringify([opt, v])}`);
+        assert.ok(v.w < r * 4, '头像对准头部');
+        for (const s of ['tall', 'wide']) { const t = visible(art, s); assert.ok(t.y <= top + r && t.b >= top + r && t.x < cx && t.r > cx, s); }
+    }
+});
+
+test('读不到像素或背景复杂时按长宽比估计，结果都在有效范围内', () => {
+    assert.deepEqual(autoFrame(analyzeImage(null, 100, 100)), { x: 50, y: 50, zoom: 1 });
+    assert.ok(autoFrame(analyzeImage(null, 60, 200)).zoom > 1);
+    for (const [w, h] of [[100, 100], [60, 200], [200, 60], [80, 120], [1, 1]]) for (const px of [null, new Uint8ClampedArray(w * h * 4), new Uint8ClampedArray(w * h * 4).fill(255)]) for (const s of Object.keys(SHAPES)) {
+        const f = autoFrame(analyzeImage(px, w, h), s);
+        assert.ok(f.x >= 0 && f.x <= 100 && f.y >= 0 && f.y <= 100 && f.zoom >= 1 && f.zoom <= 5, JSON.stringify([w, h, s, f]));
+    }
+});
+
+test('创作者工具：avatar 与 pose 写入并还原', () => {
+    const { profile, errors } = buildFromDesign({ format: DESIGN_FORMAT, name: 'x', units: [{ name: 'a', side: 'player', portrait: 'https://a/p.png', avatar: 'https://a/a.png', pose: { x: 40, y: 10, zoom: 1.5 } }] });
+    assert.deepEqual(errors, []);
+    const out = designFromProfile(profile).units[0];
+    assert.deepEqual([out.avatar, out.pose], ['https://a/a.png', { x: 40, y: 10, zoom: 1.5 }]);
 });

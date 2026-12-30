@@ -7,7 +7,7 @@ import { growthConfig, XP_TRIGGERS, GROWTH_FOCUS, GROWTH_STATS } from './growth.
 import { ITEM_EFFECTS, ITEM_WHEN, ITEM_TARGETS, ITEM_AFFECTS, DROP_FROM, normalizeItem } from './items.js';
 import { GAUGE_START, GAUGE_TRIGGERS, GAUGE_LEVELS, normalizeGauge, canUseGauge } from './gauges.js';
 import { TILES, terrainFromTile } from './tiles.js';
-import { isImageUrl, isLocalImage, faceOf, DEFAULT_FACE } from './portraits.js';
+import { isImageUrl, isLocalImage, faceOf, cleanFrame, DEFAULT_FACE } from './portraits.js';
 
 export const DESIGN_FORMAT = 'tavern-srpg-design';
 
@@ -31,8 +31,8 @@ const GAUGE_SCHEMA = {
 export const CREATOR_SCHEMA = (() => {
     const s = JSON.parse(SCHEMA);
     Object.assign(s.units[0], {
-        portrait: '',
-        face: { ...DEFAULT_FACE },
+        portrait: '', avatar: '',
+        face: { ...DEFAULT_FACE }, pose: { ...DEFAULT_FACE },
         mapReckless: true,
         growth: {
             enabled: true, level: 1, maxLevel: 20, baseXp: 100, stepXp: 20, xpRate: 100, rate: 100,
@@ -247,12 +247,19 @@ export function buildFromDesign(raw, { id, entries = null } = {}) {
         const u = design.units[i], at = `units[${r.name}]`;
         lintChanged(r, u, at, errors, ['squad', 'mapReckless', ...(u.kind === 'object' ? ['atk', 'matk', 'agi', 'mov', 'tough', 'flying', 'antiAir'] : [])]);
         if (u.kind !== 'object') for (const sk of arr(r.skills)) { const got = u.skills.find(x => x.name === str(sk?.name)); if (got) lintChanged(sk, got, `${at}.skills[${sk.name}]`, errors); }
-        const portrait = str(r.portrait);
-        if (['', 'none', 'user', 'char'].includes(portrait) || (isImageUrl(portrait) && !isLocalImage(portrait))) u.portrait = portrait;
-        else errors.push(`${at}.portrait 应为 user、char、none，或 http(s) / data:image 图片地址；写本地文件时要用命令行工具处理`);
+        for (const k of ['portrait', 'avatar']) {
+            const v = str(r[k]);
+            if (k === 'avatar' && !v) continue;
+            if (['', 'none', 'user', 'char'].includes(v) || (isImageUrl(v) && !isLocalImage(v))) u[k] = v;
+            else errors.push(`${at}.${k} 应为 user、char、none，或 http(s) / data:image 图片地址；写本地文件时要用命令行工具处理`);
+        }
         if (r.face && typeof r.face === 'object') {
             u.face = faceOf(r);
             lintChanged(r.face, u.face, `${at}.face`, errors);
+        }
+        if (r.pose && typeof r.pose === 'object') {
+            u.pose = cleanFrame(r.pose);
+            lintChanged(r.pose, u.pose, `${at}.pose`, errors);
         }
         if (r.growth && typeof r.growth === 'object') lintChanged(r.growth, growthFrom(r.growth), `${at}.growth`, errors); // squad 与 growth 的冲突由 normalizeDesign 报告
     });
@@ -351,8 +358,9 @@ export function designFromProfile(p) {
         const r = pickKeys(u, S.units[0], { mapReckless: true, squad: false });
         if (u.kind === 'object') for (const k of ['atk', 'matk', 'agi', 'mov', 'tough', 'flying', 'antiAir', 'ai']) delete r[k];
         if (u.typeId && name(p.unitTypes || [], u.typeId)) r.type = name(p.unitTypes, u.typeId);
-        if (isLocalImage(r.portrait) || r.portrait?.startsWith('char:')) delete r.portrait; // 只在本机有效
-        if (r.portrait && u.face) r.face = faceOf(u);
+        for (const k of ['portrait', 'avatar']) if (isLocalImage(r[k]) || r[k]?.startsWith('char:')) delete r[k]; // 只在本机有效
+        if ((r.avatar || (r.portrait && !u.avatar)) && u.face) r.face = faceOf(u);
+        if (r.portrait && u.pose) r.pose = cleanFrame(u.pose);
         if (u.wb?.label) r.wbEntry = u.wb.label;
         if (u.traits?.length) r.traits = u.traits.map(t => ({ name: t.name, desc: t.desc || '', effects: effectsOut(t.effects) }));
         if (u.skills?.length) r.skills = u.skills.map(s => ({ ...pickKeys(s, S.units[0].skills[0]), effects: effectsOut(s.effects), ...(s.cost && name(p.gauges || [], s.cost.gauge) && p.gauges.find(g => g.id === s.cost.gauge).units.includes(u.id) ? { cost: { gauge: name(p.gauges, s.cost.gauge), amount: s.cost.amount } } : {}) }));
@@ -423,8 +431,9 @@ export function formatGuide() {
         '  - 技能写 `"cost": { "gauge": "奥义条", "amount": 100 }` 就会消耗它，不足时不能使用；该单位必须在这个变量的 units 里。',
         `  - hint 告诉 AI 怎么描写；levels 是各阶段的描写，可写 ${Object.entries(GAUGE_LEVELS).map(([k, l]) => `${k}（${l.name}）`).join('、')}，都可以省略。例如 "levels": { "empty": "法力耗尽，面色苍白" }。`,
         '  - 道具写 `"gauges": [{ "gauge": "MP", "value": 50 }]` 就会增减目标的变量，负数为减少；只对启用了它的角色有效。',
-        '- 单位的 `portrait` 立绘：`http(s)://` 或 `data:image/…;base64,` 图片地址，或相对于设计文件的本地图片路径（如 `images/艾琳.png`，由命令行工具内嵌进角色卡），`char`＝当前角色卡头像，`user`＝用户头像，`none`＝不显示；省略时按 `{{char}}` / `{{user}}` 别名自动使用头像。没有现成图片就省略，不要编造地址。',
-        '- 单位的 `face` 头像取景：`x` / `y` 是横向 / 纵向位置（0–100，y 越小越靠上），`zoom` 是放大倍数（1–5）。棋子只显示这一块，全身立绘通常需要 `zoom` 2 左右；半身像可以省略。',
+        '- 单位的 `portrait` 立绘：`http(s)://` 或 `data:image/…;base64,` 图片地址，或相对于设计文件的本地图片路径（如 `images/艾琳.png`，由命令行工具内嵌进角色卡），`char`＝当前角色卡头像，`user`＝用户头像，`none`＝不显示；省略时按 `{{char}}` / `{{user}}` 别名自动使用头像。没有现成图片就省略，不要编造地址。用在状态卡、交战确认和技能特写。',
+        '- 单位的 `avatar` 头像：写法同 `portrait`，用在棋子上；省略时从立绘自动截取头部，通常不用写。',
+        '- 单位的 `face` 头像取景：`x` / `y` 是横向 / 纵向位置（0–100，y 越小越靠上），`zoom` 是放大倍数（1–5）。`pose` 是立绘的取景，写法相同。两者省略时会按图片内容自动取景，通常不用写。',
         '- 单位的 `mapReckless: false`：AI 使用 MAP 攻击时会避免误伤同伴。',
         `- \`rules\` 战斗规则，只写要改的：\`${JSON.stringify(defaultRules())}\`。可选值：${Object.entries(RULE_ENUMS).map(([k, v]) => `${k} = ${v}`).join('；')}。`,
         '- `aliases` 可以写 `{{user}}` 和 `{{char}}`，会替换成真实名字。',

@@ -1,12 +1,11 @@
 // 单位 / 地形 / 地图 编辑器
-import { h, clear, toast, button, select, field, numInput, textInput, textArea, checkbox, renderBoard, renderToken, paintTerrain, terrainAt, terrainSwatch, contrast, groupSections, portraitImg, setFace } from './dom.js';
+import { h, clear, toast, button, select, field, numInput, textInput, textArea, checkbox, renderBoard, renderToken, paintTerrain, terrainAt, terrainSwatch, contrast, groupSections } from './dom.js';
 import { makeUnit, makeTrait, makeSkill, makeMap, makeWave, makeUnitType, unitTypePreset, uid } from '../defaults.js';
 import { MISSION_NAMES, EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, traitSummary, normalizeSkill, matchup, matchupLabel, isNeutralMatchup, battleUnitTypes, blocksSight, DEFAULT_VISION } from '../engine.js';
 import { GROWTH_STATS, GROWTH_FOCUS, XP_TRIGGERS, growthConfig, canJoinSquad, inSquad, isGrowing, gainsPerLevel, projectStats, xpToNext, resetGrowth, gainText } from '../growth.js';
 import { TILES, TILE_REGIONS, addRegionTerrains } from '../tiles.js';
-import { faceOf } from '../portraits.js';
 import { gaugesFor } from '../gauges.js';
-import { pickImage, storeImage } from './images.js';
+import { portraitSection } from './portrait-editor.js';
 import * as ST from '../st.js';
 
 const SIDES = [['player', '我方'], ['ally', '友军'], ['enemy', '敌方']];
@@ -58,41 +57,6 @@ export function renderUnitsTab(app, root) {
     root.append(h('div.tsrpg-editor', list, h('div.tsrpg-form', { 'data-scroll': `units-form-${cur?.id || ''}` }, cur ? unitForm(app, cur) : h('div.tsrpg-empty', '新建一个单位开始吧。'))));
 }
 
-/** 立绘来源、上传与头像取景 */
-function portraitSection(app, u, set) {
-    const v = u.portrait || '';
-    const chars = ST.chatCharacters();
-    const known = ['', 'none', 'user', 'char', ...chars.map(([file]) => `char:${file}`)];
-    const custom = !known.includes(v);
-    const embedded = v.startsWith('data:');
-    const face = faceOf(u);
-    const preview = h('div.tsrpg-portrait-edit', portraitImg(u, 'tsrpg-portrait', () => toast('warning', `「${u.name}」的立绘载入失败，请检查图片`)) || h('div.tsrpg-portrait.empty', '没有立绘'), renderToken({ ...u, maxHp: 0 }));
-    const slider = (key, label, min, max, step = 1) => field(label, h('input', { type: 'range', min, max, step, value: String(face[key]),
-        oninput: e => { face[key] = Number(e.target.value); preview.querySelectorAll('img').forEach(img => setFace(img, face)); },
-        onchange: () => { set('face')({ ...face }); } }));
-    const upload = async () => {
-        const file = await pickImage();
-        if (!file) return;
-        try {
-            u.portrait = await storeImage(file, u.id);
-            u.face = null;
-            app.save(); app.render();
-        } catch (err) { toast('error', `设置立绘失败：${err.message || err}`); }
-    };
-    return [
-        h('div.tsrpg-section-title', h('i.fa-solid.fa-image-portrait'), ' 立绘'),
-        h('div.tsrpg-portrait-row', preview, h('div.tsrpg-portrait-fields',
-            field('图片来源', select([['', '自动（别名含 {{user}} / {{char}} 时用对应头像）'], ['none', '不使用'], ['user', '我的头像'], ['char', '当前角色卡的头像'],
-                ...(chars.length > 1 || v.startsWith('char:') ? chars.map(([file, name]) => [`char:${file}`, `角色：${name}`]) : []),
-                ...(custom ? [['custom', embedded ? '内嵌图片' : '自定义图片']] : [])], custom ? 'custom' : v, x => { if (x !== 'custom') set('portrait', true)(x); })),
-            h('div.tsrpg-row', button('上传图片', upload, { icon: 'fa-upload' }),
-                custom ? button('移除图片', () => { u.face = null; set('portrait', true)(''); }, { icon: 'fa-xmark' }) : null),
-            field('或填写图片地址', textInput(custom && !embedded ? v : '', x => set('portrait', true)(x.trim()), 'https://…')),
-            portraitImg(u) ? [h('div.tsrpg-grid3', slider('x', '头像左右', 0, 100), slider('y', '头像上下', 0, 100), slider('zoom', '头像放大', 1, 5, 0.1)),
-                u.face ? button('重置取景', () => set('face', true)(null), { icon: 'fa-rotate-left' }) : null] : null,
-            h('small.tsrpg-muted', '显示在棋子、状态卡、交战确认和技能特写里。竖版、背景透明的图片效果最好。上传的图片保存在 SillyTavern 的图片目录；导出资料卡或写入角色卡时会自动内嵌一份较小的。')))];
-}
-
 function unitForm(app, u) {
     const s = app.settings;
     const set = (k, rerender = false) => v => { u[k] = v; app.save(); if (rerender) app.render(); };
@@ -141,7 +105,7 @@ function unitForm(app, u) {
             checkbox('★ 关键目标', u.keyTarget, set('keyTarget', true), '守城战：我方/友军的关键目标是敌人进攻的对象，被摧毁即失败；进攻战：敌方的关键目标全部被摧毁即胜利'),
             h('small.tsrpg-muted', u.side === 'enemy' ? '敌方关键目标：进攻战中需要破坏它' : '我方关键目标：守城战中敌人会直奔它，被摧毁即失败'),
         ),
-        portraitSection(app, u, set),
+        portraitSection(app, u),
         h('div.tsrpg-section-title', h('i.fa-solid.fa-chart-simple'), ' ', '基础数值'),
         u.kind === 'object' ? [h('div.tsrpg-grid7', stat('hp', 'HP', { min: 1 }), stat('def', 'DEF'), stat('mdef', 'MDEF'), field('视野', numInput(u.vision ?? 0, set('vision'), { min: 0 }))),
             h('small.tsrpg-muted', '建筑的视野默认 0；设为大于 0 可以当作瞭望塔，在战争迷雾中为己方提供视野。')] : [

@@ -16,14 +16,14 @@ function mimeOf(buf) {
     return at(4, 'ftypavif') ? 'avif' : '';
 }
 
-/** 把设计里的本地立绘换成内嵌图片（返回副本）；路径相对于设计文件 */
+/** 把设计里的本地立绘与头像换成内嵌图片（返回副本）；路径相对于设计文件 */
 export function embedPortraits(raw, file) {
     const design = structuredClone(raw), errors = [], hints = [];
-    for (const u of Array.isArray(design?.units) ? design.units : []) {
-        const v = typeof u?.portrait === 'string' ? u.portrait.trim() : '';
+    for (const u of Array.isArray(design?.units) ? design.units : []) for (const key of ['portrait', 'avatar']) {
+        const v = typeof u?.[key] === 'string' ? u[key].trim() : '';
         if (!v || ['none', 'user', 'char'].includes(v) || isImageUrl(v) && !v.startsWith('/') && !v.startsWith('user/')) continue;
-        const at = `units[${u.name}].portrait`;
-        delete u.portrait;
+        const at = `units[${u.name}].${key}`;
+        delete u[key];
         let buf;
         try { buf = readFileSync(resolve(dirname(file), v)); } catch { errors.push(`${at}：找不到图片「${v}」（路径相对于设计文件）`); continue; }
         const mime = mimeOf(buf);
@@ -31,23 +31,23 @@ export function embedPortraits(raw, file) {
         else if (buf.length > MAX) errors.push(`${at}：「${v}」有 ${kb(buf.length)}，请先缩小到 384×576 左右（上限 ${kb(MAX)}）`);
         else {
             if (buf.length > WARN) hints.push(`${at}：「${v}」有 ${kb(buf.length)}，会让角色卡变大；缩小到 384×576 的 WebP / JPEG 通常只要几十 KB`);
-            u.portrait = `data:image/${mime};base64,${buf.toString('base64')}`;
+            u[key] = `data:image/${mime};base64,${buf.toString('base64')}`;
         }
     }
     return { design, errors, hints };
 }
 
-/** 把内嵌立绘拆成文件：直接把设计里的 portrait 改成相对路径，返回要写的 [相对路径, 内容] */
+/** 把内嵌立绘与头像拆成文件：直接把设计里的地址改成相对路径，返回要写的 [相对路径, 内容] */
 export function extractPortraits(design, out) {
     const dir = `${out.replace(/^.*[\\/]/, '').slice(0, -extname(out).length || undefined)}-images`, used = new Set();
-    return design.units.flatMap(u => {
-        const m = /^data:image\/(\w+);base64,(.+)$/s.exec(u.portrait || '');
+    return design.units.flatMap(u => ['portrait', 'avatar'].map(key => [u, key])).flatMap(([u, key]) => {
+        const m = /^data:image\/(\w+);base64,(.+)$/s.exec(u[key] || '');
         if (!m) return [];
-        const base = u.name.replace(/[\\/:*?"<>|.\s]+/g, '_') || 'unit';
+        const base = `${u.name.replace(/[\\/:*?"<>|.\s]+/g, '_') || 'unit'}${key === 'avatar' ? '-avatar' : ''}`;
         let name = base;
         for (let i = 2; used.has(name); i++) name = `${base}_${i}`;
         used.add(name);
-        u.portrait = `${dir}/${name}.${m[1] === 'jpeg' ? 'jpg' : m[1]}`;
-        return [[u.portrait, Buffer.from(m[2], 'base64')]];
+        u[key] = `${dir}/${name}.${m[1] === 'jpeg' ? 'jpg' : m[1]}`;
+        return [[u[key], Buffer.from(m[2], 'base64')]];
     });
 }

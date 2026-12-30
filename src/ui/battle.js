@@ -621,7 +621,7 @@ function missionCard(b) {
 function versusBanner(left, right) {
     if (!left || !right || (!portraitImg(left) && !portraitImg(right))) return null;
     const half = (u, cls) => h(`div.tsrpg-versus-half.${cls}.side-${u.side}`,
-        h('span.tsrpg-versus-letter', u.icon || u.name.slice(0, 1)), portraitImg(u), h('b', u.name));
+        h('span.tsrpg-versus-letter', u.icon || u.name.slice(0, 1)), portraitImg(u, 'wide'), h('b', u.name));
     return h('div.tsrpg-versus', half(left, 'left'), half(right, 'right'));
 }
 
@@ -629,7 +629,7 @@ function versusBanner(left, right) {
 function cutIn(b, ui) {
     const cut = ui.playback?.cutin;
     const u = cut && E.getUnit(b, cut.uid);
-    return u ? h(`div.tsrpg-cutin.side-${u.side}`, { 'aria-hidden': 'true' }, portraitImg(u), h('div.tsrpg-cutin-text', h('small', u.name), h('b', cut.text))) : null;
+    return u ? h(`div.tsrpg-cutin.side-${u.side}`, { 'aria-hidden': 'true' }, portraitImg(u, 'wide'), h('div.tsrpg-cutin-text', h('small', u.name), h('b', cut.text))) : null;
 }
 
 /** 自定义变量条 */

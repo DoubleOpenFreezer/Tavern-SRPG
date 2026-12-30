@@ -1,4 +1,5 @@
 // DOM 小工具 + 棋盘渲染
+import { analyzeImage, autoFrame, DEFAULT_FACE } from '../portraits.js';
 import { tempHp, terrainEffectSummary } from '../engine.js';
 import { TILES, isTile, tileFrame, tileUrl, tileBlends, edgeUrl } from '../tiles.js';
 
@@ -140,22 +141,49 @@ export function contrast(hex) {
 const SIDE_COLORS = { player: '#2f6fd6', enemy: '#c62828', ally: '#2e9d4a' };
 
 let portraitFor = () => null, facesOn = true;
-/** 设置立绘来源：单位 → { url, face } 或 null；faces＝棋子上是否显示头像 */
+const arts = new Map(); // 图片地址 → 自动取景用的分析结果
+/** 设置图片来源：(单位, 'face' | 'portrait') → { url, frame } 或 null；faces＝棋子上是否显示头像 */
 export function usePortraits(fn, faces = true) { portraitFor = fn; facesOn = faces; }
 
-/** 单位立绘（按取景裁剪）；没有立绘或加载失败时返回 / 变成空 */
-export function portraitImg(u, cls = 'tsrpg-portrait', onfail) {
-    const p = portraitFor(u);
+/** 缩小后分析图片内容；跨域图片读不到像素，只按长宽比估计 */
+function artOf(img) {
+    const k = Math.min(1, 128 / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.max(1, Math.round(img.naturalWidth * k)), rows = Math.max(1, Math.round(img.naturalHeight * k));
+    let px = null;
+    try {
+        const canvas = h('canvas');
+        canvas.width = w; canvas.height = rows;
+        const g = canvas.getContext('2d');
+        g.drawImage(img, 0, 0, w, rows);
+        px = g.getImageData(0, 0, w, rows).data;
+    } catch { /* 跨域 */ }
+    return analyzeImage(px, w, rows);
+}
+
+/** 单位的图片（按取景裁剪）；没有图片或加载失败时返回 / 变成空。shape：face 头像 | tall 竖版立绘 | wide 横幅 */
+export function portraitImg(u, shape = 'tall', onfail) {
+    const p = portraitFor(u, shape === 'face' ? 'face' : 'portrait'), cls = shape === 'face' ? 'tsrpg-face' : 'tsrpg-portrait';
     if (!p?.url) return null;
     const box = h(`div.${cls}`);
     const img = h('img', { alt: '', draggable: 'false', decoding: 'sync', onerror: () => { box.remove(); onfail?.(); } });
-    setFace(img, p.face);
+    const fit = () => setFrame(img, p.frame || (arts.has(p.url) ? autoFrame(arts.get(p.url), shape) : DEFAULT_FACE));
+    if (!p.frame && !arts.has(p.url)) img.onload = () => {
+        if (!arts.has(p.url)) arts.set(p.url, artOf(img));
+        fit();
+    };
+    fit();
     img.src = p.url;
     box.append(img);
     return box;
 }
 
-export function setFace(img, { x, y, zoom }) {
+/** 图片现在的取景：手动设置的，或自动算出来的 */
+export function currentFrame(u, shape) {
+    const p = portraitFor(u, shape === 'face' ? 'face' : 'portrait');
+    return { ...(p?.frame || (arts.has(p?.url) ? autoFrame(arts.get(p.url), shape) : DEFAULT_FACE)) };
+}
+
+export function setFrame(img, { x, y, zoom }) {
     Object.assign(img.style, { objectPosition: `${x}% ${y}%`, transformOrigin: `${x}% ${y}%`, transform: zoom === 1 ? '' : `scale(${zoom})` });
 }
 
@@ -288,7 +316,7 @@ export function renderToken(u, selected = false, fx = {}) {
         'data-uid': u.uid || '',
         style: { background: color, color: contrast(color) },
         title: u.name + (u.maxHp ? ` HP ${u.hp}/${u.maxHp}${tempHp(u) && u.hp > 0 ? ` + 临时HP ${tempHp(u)}` : ''}` : ''),
-    }, h('span.tsrpg-token-icon', u.icon || (u.name || '?').slice(0, 1)), facesOn ? portraitImg(u, 'tsrpg-face') : null);
+    }, h('span.tsrpg-token-icon', u.icon || (u.name || '?').slice(0, 1)), facesOn ? portraitImg(u, 'face') : null);
     if (u.maxHp) {
         const bar = h('div.tsrpg-hpbar', h('div.fill', { style: { width: hpPct(u, u.hp) } }), ...tempSegments(u));
         const from = fx.drainFrom;
