@@ -277,6 +277,8 @@ export function makeItem(over = {}) {
         xp: 0, // 战斗外：增加的经验
         uses: 1, left: 1, // 使用次数上限 ; 剩余次数（refill 时每场重新计算，不看 left）
         refill: true, // 每场战斗开始时补满 ; false: 用完为止
+        extra: 0, // 额外库存：敌人掉落或手动添加的，不受次数上限限制，用掉才减少
+        drops: [], // 掉落池 [{ from: 'all'|'magic'|'elite'|'type'|'unit', id: 兵种 / 单位 id, chance: % }]
         ...over,
     };
 }
@@ -284,8 +286,9 @@ export function makeItem(over = {}) {
 /** 自带道具（id 固定，便于补回与比较） */
 export function defaultItems() {
     return [
-        makeItem({ id: 'item_potion', name: '生命药水', icon: '🧪', desc: '喝下后伤口迅速愈合。', uses: 3, left: 3, effects: [{ type: 'heal_pct', value: 50, turns: 0 }] }),
-        makeItem({ id: 'item_manual', name: '战斗手册', icon: '📘', desc: '记载着战斗心得的手册。', when: 'camp', xp: 50, uses: 3, left: 3, refill: false }),
+        makeItem({ id: 'item_potion', name: '生命药水', icon: '🧪', desc: '喝下后伤口迅速愈合。', uses: 3, left: 3, effects: [{ type: 'heal_pct', value: 50, turns: 0 }], drops: [{ from: 'all', id: '', chance: 15 }] }),
+        makeItem({ id: 'item_manual', name: '战斗手册', icon: '📘', desc: '记载着战斗心得的手册。', when: 'camp', xp: 50, uses: 3, left: 3, refill: false,
+            drops: [{ from: 'magic', id: '', chance: 15 }, { from: 'elite', id: '', chance: 25 }] }),
         makeItem({ id: 'item_bomb', name: '炸弹', icon: '💣', desc: '投掷后爆炸，波及周围的敌人。', target: 'tile', range: 4, radius: 1, affects: 'enemy', damagePct: 30, uses: 2, left: 2 }),
         makeItem({ id: 'item_banner', name: '战旗', icon: '🚩', desc: '插下战旗，鼓舞周围的同伴。', target: 'tile', range: 4, radius: 2, affects: 'ally', uses: 1, left: 1, effects: [{ type: 'atk_up', value: 30, turns: 2 }] }),
     ];

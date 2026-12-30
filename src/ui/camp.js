@@ -16,7 +16,7 @@ export function campPanel(app, only = null) {
     const lv = u => { const g = growthConfig(u.growth); return g.level >= g.maxLevel ? `Lv.${g.level} 已满级` : `Lv.${g.level}，经验 ${g.xp}/${xpToNext(g, g.level)}`; };
     return h('div.tsrpg-camp', title, h('div.tsrpg-row',
         select(members.map(u => [u.id, `${u.name}（${lv(u)}）`]), who.id, v => { app.campUnit = v; app.render(); }),
-        items.map(i => button(`${i.icon} ${i.name} ${itemLeft(i)}/${i.uses}`, () => {
+        items.map(i => button(`${i.icon} ${i.name} ×${itemLeft(i)}`, () => {
             try {
                 const text = useCampItem(i, who);
                 app.save();

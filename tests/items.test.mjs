@@ -138,3 +138,57 @@ test('creator design: default items, custom items, errors and round trip', () =>
     assert.equal(designFromProfile(buildFromDesign(base).profile).items, undefined);
     assert.match(buildFromDesign({ ...base, items: [{ name: 'a', effects: [{ type: 'heal' }], uses: 200 }] }).errors.join(), /不能用于道具.*uses 的值 200/);
 });
+
+test('drops: pools match enemy kinds, roll once, survive undo and respect cheats', () => {
+    const mk = () => { const b = battle(); b.dropSeed = 's'; return b; };
+    const b = mk(), [hero, , f1, f2, f3] = b.units;
+    const at = (from, id = '', chance = 100) => makeItem({ id: `${from}${id}`, drops: [{ from, id, chance }] });
+    f1.atkType = 'magical'; f2.maxHp = 60; f3.typeId = 't';
+    assert.deepEqual([f1, f2, f3].map(u => I.dropChance(b, manual, u)), [15, 25, 0]);
+    assert.deepEqual([f1, f2, f3].map(u => I.dropChance(b, at('type', 't'), u)), [0, 0, 100]);
+    assert.equal(I.dropChance(b, at('unit', 'f'), f1), 100);
+    const items = [at('all'), at('elite'), at('all', '', 0)];
+    items[2].id = 'never';
+    f2.hp = 0; hero.hp = 0;
+    const [ev, ...more] = I.rollDrops(b, items);
+    assert.deepEqual([more.length, ev.items.map(i => i.id)], [0, ['all', 'elite']]);
+    assert.match(formatEvent(ev), /敌兵.*掉落了【新道具】/);
+    assert.deepEqual(I.rollDrops(b, items), []);
+    assert.equal(I.itemLeft(items[0], b), 2, '本场马上可用');
+    f1.hp = 0;
+    assert.deepEqual(I.rollDrops(b, items, { manual: true }), []);
+    // 同一种子结果固定；概率大致准确
+    const half = [at('all', '', 50)];
+    const roll = seed => { const x = mk(); x.dropSeed = seed; x.units[2].hp = 0; return I.rollDrops(x, half).length; };
+    assert.equal(roll('a'), roll('a'));
+    const n = Array.from({ length: 1000 }, (_, i) => roll(`seed${i}`)).reduce((x, y) => x + y);
+    assert.ok(n > 430 && n < 570, String(n));
+});
+
+test('settlement: base uses first, then drops, then stock; loot is kept only on victory', () => {
+    const settle = (item, used, got, result) => {
+        const i = makeItem({ id: 'x', uses: 2, left: 2, extra: 1, ...item });
+        I.commitItems([i], { itemsUsed: { x: used }, itemsGot: { x: got }, result });
+        return [i.left, i.extra];
+    };
+    assert.deepEqual(settle({}, 2, 2, 'victory'), [2, 3]);
+    assert.deepEqual(settle({}, 3, 2, 'victory'), [2, 2]);
+    assert.deepEqual(settle({}, 5, 2, 'victory'), [2, 0]);
+    assert.deepEqual(settle({}, 3, 2, null), [2, 1]);
+    assert.deepEqual(settle({ refill: false }, 3, 0, 'defeat'), [0, 0]);
+    const book = structuredClone(manual), def = makeUnit({ side: 'player', squad: true, growth: growthConfig({ enabled: true }) });
+    Object.assign(book, { left: 0, extra: 1 });
+    I.useCampItem(book, def);
+    assert.equal(I.itemLeft(book), 0);
+});
+
+test('creator drops resolve unit and type names and round trip', () => {
+    const raw = { format: DESIGN_FORMAT, name: 'x', unitTypes: [{ name: '法师' }], units: [{ name: '巨龙', side: 'enemy' }],
+        items: [{ name: '药', damage: 1, drops: [{ from: 'all', chance: 10 }, { from: '法师', chance: 20 }, { from: '巨龙', chance: 100 }] }] };
+    const { profile, errors } = buildFromDesign(raw);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(profile.items[0].drops.map(d => [d.from, d.id]), [['all', ''], ['type', profile.unitTypes[0].id], ['unit', profile.units[0].id]]);
+    assert.deepEqual(buildFromDesign(designFromProfile(profile)).profile.items, profile.items);
+    raw.items[0].drops = [{ from: '史莱姆', chance: 200 }];
+    assert.match(buildFromDesign(raw).errors.join(), /chance.*来源「史莱姆」/);
+});

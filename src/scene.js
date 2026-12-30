@@ -125,6 +125,7 @@ function sceneBody(b, e) {
         case 'attack': return sceneAttack(b, e);
         case 'skill': return sceneSkill(b, e);
         case 'item': return sceneItem(b, e);
+        case 'drop': return `我方从${who(e.from)}身上得到了${e.items.map(i => `【${i.name}】`).join('')}`;
         case 'move':
             if (e.ambush) return `${A}在迷雾中撞上埋伏的${who(e.ambush)}，被迫停在${e.terrain}${landing(e)}`;
             if (e.fogIn) return `${A}从迷雾中现身，出现在${e.terrain}${landing(e)}`;

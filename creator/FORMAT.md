@@ -67,6 +67,7 @@
   - `range`：目标离最近的友军几格以内，0 为不限；`radius` 只对地块有效。`damage` 是固定伤害，`damagePct` 是目标最大 HP 的百分比，都无视防御。
   - `effects` 可用：heal_pct、cleanse、refresh、atk_up、matk_up、def_up、mdef_up、agi_up、mov_up、vision_up、regen、temp_hp、taunt、atk_down、matk_down、def_down、mdef_down、agi_down、mov_down、vision_down、reveal、poison、stun、seal_defend、seal_counter。
   - 战斗外道具只有 `xp`（给小队中开启成长的角色加经验），用完为止。战斗道具默认每场补满 `uses` 次，`refill: false` 则用完为止。
+  - `drops` 掉落池：`[{ "from": "all", "chance": 15 }]`，击败敌人时按概率获得。from 可写 all（所有敌人）、magic（魔法攻击的敌人）、elite（强敌），或敌方单位名、兵种名；符合多条时取最高概率。
 - 单位的 `portrait` 立绘：`http(s)://` 或 `data:image/…;base64,` 图片地址，或相对于设计文件的本地图片路径（如 `images/艾琳.png`，由命令行工具内嵌进角色卡），`char`＝当前角色卡头像，`user`＝用户头像，`none`＝不显示；省略时按 `{{char}}` / `{{user}}` 别名自动使用头像。没有现成图片就省略，不要编造地址。
 - 单位的 `face` 头像取景：`x` / `y` 是横向 / 纵向位置（0–100，y 越小越靠上），`zoom` 是放大倍数（1–5）。棋子只显示这一块，全身立绘通常需要 `zoom` 2 左右；半身像可以省略。
 - 单位的 `mapReckless: false`：AI 使用 MAP 攻击时会避免误伤同伴。

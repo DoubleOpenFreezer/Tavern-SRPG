@@ -129,6 +129,9 @@ export function* actionFrames(before, after, events, { cutin } = {}) {
                 reveal(...e.results.filter(r => r.target.side === 'enemy').map(r => unit(r.target.uid)));
                 yield frame(`使用 ${e.item.name}`, land(e.results), e.area || [], 2);
                 break;
+            case 'drop':
+                yield frame(`${e.from.name} 掉落 ${e.items.map(i => `${i.icon} ${i.name}`).join('、')}`, [], [[e.from.x, e.from.y]], 2);
+                break;
             case 'phase':
                 state.phase = e.phase; state.turn = e.turn;
                 for (const u of state.units) {

@@ -4,7 +4,7 @@ import { makeProfile, defaultRules, defaultItems, makeItem, DEFAULT_TERRAINS } f
 import { SCHEMA, designRules, existingContent, normalizeDesign, growthFrom, applyDesign, designItems, arr, str } from './designer.js';
 import { enterCost } from './engine.js';
 import { growthConfig, XP_TRIGGERS, GROWTH_FOCUS, GROWTH_STATS } from './growth.js';
-import { ITEM_EFFECTS, ITEM_WHEN, ITEM_TARGETS, ITEM_AFFECTS, normalizeItem } from './items.js';
+import { ITEM_EFFECTS, ITEM_WHEN, ITEM_TARGETS, ITEM_AFFECTS, DROP_FROM, normalizeItem } from './items.js';
 import { TILES, terrainFromTile } from './tiles.js';
 import { isImageUrl, isLocalImage, faceOf, DEFAULT_FACE } from './portraits.js';
 
@@ -17,6 +17,7 @@ const ITEM_SCHEMA = {
     name: '道具名', icon: '🎒', desc: '说明', when: Object.keys(ITEM_WHEN).join('|'), target: Object.keys(ITEM_TARGETS).join('|'),
     range: 4, radius: 1, affects: Object.keys(ITEM_AFFECTS).join('|'), damage: 0, damagePct: 0,
     effects: [{ type: '效果 id', value: 30, turns: 2 }], xp: 0, uses: 1, refill: true,
+    drops: [{ from: '来源', chance: 15 }],
 };
 
 /** 字段模板：AI 设计助手的格式 + 只有创作者能写的字段。值的类型即字段类型，a|b|c 为可选值 */
@@ -124,14 +125,23 @@ function lintChanged(rawItem, item, path, errors, skip = []) {
 // ---------------------------------------------------------------- 设计 → 资料卡
 
 /** 省略 items 时使用自带道具；写了就只有写的这些（空数组＝没有道具） */
-function buildItems(raw, errors) {
+function buildItems(raw, errors, profile) {
     if (!Array.isArray(raw.items)) return defaultItems();
     return raw.items.filter(r => str(r?.name)).map(r => {
         const at = `items[${str(r.name)}]`;
         for (const e of arr(r.effects)) if (!ITEM_EFFECTS[e?.type]) errors.push(`${at} 的效果「${str(e?.type)}」不能用于道具（可用：${Object.keys(ITEM_EFFECTS).join('、')}）`);
         const effects = arr(r.effects).filter(e => ITEM_EFFECTS[e?.type])
             .map(e => ({ type: e.type, value: e.value ?? ITEM_EFFECTS[e.type].value ?? 0, turns: ITEM_EFFECTS[e.type].instant ? 0 : e.turns ?? 2 }));
-        const item = normalizeItem(makeItem({ ...structuredClone(r), id: hashId('item', str(r.name)), effects, left: r.uses ?? 1 }));
+        const drops = arr(r.drops).map(d => {
+            const from = str(d?.from), chance = d?.chance ?? 10;
+            if (typeof chance === 'number' && (chance < 0 || chance > 100)) errors.push(`${at}.drops 的 chance 应在 0–100 之间`);
+            if (Object.hasOwn(DROP_FROM, from)) return { from, id: '', chance };
+            const unit = profile.units.find(u => u.name === from && u.side === 'enemy' && u.kind !== 'object'), type = profile.unitTypes.find(t => t.name === from);
+            if (unit || type) return { from: unit ? 'unit' : 'type', id: (unit || type).id, chance };
+            errors.push(`${at}.drops 的来源「${from}」应为 ${Object.keys(DROP_FROM).join('、')}，或敌方单位名、兵种名`);
+            return null;
+        }).filter(Boolean);
+        const item = normalizeItem(makeItem({ ...structuredClone(r), drops, id: hashId('item', str(r.name)), effects, left: r.uses ?? 1 }));
         lintChanged(r, item, at, errors, item.when === 'camp' ? ['refill'] : []);
         if (item.when === 'camp' ? !item.xp : !item.damage && !item.damagePct && !effects.length) errors.push(`${at} 没有任何效果（战斗外道具写 xp，战斗道具写 damage、damagePct 或 effects）`);
         return item;
@@ -210,7 +220,7 @@ export function buildFromDesign(raw, { id, entries = null } = {}) {
         rules: Object.fromEntries(Object.entries(defaultRules()).map(([k, d]) => [k, typeof rules[k] === typeof d ? rules[k] : d])),
     });
     const profile = stableIds(base);
-    profile.items = buildItems(raw, errors);
+    profile.items = buildItems(raw, errors, profile);
     profile.id = id || hashId('profile', profile.name);
     hints.push(...adviceFor(profile));
     return { profile, errors: [...new Set(errors)], hints };
@@ -322,7 +332,7 @@ export function designFromProfile(p) {
             reinforcements: (m.reinforcements || []).filter(alive).map(q => ({ ...spot(q), count: q.count, startTurn: q.startTurn, every: q.every, times: q.times })),
         };
     });
-    const itemOut = i => { const r = pickKeys(i, ITEM_SCHEMA); return { ...r, effects: effectsOut(i.effects) }; };
+    const itemOut = i => { const r = pickKeys(i, ITEM_SCHEMA); return { ...r, effects: effectsOut(i.effects), ...(i.drops?.length ? { drops: i.drops.map(d => ({ from: d.from === 'unit' ? name(p.units, d.id) : d.from === 'type' ? name(p.unitTypes || [], d.id) : d.from, chance: d.chance })).filter(d => d.from) } : {}) }; };
     if (JSON.stringify((p.items || []).map(itemOut)) !== JSON.stringify(defaultItems().map(itemOut))) out.items = (p.items || []).map(itemOut);
     return out;
 }
@@ -357,6 +367,7 @@ export function formatGuide() {
         '  - `range`：目标离最近的友军几格以内，0 为不限；`radius` 只对地块有效。`damage` 是固定伤害，`damagePct` 是目标最大 HP 的百分比，都无视防御。',
         `  - \`effects\` 可用：${Object.keys(ITEM_EFFECTS).join('、')}。`,
         '  - 战斗外道具只有 `xp`（给小队中开启成长的角色加经验），用完为止。战斗道具默认每场补满 `uses` 次，`refill: false` 则用完为止。',
+        `  - \`drops\` 掉落池：\`[{ "from": "all", "chance": 15 }]\`，击败敌人时按概率获得。from 可写 ${Object.entries(DROP_FROM).map(([k, v]) => `${k}（${v}）`).join('、')}，或敌方单位名、兵种名；符合多条时取最高概率。`,
         '- 单位的 `portrait` 立绘：`http(s)://` 或 `data:image/…;base64,` 图片地址，或相对于设计文件的本地图片路径（如 `images/艾琳.png`，由命令行工具内嵌进角色卡），`char`＝当前角色卡头像，`user`＝用户头像，`none`＝不显示；省略时按 `{{char}}` / `{{user}}` 别名自动使用头像。没有现成图片就省略，不要编造地址。',
         '- 单位的 `face` 头像取景：`x` / `y` 是横向 / 纵向位置（0–100，y 越小越靠上），`zoom` 是放大倍数（1–5）。棋子只显示这一块，全身立绘通常需要 `zoom` 2 左右；半身像可以省略。',
         '- 单位的 `mapReckless: false`：AI 使用 MAP 攻击时会避免误伤同伴。',

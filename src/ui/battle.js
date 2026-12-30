@@ -11,7 +11,7 @@ import { applyManualChange } from '../manual.js';
 import { playBattleEvents } from './action-process.js';
 import { exchangePreview } from '../exchange.js';
 import { inSquad, syncGrowth, awardGrowth, growthOf, growthReport, reportLine, commitGrowth } from '../growth.js';
-import { itemLeft, itemTiles, itemArea, itemAffected, itemDamage, itemSummary, itemIntoFog, useItem, spentItems, commitItems } from '../items.js';
+import { itemLeft, itemTiles, itemArea, itemAffected, itemDamage, itemSummary, itemIntoFog, useItem, battleItems, rollDrops, settleItems, commitItems } from '../items.js';
 import { campPanel } from './camp.js';
 import { recordCheckpoint, rewindBattle, checkpointTitle } from '../history.js';
 
@@ -135,6 +135,7 @@ export function startBattle(app, map) {
     b.airRule = app.data.rules.airTarget === 'antiAir';
     b.profileId = app.data.id;
     b.profileName = app.data.name;
+    b.dropSeed = Math.random().toString(36).slice(2);
     syncGrowth(b, app.data.units);
     b.pending.push({ type: 'mission', turn: 1, text: missionText(b) });
     b.pending.push({ type: 'phase', turn: 1, phase: 'player' });
@@ -190,7 +191,7 @@ function ghostTokens(b, ui, shown) {
 
 /** 战场所属资料卡里的道具 */
 function itemsOf(app, b) {
-    return (app.settings.profiles.find(p => p.id === b.profileId) || app.data).items || [];
+    return battleItems(app.settings, b, app.data);
 }
 
 /** 正在选择目标的道具 */
@@ -278,9 +279,9 @@ function undo(app) {
     app.render();
 }
 
-/** 结算这批事件带来的经验与升级，升级事件加入待发送行动；提示由返回的 notify 发出（等动画播完） */
+/** 结算这批事件带来的经验、升级与掉落，相应事件加入待发送行动；提示由返回的 notify 发出（等动画播完） */
 function settleGrowth(app, b, events) {
-    const ups = awardGrowth(b, events, app.data.units);
+    const ups = [...awardGrowth(b, events, app.data.units), ...rollDrops(b, itemsOf(app, b), { manual: events.some(e => e.type === 'manual') })];
     b.pending.push(...ups);
     return { ups, notify: () => ups.forEach(e => toast('success', formatEvent(e))) };
 }
@@ -717,7 +718,7 @@ function bagPanel(app, b) {
     return h('div.tsrpg-actions.tsrpg-bag',
         itemsOf(app, b).filter(i => i.when === 'battle').map(i => {
             const left = itemLeft(i, b), usable = left > 0 && itemTiles(b, i).length > 0;
-            return button(`${i.icon} ${i.name} ${left}/${i.uses}`, () => { ui.itemId = i === cur ? null : i.id; app.render(); },
+            return button(`${i.icon} ${i.name} ×${left}`, () => { ui.itemId = i === cur ? null : i.id; app.render(); },
                 { cls: i === cur ? 'active' : '', disabled: !usable, title: `${i.desc}\n${itemSummary(i)}${left && !usable ? '\n现在没有可用的目标' : ''}` });
         }),
         button('收起', () => { ui.bag = false; ui.itemId = null; app.render(); }, { icon: 'fa-xmark' }),
@@ -749,6 +750,7 @@ function syncBindings(app, b) {
     // 成长开关与等级：本场还没有获得经验的单位随资料卡更新
     if (syncGrowth(b, app.data.units)) changed = true;
     if (!b.unitTypes) { b.unitTypes = E.battleUnitTypes(app.data.unitTypes); changed = true; }
+    if (!b.dropSeed) { b.dropSeed = Math.random().toString(36).slice(2); changed = true; }
     if (!b.fog) { b.fog = { enabled: false, ai: true }; changed = true; }
     // 对空规则属于资料卡的战斗规则，修改后对进行中的战斗立即生效
     const airRule = app.data.rules.airTarget === 'antiAir';
@@ -1192,12 +1194,18 @@ function manualPanel(app, b) {
                 button('满血 / 重置行动技能', () => manualChange(app, b, { type: 'restore', uid: u.uid }), { icon: 'fa-heart' }),
                 button('撤除所选单位', () => manualChange(app, b, { type: 'remove', uid: u.uid }), { cls: 'danger' })),
         ] : null,
+        itemsOf(app, b).length ? h('div.tsrpg-row',
+            select(itemsOf(app, b).map(i => [i.id, `${i.icon} ${i.name} ×${itemLeft(i, b)}`]), ui.cheatItem ||= itemsOf(app, b)[0].id, v => { ui.cheatItem = v; }),
+            button('添加道具', () => {
+                const list = itemsOf(app, b), item = list.find(i => i.id === ui.cheatItem) || list[0];
+                item.extra += 1; app.save(); app.render();
+            }, { icon: 'fa-plus', title: '直接加入资料卡的道具库存，不随撤销恢复' })) : null,
         button('击败场上全部敌人', () => manualChange(app, b, { type: 'defeatEnemies' }), { cls: 'danger' }),
         h('div.tsrpg-row',
             checkbox('战争迷雾', !!b.fog?.enabled, enabled => manualChange(app, b, { type: 'fog', enabled, ai: b.fog?.ai !== false })),
             b.fog?.enabled ? checkbox('敌方 AI 受迷雾限制', b.fog.ai !== false, ai => manualChange(app, b, { type: 'fog', enabled: true, ai })) : null),
         b.fog?.enabled ? h('small.tsrpg-muted', '手动修改期间显示全部单位（含迷雾中的敌人）；退出后恢复迷雾。') : null,
-        h('small.tsrpg-muted', '可撤销；资料卡不受影响。修改会保存在战斗中，并在下一次发送行动时附带说明。'),
+        h('small.tsrpg-muted', '可撤销；除添加道具会直接计入库存外，资料卡不受影响。修改会保存在战斗中，并在下一次发送行动时附带说明。'),
     );
 }
 
@@ -1307,7 +1315,8 @@ function endBattle(app) {
     const report = growthReport(battle, app.data.units);
     let keepGrowth = report.length > 0 && !!battle.result;
     const keepBox = report.length ? h('input', { type: 'checkbox', checked: keepGrowth, onchange: e => { keepGrowth = e.target.checked; } }) : null;
-    const items = itemsOf(app, battle), spent = spentItems(items, battle);
+    const items = itemsOf(app, battle), settled = settleItems(items, battle);
+    const itemLine = (label, key) => settled.some(r => r[key]) ? h('p.tsrpg-muted', `${label}：${settled.filter(r => r[key]).map(r => `${r.item.name}×${r[key]}`).join('、')}`) : null;
     const cancel = button('继续战斗', dismiss, { cls: 'primary' });
     const confirmEnd = button('确认结束战斗', () => {
         dismiss();
@@ -1339,7 +1348,7 @@ function endBattle(app) {
         keepBox ? h('div.tsrpg-growth-settle',
             h('label.tsrpg-check', keepBox, h('span', '把本场获得的经验与升级写入资料卡')),
             h('ul.tsrpg-growth-lines', report.map(r => h('li', reportLine(r))))) : null,
-        spent.length ? h('p.tsrpg-muted', `扣除本场用掉的道具：${spent.map(s => `${s.item.name}×${s.used}`).join('、')}`) : null,
+        itemLine('扣除用掉的道具', 'used'), itemLine('带走敌人掉落的道具', 'kept'), itemLine('没有取得胜利，不会带走掉落的道具', 'lost'),
         h('div.tsrpg-row.tsrpg-end-battle-buttons', cancel, confirmEnd)));
     app.endBattleDialog = overlay;
     app.panel.append(overlay);

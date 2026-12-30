@@ -9,11 +9,11 @@ export function embeddedProfile(ext) {
     return p && typeof p === 'object' && Array.isArray(p.units) && Array.isArray(p.maps) ? p : null;
 }
 
-/** 两张资料卡的内容是否相同（忽略 id、时间、道具剩余次数，以及同一张图片的不同存放方式） */
+/** 两张资料卡的内容是否相同（忽略 id、时间、道具数量，以及同一张图片的不同存放方式） */
 export function sameContent(a, b) {
     const pick = p => JSON.stringify([p.name, p.desc, ...PROFILE_KEYS.map(k => k === 'units'
         ? (p.units || []).map(({ portrait, face, ...u }) => [u, comparablePortrait(portrait), face || null])
-        : k === 'items' ? (p.items || []).map(({ left, ...i }) => i) : p[k])]);
+        : k === 'items' ? (p.items || []).map(({ left, extra, ...i }) => i) : p[k])]);
     return pick(a) === pick(b);
 }
 

@@ -186,6 +186,8 @@ function formatEventBody(e) {
             });
             return `我方使用道具【${e.item.name}】${e.item.desc ? `（${e.item.desc}）` : ''}${e.item.target === 'tile' ? `，目标 ${pos(e.at)}` : ''}：${parts.join('；') || '范围内没有目标'}。`;
         }
+        case 'drop':
+            return `${who(e.from)} 掉落了${e.items.map(i => `【${i.name}】`).join('')}，归我方所有。`;
         case 'dot':
             return e.effect === 'poison'
                 ? `${who(e.actor)} 受到毒素侵蚀，损失 ${e.hpBefore - e.hpAfter + (e.absorbed || 0)} 点生命（${hpChange(e)}）。`
