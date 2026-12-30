@@ -80,10 +80,10 @@
 .tsrpg-panel.compact .tsrpg-tabs { display: none; }
 .tsrpg-panel.compact .tsrpg-title { flex: 1; }
 .tsrpg-panel.compact .tsrpg-header { flex-wrap: nowrap; touch-action: none; }
-.tsrpg-panel.compact .tsrpg-body { flex: 0 1 auto; min-height: 0; padding: 10px; }
+.tsrpg-panel.compact .tsrpg-body { flex: 0 1 auto; min-height: min(var(--tsrpg-need, 0px), calc(100dvh - 145px)); padding: 10px; }
 .tsrpg-panel.compact .tsrpg-board-wrap { max-width: 100%; margin: 0 auto; }
 .tsrpg-panel.compact .tsrpg-actions { margin: 8px 0; }
-.tsrpg-panel.compact.tsrpg-reaction-open { min-height: min(600px, calc(100dvh - 90px)); }
+.tsrpg-panel.compact.tsrpg-reaction-open { min-height: min(500px, calc(100dvh - 90px)); }
 .tsrpg-panel.compact .tsrpg-topbar { margin-bottom: 8px; }
 
 /* ================================================================ 标题栏与标签页 */
@@ -103,6 +103,12 @@
 .tsrpg-tabs { display: flex; gap: 2px; flex: 1; flex-wrap: wrap; }
 .tsrpg-tab {
     position: relative;
+    flex: none;
+    margin: 0;
+    border: 0;
+    background: none;
+    font-family: inherit;
+    line-height: inherit;
     padding: 5px 10px;
     border-radius: 8px;
     cursor: pointer;
@@ -115,6 +121,7 @@
 }
 .tsrpg-tab:hover { color: var(--tsrpg-fg); background: var(--tsrpg-hover); }
 .tsrpg-tab.active { color: var(--tsrpg-fg); background: var(--tsrpg-accent-soft); font-weight: 600; }
+.tsrpg-tab:focus-visible { outline: 2px solid var(--tsrpg-accent); outline-offset: -2px; }
 .tsrpg-tab.active i { color: var(--tsrpg-accent); }
 .tsrpg-panel .tsrpg-icon-btn { width: 32px !important; height: 30px; padding: 0 !important; }
 .tsrpg-panel .tsrpg-sync-btn { position: relative; overflow: visible; }
@@ -465,14 +472,68 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 .tsrpg-result.victory { background: #2e7d32; color: #fff; }
 .tsrpg-result.defeat { background: #c62828; color: #fff; }
 
-.tsrpg-battle { display: flex; gap: 14px; align-items: flex-start; }
-.tsrpg-battle > .tsrpg-board-wrap { flex: 1 1 auto; max-height: calc(100% - 10px); display: flex; justify-content: center; }
-.tsrpg-side { flex: 0 0 310px; min-width: 0; display: flex; flex-direction: column; gap: 8px; position: sticky; top: 0; max-height: var(--side-max); box-sizing: border-box; overflow-y: auto; scrollbar-width: thin; }
+.tsrpg-battle { display: flex; flex-direction: column; gap: 14px; }
+.tsrpg-battle > .tsrpg-board-wrap { align-self: center; }
+.tsrpg-side { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+/* 宽窗口：标题栏下面只有地图，其余内容浮在上面 */
+.tsrpg-panel.in-battle .tsrpg-header { flex-wrap: nowrap; container-type: inline-size; }
+.tsrpg-panel.in-battle .tsrpg-title span, .tsrpg-panel.in-battle .tsrpg-tab span { display: none; }
+.tsrpg-panel.in-battle .tsrpg-tabs { flex: 0 1 auto; min-width: 40px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.tsrpg-panel.in-battle .tsrpg-tab { padding: 6px 8px; }
+.tsrpg-hud { display: none; }
+.tsrpg-panel.in-battle .tsrpg-hud { flex: 1 0 auto; max-width: calc(100% - 170px); min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.tsrpg-hud .tsrpg-topbar-info { flex: 1 1 auto; min-width: 0; justify-content: flex-end; flex-wrap: nowrap; white-space: nowrap; font-size: 13px; }
+.tsrpg-panel .tsrpg-hud .tsrpg-btn { margin-top: 0; margin-bottom: 0; min-height: 30px; }
+.tsrpg-panel .tsrpg-btn-group > .tsrpg-btn.icon > span { display: none; }
+@container (min-width: 1040px) { .tsrpg-panel .tsrpg-hud .tools > .tsrpg-btn > span { display: inline; } }
+.tsrpg-panel .tsrpg-btn.notice { color: var(--tsrpg-accent); border-color: var(--tsrpg-accent); }
+.tsrpg-topbar-info .tsrpg-process-status { min-width: 0; margin: 0; padding: 2px 8px; font-size: 12.5px; }
+.tsrpg-topbar-info .tsrpg-process-status > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tsrpg-topbar-info .tsrpg-process-status > .tsrpg-btn { flex: none; }
+.tsrpg-panel.in-battle .tsrpg-body { padding: 0; overflow: hidden; }
+.tsrpg-panel.in-battle .tsrpg-engage-layer { --px: 0px; --py: 0px; }
+.tsrpg-map { position: relative; height: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.tsrpg-map > .tsrpg-board-wrap { max-height: 100%; box-sizing: border-box; }
+.tsrpg-map-float { position: absolute; z-index: 6; top: 8px; width: 330px; max-width: calc(50% - 12px); max-height: calc(100% - 16px); overflow-y: auto; border-radius: var(--tsrpg-radius); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); background: var(--tsrpg-bg); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.tsrpg-map-float:empty { display: none; }
+.tsrpg-map-float:has(> .more:only-child) { width: 180px; }
+.tsrpg-map-float.left { left: 8px; }
+.tsrpg-map-float.right { right: 8px; }
+.tsrpg-map-float > *, .tsrpg-drawer-box > * { margin: 0; }
+.tsrpg-drawer-box { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
+.tsrpg-drawer-box textarea { margin: 0; resize: vertical; }
+.tsrpg-drawer-box .tsrpg-roster { flex-wrap: wrap; margin: 0; }
+.tsrpg-drawer-box.more { gap: 4px; padding: 6px; }
+.tsrpg-panel .tsrpg-drawer-box.more > .tsrpg-btn { justify-content: flex-start; margin: 0; min-height: 34px; }
+/* 贴着地图上下边缘的提示：空白处不拦截点击 */
+.tsrpg-map-bar { position: absolute; z-index: 5; left: 8px; right: 8px; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
+.tsrpg-map-bar.top { top: 8px; }
+.tsrpg-map-bar.bottom { bottom: 8px; }
+.tsrpg-map-bar > * { max-width: min(100%, 760px); box-sizing: border-box; margin: 0; padding: 6px 10px; border: 1px solid var(--tsrpg-line); border-radius: var(--tsrpg-radius-sm); background: var(--tsrpg-bg); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); }
+.tsrpg-panel .tsrpg-map-bar > .tsrpg-preview { background: var(--tsrpg-bg); border-color: color-mix(in srgb, var(--tsrpg-accent) 55%, transparent); }
+.tsrpg-map-bar > .tsrpg-preview:empty, .tsrpg-map-bar > [hidden], .tsrpg-map-bar > .tsrpg-terrain-line:has(> :empty) { display: none; }
+.tsrpg-map-bar .tsrpg-btn { pointer-events: auto; }
+.tsrpg-map-bar > .tsrpg-command { flex-flow: row wrap; align-items: center; gap: 6px 10px; }
+.tsrpg-map-bar > .tsrpg-actions > .tsrpg-muted { width: auto; }
+.tsrpg-map-bar .tsrpg-act-groups { flex-flow: row wrap; align-items: center; }
+.tsrpg-map-bar .tsrpg-act-title { margin: 0; }
+.tsrpg-map-bar .tsrpg-act-grid { display: flex; flex-wrap: wrap; }
+.tsrpg-panel .tsrpg-map-bar .tsrpg-btn.tsrpg-act { width: 190px !important; }
+.tsrpg-map-bar .tsrpg-act-detail { padding: 2px 8px; }
+.tsrpg-map-bar > .tsrpg-unit-slot { width: 330px; }
+/* 小窗和手机：展开的内容接在按钮下面 */
+.tsrpg-drawer { margin-bottom: 8px; border: 1px solid var(--tsrpg-line); border-radius: var(--tsrpg-radius); background: var(--tsrpg-surface); }
+.tsrpg-drawer > .more { flex-flow: row wrap; }
+.tsrpg-ask { width: min(460px, 100%); }
+.tsrpg-ask-body { margin: 8px 0; }
+.tsrpg-ask-body summary { cursor: pointer; color: var(--tsrpg-muted); }
+.tsrpg-ask-body .tsrpg-events { max-height: 180px; overflow-y: auto; }
+.tsrpg-side > .tsrpg-hoverinfo:empty { display: none; }
+.tsrpg-mission.slim { padding: 0; margin: 0 0 8px; border: 0; background: none; font-size: 13px; }
+.tsrpg-mission.slim .tsrpg-muted { display: inline; margin-left: 10px; }
 .tsrpg-side > * { flex: none; }
 /* 目标很多时，按钮始终露在面板底部 */
-.tsrpg-side .tsrpg-engagement-buttons { position: sticky; bottom: 0; z-index: 2; padding: 6px 0; background: var(--tsrpg-bg); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
 /* 上面的对峙横幅已经写了名字 */
-.tsrpg-side .tsrpg-versus ~ .tsrpg-exchange-card .tsrpg-fc-name > b { display: none; }
 .tsrpg-side > * { margin: 0; }
 .tsrpg-side textarea { margin: 0; resize: vertical; }
 .tsrpg-side-card { padding: 10px 12px; }
@@ -547,14 +608,58 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 .tsrpg-act-tag.block { background: none; padding: 0; color: var(--tsrpg-warn-color); }
 .tsrpg-board-stage { position: relative; width: max-content; margin: 0 auto; }
 .tsrpg-act-menu { position: absolute; display: flex; z-index: 4; width: 200px; box-sizing: border-box; padding: 6px; gap: 5px; overflow-y: auto; scrollbar-width: thin; border: 1px solid color-mix(in srgb, var(--tsrpg-accent) 55%, transparent); border-radius: var(--tsrpg-radius-sm); background: var(--tsrpg-bg); -webkit-backdrop-filter: blur(10px) brightness(0.8); backdrop-filter: blur(10px) brightness(0.8); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55); }
-.tsrpg-panel .tsrpg-act-menu .tsrpg-act-groups { max-height: none; overflow: visible; flex: none; }
-.tsrpg-act-menu .tsrpg-act-grid { grid-template-columns: 1fr; gap: 3px; }
-.tsrpg-panel .tsrpg-act-menu .tsrpg-btn.tsrpg-act { min-height: 38px; margin: 0; flex: none; align-self: stretch; width: 100%; max-width: none; box-sizing: border-box; }
-/* 菜单里图标已经区分伤害与辅助，组名只留一条分隔线 */
-.tsrpg-act-menu .tsrpg-act-title:not(.noted) { height: 1px; margin: 1px 0; font-size: 0; overflow: hidden; background: var(--tsrpg-line); }
-.tsrpg-panel .tsrpg-act-menu > .tsrpg-btn.tsrpg-act { width: 100% !important; }
+.tsrpg-act-menu .tsrpg-act-grid { grid-template-columns: 1fr; gap: 3px; flex: none; }
+/* 菜单里每个行动只占一行：名称　说明　标签 */
+.tsrpg-panel .tsrpg-act-menu .tsrpg-btn.tsrpg-act { min-height: 30px; margin: 0; padding: 2px 8px !important; gap: 6px; flex: none; align-self: stretch; width: 100%; max-width: none; box-sizing: border-box; }
+.tsrpg-act-menu .tsrpg-act-text { flex-direction: row; align-items: center; gap: 6px; }
+.tsrpg-act-menu .tsrpg-act-note { order: -1; flex: 0 1 auto; }
+.tsrpg-act-menu .tsrpg-act-head { display: contents; }
+.tsrpg-act-menu .tsrpg-act-head > b { order: -2; flex: 1 0 auto; max-width: 70%; }
 .tsrpg-menu-foot { display: flex; gap: 4px; flex: none; margin-top: 2px; }
-.tsrpg-panel .tsrpg-btn.tsrpg-menu-item { flex: 1; min-width: 0; margin: 0; padding: 4px 6px !important; gap: 5px; font-size: 12.5px; white-space: nowrap; }
+.tsrpg-board-stage .tsrpg-menu-foot { position: sticky; bottom: 0; }
+.tsrpg-panel .tsrpg-btn.tsrpg-menu-item { flex: 1; min-width: 0; min-height: 30px; margin: 0; padding: 4px 6px !important; gap: 5px; font-size: 12.5px; white-space: nowrap; }
+/* 小窗和窄窗口：菜单在棋盘下方，第一行是攻击 / 待机 / 撤销移动，技能两列 */
+:not(.tsrpg-board-stage) > .tsrpg-act-menu { position: static; width: auto; flex-flow: row wrap; margin: 8px 0; overflow: visible; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--tsrpg-surface); }
+.tsrpg-panel :not(.tsrpg-board-stage) > .tsrpg-act-menu > .tsrpg-btn.tsrpg-act { flex: 1 1 0; width: auto !important; min-width: 0; min-height: 34px; }
+:not(.tsrpg-board-stage) > .tsrpg-act-menu > .tsrpg-menu-foot { flex: 1.3 1 0; margin: 0; }
+:not(.tsrpg-board-stage) > .tsrpg-act-menu > .tsrpg-act-grid { order: 1; flex: 1 0 100%; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 4px; }
+.tsrpg-panel :not(.tsrpg-board-stage) > .tsrpg-act-menu .tsrpg-btn { min-height: 34px; }
+/* 角色详情：浮在棋盘空位上，不拦截对格子的点击 */
+.tsrpg-float-card { position: absolute; z-index: 3; top: 4px; right: 4px; width: 230px; box-sizing: border-box; display: flex; overflow: hidden; pointer-events: none; border-radius: var(--tsrpg-radius-sm); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); }
+.tsrpg-float-card[hidden], .tsrpg-unit-slot[hidden] { display: none; }
+.tsrpg-card.glance { flex: 1; flex-direction: row; align-items: center; min-width: 0; box-sizing: border-box; margin: 0; padding: 6px 8px 6px 11px; gap: 8px; border-radius: inherit; background: var(--tsrpg-bg); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); font-size: 12px; }
+.tsrpg-card.glance > .tsrpg-portrait { width: 58px; height: 72px; flex: none; }
+.tsrpg-card.glance > .tsrpg-token { position: relative; inset: auto; width: 38px; height: 38px; flex: none; --cell: 44px; }
+.tsrpg-card.glance > .tsrpg-token > :not(.tsrpg-token-icon):not(.tsrpg-face) { display: none; }
+.tsrpg-card.glance .tsrpg-card-body { gap: 3px; overflow: hidden; }
+.tsrpg-card.glance .tsrpg-card-title { padding-right: 22px; flex-wrap: nowrap; }
+.tsrpg-card.glance .tsrpg-card-title > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; line-height: 1.3; }
+.tsrpg-card.glance small { font-size: 10.5px; line-height: 1.25; }
+.tsrpg-card.glance .tsrpg-hp { height: 14px; flex: none; }
+.tsrpg-card.glance .tsrpg-hp > span { font-size: 10.5px; line-height: 14px; }
+.tsrpg-card.glance .tsrpg-chip { font-size: 10.5px; padding: 0 5px; }
+.tsrpg-glance-stats { display: flex; justify-content: space-between; gap: 6px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tsrpg-glance-stats small { font-weight: 400; color: var(--tsrpg-muted); }
+.tsrpg-panel .tsrpg-btn.tsrpg-card-more { position: absolute; top: 2px; right: 2px; width: 26px !important; min-height: 26px; height: 26px; padding: 0 !important; border-color: transparent; background: none; pointer-events: auto; }
+.tsrpg-unit-slot { position: relative; }
+/* 小棋盘再收一档；空位不够时只留名字和 HP */
+.tsrpg-float-card.small { width: 150px; }
+.tsrpg-float-card.small .tsrpg-token, .tsrpg-float-card.small .tsrpg-portrait { display: none; }
+.tsrpg-float-card.small .tsrpg-glance-stats > :nth-child(n+3) { display: none; }
+.tsrpg-float-card.small .tsrpg-glance-stats { justify-content: flex-start; gap: 12px; }
+.tsrpg-float-card.slim { width: 150px; }
+.tsrpg-float-card.slim .tsrpg-card-body > :not(.tsrpg-card-title, .tsrpg-hp), .tsrpg-float-card.slim .tsrpg-portrait, .tsrpg-float-card.slim .tsrpg-token { display: none; }
+/* 地形小框：和详情卡分在两个角落 */
+.tsrpg-terrain-box { position: absolute; z-index: 3; top: 8px; left: 8px; max-width: 210px; box-sizing: border-box; padding: 5px 10px; border-radius: var(--tsrpg-radius-sm); background: var(--tsrpg-bg); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); font-size: 12px; line-height: 1.4; pointer-events: none; }
+.tsrpg-terrain-box:has(> .tsrpg-hoverinfo:empty) { display: none; }
+.tsrpg-terrain-box .tsrpg-hoverinfo { gap: 0; }
+.tsrpg-terrain-name > small { color: var(--tsrpg-muted); }
+/* 完整资料：左边属性，右边技能、特质和状态的说明 */
+.tsrpg-unit-sheet { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 14px; align-items: start; }
+.tsrpg-unit-sheet > * { min-width: 0; margin: 0 !important; }
+.tsrpg-unit-notes { margin: 10px 0; font-size: 13px; }
+.tsrpg-unit-notes dt { font-weight: 600; }
+.tsrpg-unit-notes dd { margin: 2px 0 8px; color: var(--tsrpg-muted); white-space: pre-line; }
 .tsrpg-stay { position: absolute; z-index: 3; left: 50%; bottom: -3px; transform: translateX(-50%); padding: 0 5px; border-radius: 7px; font-size: 10px; line-height: 14px; white-space: nowrap; color: #fff; background: rgba(0, 0, 0, 0.75); pointer-events: none; }
 .tsrpg-act-detail { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--tsrpg-radius-sm); background: var(--tsrpg-accent-soft); font-size: 12.5px; }
 .tsrpg-act-detail > div { flex: 1; min-width: 0; }
@@ -575,15 +680,56 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 
 /* 交战确认 / 受击选择 */
 .tsrpg-engagement { border-color: color-mix(in srgb, var(--tsrpg-accent) 55%, transparent); display: flex; flex-direction: column; gap: 8px; }
+/* 交战确认：浮在可见区域正中，盖住棋盘 */
+.tsrpg-engage-layer { --px: 14px; --py: 12px; position: sticky; top: 0; height: 0; z-index: 8; }
+.tsrpg-panel.narrow .tsrpg-engage-layer, .tsrpg-panel.compact .tsrpg-engage-layer { --px: 10px; --py: 10px; }
+.tsrpg-engage-shade { position: absolute; top: calc(-1 * var(--py)); left: calc(-1 * var(--px)); right: calc(-1 * var(--px)); box-sizing: border-box; padding: 10px; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.35); animation: tsrpg-fade 0.15s ease-out; }
+.tsrpg-engage-shade > .tsrpg-engagement { width: min(600px, 100%); max-height: 100%; box-sizing: border-box; margin: 0; overflow-y: auto; background: var(--tsrpg-bg); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55); animation: tsrpg-pop 0.18s ease-out; }
+.tsrpg-engagement > .tsrpg-engagement-buttons { position: sticky; bottom: 0; margin: 0; padding-top: 4px; justify-content: center; }
+/* 左右对阵：立绘、血条、攻击方式 / 应对方式，中间是「战斗表现」 */
+.tsrpg-duel { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px 10px; align-items: start; }
+.tsrpg-duel > .tsrpg-versus-half { height: 132px; margin: 0; border-radius: 8px; }
+.tsrpg-duel > .tsrpg-versus-half::after { content: ''; position: absolute; inset: 50% 0 0; background: linear-gradient(transparent, rgba(0, 0, 0, 0.6)); }
+.tsrpg-duel > .tsrpg-versus-half > b { z-index: 1; left: 10px; right: 26px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tsrpg-duel > .tsrpg-versus-half.right > b { left: 26px; right: 10px; text-align: right; }
+.tsrpg-duel-crowd { position: absolute; inset: 0 8px 22px 22px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; }
+.tsrpg-duel-crowd > .tsrpg-token, .tsrpg-fc-row > .tsrpg-token { position: relative; inset: auto; }
+.tsrpg-duel-crowd > .tsrpg-token { width: 30px; height: 30px; --cell: 36px; }
+.tsrpg-duel-mid { align-self: stretch; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
+.tsrpg-duel-mid > small { font-weight: 600; white-space: nowrap; }
+.tsrpg-duel-mid > .tsrpg-fc-vs { align-self: center; font-size: 22px; }
+.tsrpg-panel .tsrpg-btn.tsrpg-switch { display: inline-flex; gap: 0; margin: 0; padding: 2px !important; min-height: 28px; border-radius: 8px; }
+.tsrpg-switch > span { padding: 3px 7px; border-radius: 6px; font-size: 12px; font-weight: 700; color: var(--tsrpg-muted); }
+.tsrpg-switch > span.on { background: var(--tsrpg-surface-2); color: var(--tsrpg-fg); }
+.tsrpg-switch[aria-checked="true"] > span.on { background: var(--tsrpg-accent); color: #fff; }
+.tsrpg-duel-side { grid-column: 1; display: flex; flex-direction: column; gap: 5px; min-width: 0; font-size: 13px; }
+.tsrpg-duel-side.right { grid-column: 3; }
+.tsrpg-duel-side.right > :is(.tsrpg-duel-hp, .tsrpg-duel-strike) { justify-content: flex-end; }
+.tsrpg-duel-side.right > .tsrpg-duel-title { text-align: right; }
+.tsrpg-duel-hp, .tsrpg-duel-strike { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 18px; }
+.tsrpg-duel-strike { font-variant-numeric: tabular-nums; }
+.tsrpg-duel-strike > * { white-space: nowrap; }
+.tsrpg-duel-strike > b { color: var(--tsrpg-accent); }
+.tsrpg-duel-title { color: var(--tsrpg-muted); }
+.tsrpg-ways { display: flex; flex-direction: column; gap: 4px; max-height: 156px; overflow-y: auto; scrollbar-width: thin; }
+.tsrpg-way { box-sizing: border-box; display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 4px 9px; border: 1px solid var(--tsrpg-line); border-radius: var(--tsrpg-radius-sm); background: var(--tsrpg-surface); text-align: left; }
+.tsrpg-way > i { flex: none; width: 1.1em; text-align: center; color: var(--tsrpg-accent); }
+.tsrpg-way-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.tsrpg-way > small { flex: 0 1 auto; min-width: 0; color: var(--tsrpg-muted); line-height: 1.25; }
+.tsrpg-panel .tsrpg-btn.tsrpg-way { flex: none; justify-content: flex-start; width: 100%; max-width: none; margin: 0; padding: 4px 9px !important; }
+.tsrpg-panel .tsrpg-btn.tsrpg-way.active { border-color: var(--tsrpg-accent); background: var(--tsrpg-accent-soft); }
+.tsrpg-panel:is(.narrow, .compact) .tsrpg-duel { gap: 6px; }
+.tsrpg-panel:is(.narrow, .compact) .tsrpg-duel > .tsrpg-versus-half { height: 96px; }
+.tsrpg-overlay > .tsrpg-engagement { width: min(600px, 100%); box-sizing: border-box; padding: 12px; }
+.tsrpg-overlay > .tsrpg-dialog.tsrpg-engagement > .tsrpg-engagement-buttons { justify-content: center; }
+.tsrpg-panel .tsrpg-way:disabled { opacity: 0.5; }
+.tsrpg-panel:is(.narrow, .compact) .tsrpg-duel-side.right .tsrpg-way { flex-wrap: wrap; row-gap: 0; }
+.tsrpg-panel:is(.narrow, .compact) div.tsrpg-way { flex-wrap: wrap; row-gap: 0; }
+/* 栏位窄：长技能名换行，不截断 */
+.tsrpg-panel:is(.narrow, .compact) button.tsrpg-way > i { display: none; }
+.tsrpg-panel:is(.narrow, .compact) .tsrpg-way-name { white-space: normal; line-height: 1.25; }
 .tsrpg-exchange-card { padding: 8px 10px; border: 1px solid var(--tsrpg-line); border-radius: var(--tsrpg-radius-sm); background: color-mix(in srgb, var(--tsrpg-fg) 3%, transparent); margin: 4px 0; font-size: 13px; }
-.tsrpg-forecast { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 10px; align-items: start; }
 .tsrpg-fc-vs { align-self: center; font-size: 18px; color: var(--tsrpg-accent); }
-.tsrpg-fc-side { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.tsrpg-fc-side > small { color: var(--tsrpg-muted); line-height: 1.3; }
-.tsrpg-fc-side.right { text-align: right; }
-.tsrpg-fc-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.tsrpg-fc-side.right .tsrpg-fc-name { flex-direction: row-reverse; }
-.tsrpg-fc-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tsrpg-fbar { position: relative; height: 18px; min-width: 80px; background: rgba(0, 0, 0, 0.6); border-radius: 6px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.7); overflow: hidden; }
 .tsrpg-fbar-keep { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(180deg, #81c784, #388e3c); }
 .tsrpg-fbar.side-enemy .tsrpg-fbar-keep { background: linear-gradient(180deg, #ef7d7a, #c62828); }
@@ -591,23 +737,16 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 .tsrpg-fbar-loss, .tsrpg-fbar-gain { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center; }
 .tsrpg-fbar-loss { background: repeating-linear-gradient(135deg, #ffeb3b 0 5px, #ff9800 5px 10px); animation: tsrpg-blink 0.7s ease-in-out infinite alternate; }
 .tsrpg-fbar-gain { background: repeating-linear-gradient(135deg, #b9f6ca 0 5px, #69f0ae 5px 10px); animation: tsrpg-blink 0.7s ease-in-out infinite alternate; }
-.tsrpg-fbar-loss > span, .tsrpg-fbar-gain > span { font-size: 12px; font-weight: 900; color: #fff; text-shadow: 0 0 3px #000, 0 0 2px #000; white-space: nowrap; }
+.tsrpg-fbar-num { position: absolute; top: 0; bottom: 0; padding: 0 5px; box-sizing: border-box; line-height: 18px; font-size: 12px; font-weight: 900; color: #fff; text-shadow: 0 0 3px #000, 0 0 2px #000; white-space: nowrap; }
 .tsrpg-fbar-text { position: absolute; inset: 0; font-size: 11px; line-height: 18px; text-align: center; color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000; white-space: nowrap; }
 .tsrpg-fbar.ko { box-shadow: inset 0 0 0 1px #ff1744, 0 0 6px rgba(255, 23, 68, 0.6); }
 .tsrpg-fbar.ko .tsrpg-fbar-loss { background: repeating-linear-gradient(135deg, #ff5252 0 5px, #b71c1c 5px 10px); }
-.tsrpg-fc-hp { margin-left: auto; color: var(--tsrpg-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.tsrpg-fc-side.right .tsrpg-fc-hp { margin-left: 0; margin-right: auto; }
+.tsrpg-fc-hp { color: var(--tsrpg-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tsrpg-fc-tough { white-space: nowrap; opacity: 0.85; }
-.tsrpg-fc-tag { font-size: 12px; color: var(--tsrpg-muted); }
 .tsrpg-multi-forecast { display: flex; flex-direction: column; gap: 6px; }
 .tsrpg-fc-row { display: grid; grid-template-columns: auto minmax(3em, auto) minmax(80px, 1fr); gap: 2px 6px; align-items: center; }
 .tsrpg-fc-row > small { grid-column: 2 / -1; color: var(--tsrpg-muted); }
 .tsrpg-edge { margin-top: 6px; font-size: 12.5px; color: #e8912d; }
-.tsrpg-option { border: 1px solid var(--tsrpg-border); border-radius: var(--tsrpg-radius); background: var(--tsrpg-surface); padding: 8px 10px; margin: 8px 0; }
-.tsrpg-option .tsrpg-exchange-card { border: none; background: none; padding: 0; margin: 6px 0 0; }
-.tsrpg-option-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
-.tsrpg-option-buttons { display: flex; gap: 4px; flex-wrap: wrap; }
-.tsrpg-option-foot { justify-content: flex-end; margin-top: 4px; }
 
 /* ================================================================ 立绘与头像 */
 .tsrpg-portrait, .tsrpg-face { position: relative; overflow: hidden; flex: none; }
@@ -643,16 +782,11 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 .tsrpg-card.mini.mission::before { background: var(--tsrpg-accent); }
 .tsrpg-chip.skill.off { opacity: 0.5; }
 .tsrpg-terrain-line { min-height: 18px; margin-top: 4px; font-size: 12px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tsrpg-item-line { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
-.tsrpg-item-line .tsrpg-terrain-line { flex: 1; min-width: 0; margin-top: 0; }
-.tsrpg-item-line > .tsrpg-btn { flex: none; }
 .tsrpg-camp { margin: 6px 0; }
 .tsrpg-item-icon { flex: none; width: 1.5em; text-align: center; }
 .tsrpg-terrain-line * { display: inline; margin: 0; padding: 0; border: none; background: none; }
-.tsrpg-send-row > input.text_pole { flex: 1 1 140px; width: auto; min-width: 0; margin: 0; }
 
 /* 对峙横幅 */
-.tsrpg-versus { display: flex; height: 92px; margin: 6px 0; border-radius: 8px; overflow: hidden; background: var(--tsrpg-surface-2); }
 .tsrpg-versus-half { position: relative; flex: 1; overflow: hidden; background: linear-gradient(120deg, #1d4796, #2f6fd6); }
 .tsrpg-versus-half.side-enemy { background: linear-gradient(240deg, #7c1616, #c62828); }
 .tsrpg-versus-half.side-ally { background: linear-gradient(120deg, #1c6330, #2e9d4a); }
@@ -662,10 +796,7 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 .tsrpg-versus-half > b { position: absolute; bottom: 4px; left: 10px; color: #fff; text-shadow: 0 0 3px #000, 0 1px 3px #000; }
 .tsrpg-versus-half.right > b { left: auto; right: 10px; }
 .tsrpg-versus-letter { position: absolute; inset: 0; display: grid; place-items: center; font-size: 42px; font-weight: 700; color: rgba(255, 255, 255, 0.35); }
-.tsrpg-panel.compact .tsrpg-engagement .tsrpg-versus { height: 68px; }
-.tsrpg-panel.compact .tsrpg-engagement > .tsrpg-versus ~ small, .tsrpg-panel.compact .tsrpg-engagement > b:has(+ .tsrpg-versus) { display: none; }
 /* 小窗较矮时，确认按钮始终可见 */
-.tsrpg-panel.compact .tsrpg-engagement-buttons { position: sticky; bottom: -10px; z-index: 6; margin-bottom: 0; padding: 6px 0; background: color-mix(in srgb, var(--tsrpg-bg) 90%, #000); border-radius: 8px; }
 
 /* AI 设计：体验偏好与试玩评估 */
 .tsrpg-chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -699,9 +830,6 @@ button.tsrpg-chip:focus-visible { outline: 2px solid var(--tsrpg-accent); outlin
 
 /* 手动修改、回溯、战斗管理 */
 .tsrpg-manual-panel { display: flex; flex-direction: column; gap: 6px; border-color: color-mix(in srgb, var(--tsrpg-accent) 55%, transparent); }
-.tsrpg-battle-management { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--tsrpg-line); }
-.tsrpg-battle-management > summary { cursor: pointer; color: var(--tsrpg-muted); font-size: 12.5px; }
-.tsrpg-battle-management > .tsrpg-btn { margin-top: 8px !important; margin-right: 6px !important; }
 .tsrpg-end-battle-buttons { justify-content: space-between; gap: 16px; }
 .tsrpg-checkpoints { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
 .tsrpg-checkpoint { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--tsrpg-border); border-radius: var(--tsrpg-radius-sm); background: var(--tsrpg-surface); }
@@ -853,8 +981,12 @@ button.tsrpg-chip:focus-visible { outline: 2px solid var(--tsrpg-accent); outlin
 .tsrpg-fab-badge[hidden] { display: none; }
 
 /* ================================================================ 窄面板：上下排列 */
-.tsrpg-panel.narrow .tsrpg-title span, .tsrpg-panel.narrow .tsrpg-tab span { display: none; }
-.tsrpg-panel.narrow .tsrpg-tab { padding: 5px 9px; }
+/* 窄窗口的页签：一行横向滑动，只有当前页签显示文字；右端渐隐提示还有更多 */
+.tsrpg-panel.narrow .tsrpg-title span, .tsrpg-panel.narrow .tsrpg-tab:not(.active) span { display: none; }
+.tsrpg-panel.narrow .tsrpg-header { flex-wrap: nowrap; }
+.tsrpg-panel.narrow .tsrpg-tabs { min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-right: 18px; -webkit-mask-image: linear-gradient(to left, transparent, #000 18px); mask-image: linear-gradient(to left, transparent, #000 18px); }
+.tsrpg-panel.narrow .tsrpg-tabs::-webkit-scrollbar { display: none; }
+.tsrpg-panel.narrow .tsrpg-tab { padding: 6px 9px; white-space: nowrap; }
 .tsrpg-panel.narrow .tsrpg-body { padding: 10px; }
 .tsrpg-panel.narrow .tsrpg-battle, .tsrpg-panel.narrow .tsrpg-editor { flex-direction: column; }
 .tsrpg-panel.narrow .tsrpg-side, .tsrpg-panel.narrow .tsrpg-list { flex: none; width: 100%; position: static; }
@@ -867,8 +999,12 @@ button.tsrpg-chip:focus-visible { outline: 2px solid var(--tsrpg-accent); outlin
 .tsrpg-panel.narrow .tsrpg-grid6, .tsrpg-panel.narrow .tsrpg-grid7 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .tsrpg-panel.narrow .tsrpg-effect { grid-template-columns: 1fr 1fr; }
 .tsrpg-panel.narrow .tsrpg-effect-help { display: none; }
-.tsrpg-panel.narrow .tsrpg-topbar { gap: 6px; }
-.tsrpg-panel.narrow .tsrpg-topbar .tsrpg-btn:not(.primary) > span { display: none; }
+/* 小窗和窄窗口：一行里放下回合信息和全部按钮 */
+.tsrpg-panel.narrow .tsrpg-topbar, .tsrpg-panel.compact .tsrpg-topbar { flex-wrap: nowrap; gap: 6px; padding-bottom: 0; margin-bottom: 8px; border: 0; }
+.tsrpg-panel.narrow .tsrpg-topbar-info, .tsrpg-panel.compact .tsrpg-topbar-info { min-width: 0; gap: 0 8px; font-size: 13px; line-height: 1.35; }
+.tsrpg-panel.narrow .tsrpg-mission { padding: 0; margin: 0 0 8px; border: 0; background: none; font-size: 12.5px; }
+.tsrpg-panel.narrow .tsrpg-topbar .tsrpg-btn-group .tsrpg-btn > span, .tsrpg-panel.compact .tsrpg-topbar .tsrpg-btn-group .tsrpg-btn > span { display: none; }
+.tsrpg-panel.narrow .tsrpg-topbar .tsrpg-btn.primary, .tsrpg-panel.compact .tsrpg-topbar .tsrpg-btn.primary { padding: 0 14px !important; }
 
 /* 窄屏 */
 @media (max-width: 700px) {
@@ -878,8 +1014,6 @@ button.tsrpg-chip:focus-visible { outline: 2px solid var(--tsrpg-accent); outlin
     .tsrpg-side { max-height: none; overflow: visible; }
     .tsrpg-grid3, .tsrpg-grid4, .tsrpg-grid5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .tsrpg-grid6, .tsrpg-grid7 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-    .tsrpg-tab span { display: none; }
-    .tsrpg-panel .tsrpg-tab, .tsrpg-panel.narrow .tsrpg-tab { padding: 5px 6px; }
     .tsrpg-panel .tsrpg-title span { display: none; }
     .tsrpg-effect { grid-template-columns: 1fr 1fr; }
     .tsrpg-effect-help { display: none; }
@@ -890,6 +1024,6 @@ button.tsrpg-chip:focus-visible { outline: 2px solid var(--tsrpg-accent); outlin
 @media (prefers-reduced-motion: reduce) {
     .tsrpg-cell.m-acting .tsrpg-token, .tsrpg-cell.m-lunge .tsrpg-token, .tsrpg-cell.m-impact, .tsrpg-cell.m-impact .tsrpg-token,
     .tsrpg-cell.m-guard .tsrpg-token, .tsrpg-damage-number, .tsrpg-hpbar > .ghost, .tsrpg-hpbar > .trail, .tsrpg-token.preview-ko,
-    .tsrpg-fbar-loss, .tsrpg-fbar-gain, .tsrpg-overlay, .tsrpg-dialog, .tsrpg-cutin { animation: none; }
+    .tsrpg-fbar-loss, .tsrpg-fbar-gain, .tsrpg-overlay, .tsrpg-dialog, .tsrpg-engage-shade, .tsrpg-engage-shade > .tsrpg-engagement, .tsrpg-cutin { animation: none; }
     .tsrpg-cell.m-ko .tsrpg-token { animation: none; opacity: 0.3; }
 }

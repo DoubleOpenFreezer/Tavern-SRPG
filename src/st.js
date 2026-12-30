@@ -37,7 +37,11 @@ export function getSettings() {
         if (previousVersion < 7) { delete st.designer?.story?.hideTag; delete st.llm?.hideBlock; }
         // v0.43：字数一般由玩家的预设决定，旧默认「适中」改为不要求
         if (previousVersion < 8 && st.narration?.length === 'medium') st.narration.length = 'free';
-        st.version = 8;
+        // v0.49：完整窗口去掉右侧信息栏，棋盘占满窗口；旧默认上限 48 改为 96
+        if (previousVersion < 9 && Number(st.ui?.cell) === 48) st.ui.cell = 96;
+        // 回合结束时改为询问生成还是跳过；旧默认「只在关键时刻」随之更新
+        if (previousVersion < 9 && st.send?.timing === 'key') st.send.timing = 'ask';
+        st.version = 9;
         Object.defineProperty(st, '_merged', { value: true, enumerable: false });
     }
     return all[MODULE_NAME];
@@ -343,6 +347,15 @@ export function setInjection(text, opt = {}) {
 export function isGenerating() {
     const stop = document.getElementById('mes_stop');
     return !!stop && getComputedStyle(stop).display !== 'none';
+}
+
+/** 等刚发出的消息开始并写完；几秒内没有开始生成就不再等 */
+export async function waitGeneration({ start = 6000, step = 250 } = {}) {
+    if (!document.getElementById('mes_stop')) return;
+    const sleep = () => new Promise(resolve => setTimeout(resolve, step));
+    for (let waited = 0; !isGenerating() && waited < start; waited += step) await sleep();
+    // 群聊里几个角色依次发言，中间会短暂停一下
+    for (let idle = 0; idle < 1500; idle += step) { await sleep(); if (isGenerating()) idle = -step; }
 }
 
 export function readMainInput() {

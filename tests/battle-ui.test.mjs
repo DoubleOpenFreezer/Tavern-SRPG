@@ -78,6 +78,7 @@ function setup(t) {
     context.characters = [{ name: '测试角色', avatar: 'test.png' }];
     context.extensionSettings = { tavern_srpg: settings };
     settings.ui.animate = false; // 常规交互测试即时结算；回放另行验证。
+    settings.send.timing = 'key'; // 回合结束时的询问另行验证
     settings.ui.confirmDefense = false; // 交互选择另行验证，常规测试自动响应。
     const root = new TestNode('div');
     let injections = 0;
@@ -89,7 +90,15 @@ function setup(t) {
         render() { renderBattleTab(this, root); },
     };
     const click = label => {
-        const button = find(root, n => n.tag === 'button' && n.textContent === label);
+        const seek = () => find(root, n => n.tag === 'button' && n.textContent === label);
+        let button = seek();
+        // 不常用的操作收在右上角的按钮里
+        for (const drawer of ['more', 'records']) {
+            if (button) break;
+            const old = app.bs.drawer;
+            app.bs.drawer = drawer; app.render(); button = seek();
+            if (!button) { app.bs.drawer = old; app.render(); }
+        }
         assert.ok(button, `Missing button: ${label}`);
         return button.listeners.click();
     };
@@ -142,6 +151,7 @@ test('回溯回到之前回合的战场，聊天不受影响，可撤销返回',
     assert.ok(now.units.filter(u => u.side === 'player').every(u => u.hp === u.maxHp && !u.acted));
     assert.equal(context.chat.length, 4);
     assert.equal(now.history.at(-1).kind, 'rewind');
+    click('记录');
     assert.ok(root.textContent.includes('战斗回溯'));
     assert.equal(app.rewindDialog, null);
     click('撤销');
@@ -196,9 +206,7 @@ test('小窗结束战斗需要明确确认，取消保留进度，旧确认不�
     click('开始战斗');
     const battle = context.chatMetadata[META_KEY];
     const beforeSave = saves();
-    const management = find(root, n => n.classes.has('tsrpg-battle-management'));
-    assert.ok(management);
-    assert.ok(!management.open, '结束战斗入口默认折叠');
+    assert.ok(!root.textContent.includes('结束战斗'), '结束战斗入口默认收起');
     const dialogClick = label => {
         const node = find(app.panel, n => n.tag === 'button' && n.textContent === label);
         assert.ok(node);
@@ -253,7 +261,7 @@ test('战斗小窗只显示地图和操作，仍可行动、结束回合并恢�
     click('开始战斗');
     const battle = context.chatMetadata[META_KEY];
     assert.ok(!root.textContent.includes('待发送的行动'));
-    assert.ok(!find(root, n => n.tag === 'textarea'));
+    assert.ok(!find(root, n => n.tag === 'textarea') && !root.textContent.includes('战斗记录'));
     const board = find(root, n => n.classes.has('tsrpg-board'));
     assert.equal(board.children.length, battle.w * battle.h);
     const unit = battle.units.find(u => u.side === 'player');
@@ -274,6 +282,9 @@ test('战斗小窗只显示地图和操作，仍可行动、结束回合并恢�
     assert.ok(find(root, n => n.classes.has('tsrpg-board')));
     app.settings.ui.layout = 'float';
     app.render();
+    assert.ok(!find(root, n => n.classes.has('tsrpg-side')), '宽窗口没有右侧面板');
+    assert.ok(!root.textContent.includes('待发送的行动'));
+    find(root, n => n.tag === 'button' && n.textContent.startsWith('记录')).listeners.click();
     assert.ok(root.textContent.includes('待发送的行动'));
     assert.ok(find(root, n => n.tag === 'textarea'));
     assert.equal(context.chatMetadata[META_KEY], battle);
@@ -403,6 +414,11 @@ function setupExchange(t, range = 1) {
     return env;
 }
 
+/** 受击窗口：右侧的一种应对方式；可选时返回按钮 */
+const answer = (app, name) => find(app.panel, n => n.tag === 'button' && n.classes.has('tsrpg-way') && n.textContent.startsWith(name));
+const canAnswer = (app, name) => !answer(app, name).disabled;
+const reply = (app, name) => { answer(app, name).listeners.click(); find(app.panel, n => n['data-key'] === 'fight').listeners.click(); };
+
 async function waitForReaction(app) {
     for (let i = 0; i < 100 && !app.bs.cancelReaction; i++) await Promise.resolve();
     assert.ok(app.bs.cancelReaction, '敌方攻击应暂停等待玩家');
@@ -420,7 +436,8 @@ test('选择攻击对象只显示预览，取消不结算，确认战斗后才�
     // 血条预览：交战双方的 HP 变化与血条上标出的伤害，以及棋盘上闪烁的预计损失
     assert.equal(root.textContent.split('100 → 80').length - 1, 2, '双方各显示 HP 变化');
     assert.equal(root.textContent.split('−20').length - 1, 2, '双方血条上标出将损失的 HP');
-    assert.ok(root.textContent.includes('反击 命中 100%'));
+    const duel = find(root, n => n.classes.has('tsrpg-duel')).textContent;
+    assert.match(duel, /命中 100%.*攻击方式.*命中 100%.*应对方式反击/, '命中和伤害写在出手的一方');
     const ghosts = [];
     find(root, n => { if (n.classes.has('ghost')) ghosts.push(n); return false; });
     assert.equal(ghosts.length, 2, '棋盘上攻击者和目标的血条都标出预计损失');
@@ -433,27 +450,31 @@ test('选择攻击对象只显示预览，取消不结算，确认战斗后才�
     assert.equal(app.bs.engagement, null);
 });
 
-test('战斗并生成描写详细描写本次交战，先前待发送行动作为背景一并发送后清空', async t => {
+test('战斗表现 ON：单独描写本次交战，标为已描写；开战信息随这次发送', async t => {
     const { app, root, context, click } = setupExchange(t);
     const sent = [];
     const input = { value: '', dispatchEvent() {} };
     // 与酒馆一致：发送后清空输入框
     document.getElementById = id => id === 'send_textarea' ? input : id === 'send_but' ? { click: () => { sent.push(input.value); input.value = ''; } } : null;
     const b = context.chatMetadata[META_KEY];
-    const oldPending = [...b.pending];
     let board = find(root, n => n.classes.has('tsrpg-board'));
     board.listeners.mousedown({ button: 0, target: { closest: () => board.children[0] } });
     click('原地行动');
     board = find(root, n => n.classes.has('tsrpg-board'));
     board.listeners.mousedown({ button: 0, target: { closest: () => board.children[1] } });
-    await click('战斗并生成描写');
+    assert.equal(find(root, n => n.role === 'switch')['aria-checked'], 'false', '默认只结算');
+    click('ONOFF');
+    assert.equal(app.settings.ui.battleScene, true, '记住开关');
+    await click('战斗');
     assert.equal(sent.length, 1);
     const focus = sent[0].split('【描写重点】')[1].split('【')[0];
     assert.match(focus, /勇者攻击兽人.*反击/);
     assert.ok(!focus.includes('任务'), '先前的行动不要求详细描写');
     assert.match(sent[0].split('【描写重点】')[0], /任务 歼灭/, '先前的行动作为须知附上');
-    assert.deepEqual(b.pending, []);
-    assert.equal(b.log.length, oldPending.length + 1);
+    assert.ok(!b.pending.some(e => e.type === 'mission'), '开战信息不再重复发送');
+    assert.deepEqual(b.pending.filter(e => e.type !== 'phase').map(e => [e.type, e.described]), [['attack', true]], '留着，之后注明已经描写过');
+    click('记录');
+    assert.match(root.textContent, /【已描写】/);
 
     // 下次发送只包含之后的行动
     app.settings.send.mode = 'send';
@@ -465,7 +486,9 @@ test('战斗并生成描写详细描写本次交战，先前待发送行动作�
     click('待机');
     click('发送给 LLM');
     assert.equal(sent.length, 2);
-    assert.ok(!sent[1].includes('勇者攻击兽人'), '不重复已描写的交战');
+    assert.match(sent[1], /【已经描写过的交战（[^）]*不要重写[^）]*）】\n· 勇者攻击兽人/);
+    assert.ok(!sent[1].includes('【描写重点】') && !sent[1].includes('【交战写法】'), '不要求再写一遍');
+    assert.deepEqual(b.pending, []);
     assert.ok(!sent[1].includes('任务：'));
     assert.match(sent[1], /本次战场变化无需描写/);
 });
@@ -480,8 +503,8 @@ for (const response of ['反击', '防御']) {
         await waitForReaction(app);
         assert.equal(hero.hp, 100); assert.equal(foe.hp, 100);
         assert.ok(app.panel.classes.has('tsrpg-reaction-open'));
-        assert.ok(find(app.panel, n => n.tag === 'button' && n.textContent === '反击'));
-        find(app.panel, n => n.tag === 'button' && n.textContent === response).listeners.click();
+        assert.ok(canAnswer(app, '反击'));
+        reply(app, response);
         await run;
         assert.equal(hero.hp, response === '防御' ? 90 : 80);
         assert.equal(foe.hp, response === '防御' ? 100 : 80);
@@ -501,7 +524,7 @@ test('射程不够时只有防御；取消回合恢复原有战场，不留下�
     const before = structuredClone(b);
     const run = click('仅结算回合');
     await waitForReaction(app);
-    assert.ok(!find(app.panel, n => n.tag === 'button' && n.textContent === '反击'));
+    assert.ok(!canAnswer(app, '反击') && canAnswer(app, '防御'));
     find(app.panel, n => n.tag === 'button' && n.textContent === '取消本次回合').listeners.click();
     await run;
     const restored = context.chatMetadata[META_KEY];
@@ -589,7 +612,7 @@ test('单位特质先选择再编辑，模板与自定义组合保存且切换�
 });
 
 for (const reaction of ['反击', '防御']) {
-    test(`受击可选择${reaction}并生成描写：详细描写选中的交战，其余行动作为背景一并发送`, async t => {
+    test(`受击选择${reaction}、战斗表现 ON：单独描写这次交战；没有其他要写的就不再问`, async t => {
         const { app, context, click } = setupExchange(t);
         app.settings.ui.confirmDefense = true;
         app.settings.send.autoOnEndTurn = true;
@@ -599,7 +622,9 @@ for (const reaction of ['反击', '防御']) {
         b.units[0].acted = true;
         const run = click('结束回合');
         await waitForReaction(app);
-        find(app.panel, n => n.tag === 'button' && n.textContent === `${reaction}并生成描写`).listeners.click();
+        find(app.panel, n => n.role === 'switch').listeners.click();
+        assert.equal(app.settings.ui.battleScene, true, '和战斗确认共用一个开关');
+        reply(app, reaction);
         await run;
         assert.equal(sent.length, 1, '不再额外自动发送整个回合');
         const focus = sent[0].split('【描写重点】')[1].split('【')[0];
@@ -607,10 +632,47 @@ for (const reaction of ['反击', '防御']) {
         assert.equal(focus.includes('任务'), false);
         assert.ok(oldPending.some(e => e.type === 'mission') && sent[0].includes('· 任务 '));
         assert.equal(b.units[0].hp, reaction === '反击' ? 80 : 90);
-        assert.deepEqual(b.pending, [], '已发送的行动不会留到下次');
+        assert.ok(!find(app.panel, n => n.classes.has('tsrpg-ask')));
+        assert.deepEqual(b.pending, [], '已描写的行动不会留到下次');
         assert.equal(app.bs.busy, null);
     });
 }
+
+test('战斗表现 ON 的单独描写，OFF 的回合结束后照常询问，并注明 ON 的已经描写过', async t => {
+    const { app, context, click } = setupExchange(t);
+    app.settings.ui.confirmDefense = true;
+    Object.assign(app.settings.send, { timing: 'ask', autoOnEndTurn: true });
+    const sent = [], input = { value: '', dispatchEvent() {} };
+    document.getElementById = id => id === 'send_textarea' ? input : id === 'send_but' ? { click: () => { sent.push(input.value); input.value = ''; } } : null;
+    const b = context.chatMetadata[META_KEY], [hero, foe] = b.units;
+    hero.maxHp = hero.hp = foe.maxHp = foe.hp = 1000;
+    const second = E.makeBattleUnit(makeUnit({ id: 'wolf', name: '野狼', side: 'enemy', hp: 1000 }), 'wolf1', '野狼', 0, 1);
+    b.units.push(second);
+    hero.acted = true;
+    const ask = () => find(app.panel, n => n.classes.has('tsrpg-ask'));
+    const run = click('结束回合');
+    // 第一次交战 ON，第二次 OFF
+    for (const on of [true, false]) {
+        await waitForReaction(app);
+        const scene = find(app.panel, n => n.role === 'switch');
+        if ((scene['aria-checked'] === 'true') !== on) scene.listeners.click();
+        reply(app, '承受');
+        await new Promise(r => setTimeout(r, 0));
+    }
+    for (let i = 0; i < 100 && !ask(); i++) await new Promise(r => setTimeout(r, 5));
+    assert.equal(sent.length, 1);
+    assert.match(sent[0], /兽人攻击勇者/);
+    assert.ok(!sent[0].includes('野狼攻击'), 'OFF 的交战不在这次里');
+    assert.match(ask().textContent, /其中 1 条已经描写过.*【已描写】/);
+    find(ask(), n => n.tag === 'button' && n.textContent === '生成描写').listeners.click();
+    await run;
+    assert.equal(sent.length, 2);
+    const [need, told] = sent[1].split('【已经描写过的交战');
+    assert.match(need, /野狼攻击勇者/);
+    assert.ok(!need.includes('兽人攻击'));
+    assert.match(told, /兽人攻击勇者/);
+    assert.deepEqual(b.pending, []);
+});
 
 test('有韧性时也可以选择承受：全额伤害、不反击、保留韧性，描写注明主动硬接', async t => {
     const { app, context, click } = setupExchange(t);
@@ -619,11 +681,18 @@ test('有韧性时也可以选择承受：全额伤害、不反击、保留韧�
     hero.acted = true;
     const run = click('仅结算回合');
     await waitForReaction(app);
-    const dialogButton = label => find(app.panel, n => n.tag === 'button' && n.textContent === label);
-    for (const label of ['防御', '反击', '承受', '防御并生成描写', '反击并生成描写', '承受并生成描写']) assert.ok(dialogButton(label), label);
-    assert.ok(app.panel.textContent.includes('选择承受时'));
+    for (const label of ['防御', '反击', '承受']) assert.ok(canAnswer(app, label), label);
+    // 切换应对方式时，双方的预测随之更新
+    const duel = () => find(app.panel, n => n.classes.has('tsrpg-duel')).textContent;
+    assert.match(duel(), /兽人.*战斗表现.*勇者.*命中 100%伤害 10.*攻击方式普通攻击.*应对方式/);
+    answer(app, '防御').listeners.click();
+    assert.match(duel(), /100 → 90.*不会还手/);
+    answer(app, '反击').listeners.click();
+    assert.match(duel(), /100 → 80.*100 → 80/);
+    assert.ok(answer(app, '反击').classes.has('active') && !answer(app, '防御').classes.has('active'));
+    assert.equal(hero.hp, 100, '切换时不结算');
     const toughBefore = E.toughLeft(hero);
-    dialogButton('承受').listeners.click();
+    reply(app, '承受');
     await run;
     assert.equal(hero.hp, 80, '全额伤害');
     assert.equal(foe.hp, 100, '没有反击');
@@ -644,28 +713,25 @@ test('队友被援护时，受击窗口由援护者选择，只能防御或承�
     hero.acted = true; tank.acted = true;
     const run = click('仅结算回合');
     await waitForReaction(app);
-    const dialogButton = label => find(app.panel, n => n.tag === 'button' && n.textContent === label);
     assert.ok(app.panel.textContent.includes('由格雷援护承受'));
-    assert.ok(dialogButton('防御') && dialogButton('承受') && !dialogButton('反击'));
-    dialogButton('防御').listeners.click();
+    assert.ok(canAnswer(app, '防御') && canAnswer(app, '承受') && !canAnswer(app, '反击'));
+    reply(app, '防御');
     await run;
     assert.equal(hero.hp, 100, '被援护者没有受伤');
     assert.equal(tank.hp, 90, '援护者防御后承受减半伤害');
     assert.equal(foe.hp, 100, '援护者不反击');
 });
 
-test('韧性耗尽时受击只能承受，仍可生成描写；承受不减伤也不反击', async t => {
+test('韧性耗尽时受击只能承受；承受不减伤也不反击', async t => {
     const { app, context, click } = setupExchange(t);
     app.settings.ui.confirmDefense = true;
     const b = context.chatMetadata[META_KEY], [hero, foe] = b.units;
     hero.acted = true; hero.tough = 0;
     const run = click('仅结算回合');
     await waitForReaction(app);
-    const dialogButton = label => find(app.panel, n => n.tag === 'button' && n.textContent === label);
-    assert.ok(app.panel.textContent.includes('韧性耗尽'));
-    assert.ok(dialogButton('承受并生成描写'));
-    assert.ok(!dialogButton('防御') && !dialogButton('反击') && !dialogButton('反击并生成描写'));
-    dialogButton('承受').listeners.click();
+    assert.match(answer(app, '防御').textContent, /韧性耗尽/);
+    assert.ok(canAnswer(app, '承受') && !canAnswer(app, '防御') && !canAnswer(app, '反击'));
+    reply(app, '承受');
     await run;
     assert.equal(hero.hp, 80, '全额伤害');
     assert.equal(foe.hp, 100, '没有反击');
@@ -673,15 +739,21 @@ test('韧性耗尽时受击只能承受，仍可生成描写；承受不减伤�
     assert.ok(b.pending.some(e => e.type === 'attack' && e.exhausted));
 });
 
-test('无法反击时仍可防御并生成描写，取消不发送', async t => {
+test('仅结算回合时战斗表现不能打开，也不发送；Tab 只在能用的按钮间移动，Esc 取消', async t => {
     const { app, context, click } = setupExchange(t, 2);
     app.settings.ui.confirmDefense = true;
+    app.settings.ui.battleScene = true;
     context.chatMetadata[META_KEY].units[0].acted = true;
     const run = click('仅结算回合');
     await waitForReaction(app);
-    assert.ok(find(app.panel, n => n.tag === 'button' && n.textContent === '防御并生成描写'));
-    assert.ok(!find(app.panel, n => n.tag === 'button' && n.textContent === '反击并生成描写'));
-    find(app.panel, n => n.tag === 'button' && n.textContent === '取消本次回合').listeners.click();
+    const scene = find(app.panel, n => n.role === 'switch');
+    assert.deepEqual([scene.disabled, scene['aria-checked']], [true, 'false']);
+    const overlay = find(app.panel, n => n.classes.has('tsrpg-overlay')), seen = [];
+    const press = key => overlay.listeners.keydown({ key, preventDefault() {} });
+    assert.equal(document.activeElement.textContent, '确定', '回车直接采用默认的防御');
+    for (let i = 0; i < 4; i++) { press('Tab'); seen.push(document.activeElement.textContent); }
+    assert.deepEqual(seen, ['取消本次回合', '防御韧性 −1', '承受保留韧性', '确定']);
+    press('Escape');
     await run;
     assert.equal(context.chatMetadata[META_KEY].units[0].hp, 100);
 });
@@ -692,6 +764,7 @@ for (const layout of ['float', 'compact']) {
         const { app, context, root, click } = setupExchange(t);
         const b = context.chatMetadata[META_KEY];
         app.settings.ui.layout = layout; app.render();
+        app.bs.drawer = 'more'; app.render();
         const end = find(root, n => n.tag === 'button' && n.textContent === '仅结算回合');
         const before = structuredClone(b);
         click('暂停战斗');
@@ -752,7 +825,7 @@ test('成长：升级可撤销，结束战斗时确认后写入资料卡，中�
     const next = context.chatMetadata[META_KEY];
     next.growth[hero.id].earned = 30; next.growth[hero.id].xp = 30;
     app.render();
-    find(root, n => n.tag === 'button' && n.title === '结束 / 放弃战斗').listeners.click();
+    click('结束战斗');
     dialogClick('确认结束战斗');
     assert.equal(hero.growth.xp, 0);
 });
@@ -809,7 +882,7 @@ test('关键时刻才自动描写：平淡回合累积，补充要求或攒够�
 });
 
 test('在我方回合打赢时立即描写，且只发送一次', async t => {
-    for (const label of ['战斗', '战斗并生成描写']) {
+    for (const label of ['OFF', 'ON']) {
         const { app, root, context, click } = setupExchange(t);
         app.settings.send.autoOnEndTurn = true;
         app.settings.send.mode = 'send';
@@ -819,7 +892,8 @@ test('在我方回合打赢时立即描写，且只发送一次', async t => {
         b.units[1].hp = 1;
         const pick = i => { const board = find(root, n => n.classes.has('tsrpg-board')); board.listeners.mousedown({ button: 0, target: { closest: () => board.children[i] } }); };
         pick(0); click('原地行动'); pick(1);
-        await click(label);
+        if (label === 'ON') click('ONOFF');
+        await click('战斗');
         assert.equal(b.result, 'victory');
         assert.equal(sent.length, 1, label);
         assert.match(sent[0], /兽人被击败/);
@@ -832,8 +906,10 @@ test('小窗：角色条可选择单位，状态卡显示状态与技能，悬�
     app.settings.ui.layout = 'compact';
     app.render(); click('开始战斗');
     const b = context.chatMetadata[META_KEY];
-    const slot = () => find(root, n => n.classes.has('tsrpg-unit-slot'));
-    assert.match(slot().textContent, /歼灭战/, '未选中时显示任务');
+    const slot = () => find(root, n => n.classes.has('tsrpg-float-card'));
+    assert.ok(!find(root, n => n.classes.has('tsrpg-roster') || n.classes.has('tsrpg-mission')), '不展开时只有地图');
+    click('战况');
+    assert.match(find(root, n => n.classes.has('tsrpg-mission')).textContent, /歼灭战/);
     const [hero] = b.units, foe = b.units.find(u => u.side === 'enemy');
     foe.statuses.push({ type: 'poison', value: 10, turns: 2 });
     app.render();
@@ -843,7 +919,10 @@ test('小窗：角色条可选择单位，状态卡显示状态与技能，悬�
     chips[0].listeners.click();
     assert.equal(app.bs.sel, hero.uid);
     assert.equal(app.bs.mode, 'move');
-    assert.match(slot().textContent, /骑士.*HP 32\/32.*韧性.*冲锋/);
+    assert.match(slot().textContent, /骑士.*HP 32\/32.*ATK.*DEF.*MDEF/);
+    find(slot(), n => n.classes.has('tsrpg-card-more')).listeners.click();
+    const sheet = find(app.panel, n => n.classes.has('tsrpg-unit-dialog'));
+    assert.match(sheet.textContent, /骑士.*韧性.*冲锋.*冷却/, '完整资料写出技能说明');
     app.bs.showUnit(foe);
     assert.match(slot().textContent, /哥布林A.*中毒10% · 2回合/);
     app.bs.showUnit(null);
@@ -861,10 +940,10 @@ test('立绘：棋子、状态卡和交战确认显示图片；关闭头像后�
     assert.ok(find(root, n => n.classes.has('tsrpg-face')));
     foe.x = hero.x + 1; foe.y = hero.y;
     app.bs.sel = hero.uid; app.render();
-    const img = find(find(root, n => n.classes.has('tsrpg-unit-slot')), n => n.tag === 'img');
+    const img = find(find(root, n => n.classes.has('tsrpg-float-card')), n => n.tag === 'img');
     assert.equal(img.src, 'https://example.com/a.png');
     app.bs.engagement = { unitId: hero.uid, targetId: foe.uid }; app.render();
-    assert.ok(find(root, n => n.classes.has('tsrpg-versus')));
+    assert.equal(find(find(root, n => n.classes.has('tsrpg-duel')), n => n.tag === 'img').src, 'https://example.com/a.png');
     show(false); app.render();
     assert.equal(find(root, n => n.classes.has('tsrpg-face')), undefined);
 });
@@ -892,7 +971,7 @@ test('items can be used without selecting a unit, keep the selection and are und
     assert.equal(b().itemsUsed, undefined);
 });
 
-test('技能按类型分组，选中后显示完整说明并可返回；不能用时写明原因', t => {
+test('行动菜单每个技能一行，选中后显示完整说明并可返回；不能用时写明原因', t => {
     const { app, root, context, click } = setup(t);
     const hero = app.data.units.find(u => u.side === 'player' && u.kind !== 'object');
     hero.skills = [
@@ -904,8 +983,8 @@ test('技能按类型分组，选中后显示完整说明并可返回；不能�
     const b = context.chatMetadata[META_KEY], unit = b.units.find(u => u.defId === hero.id);
     unit.skills[1].cdLeft = 2;
     app.bs.sel = unit.uid; app.bs.mode = 'action'; app.render();
-    assert.match(root.textContent, /伤害技能.*横扫.*物理 120% · 射程 1-9 · 范围 1.*辅助技能.*守势.*第 3 回合可用/);
-    assert.ok(!root.textContent.includes('速攻'));
+    assert.match(root.textContent, /攻击.*横扫.*120%.*守势.*第3回合.*待机/);
+    assert.match(find(root, n => n.classes.has('tsrpg-act') && n.textContent.includes('横扫')).title, /射程.*1-9[\s\S]*一刀横扫/, '完整说明在悬停提示里');
     find(root, n => n.classes.has('tsrpg-act') && n.textContent.includes('横扫')).listeners.click();
     assert.equal(app.bs.mode, 'skill');
     assert.match(find(root, n => n.classes.has('tsrpg-act-detail')).textContent, /【横扫】点击高亮的格子使用.*一刀横扫/);
@@ -946,7 +1025,7 @@ test('只有走位的回合自动跳过描写，开战信息保留；有补充�
 });
 
 for (const layout of ['float', 'compact']) {
-    test(`${layout}：行动菜单在棋盘上角色旁边，选目标时收起`, t => {
+    test(`${layout}：行动菜单${layout === 'float' ? '在棋盘上角色旁边' : '在棋盘下方，不遮挡棋盘'}，选目标时收起`, t => {
         const { app, root, context, click } = setup(t);
         app.settings.ui.layout = layout; app.render();
         click('开始战斗');
@@ -956,7 +1035,7 @@ for (const layout of ['float', 'compact']) {
         const menu = () => find(root, n => n.classes.has('tsrpg-act-menu'));
         assert.ok(!menu() && find(root, n => n.classes.has('tsrpg-stay')));
         click('原地行动');
-        assert.ok(menu().parent.classes.has('tsrpg-board-stage'));
+        assert.equal(menu().parent.classes.has('tsrpg-board-stage'), layout === 'float');
         assert.match(menu().textContent, /攻击.*待机.*撤销移动/);
         find(menu(), n => n.classes.has('tsrpg-act') && n.textContent.startsWith('攻击')).listeners.click();
         assert.deepEqual([app.bs.mode, !!menu()], ['attack', false]);
@@ -965,22 +1044,207 @@ for (const layout of ['float', 'compact']) {
     });
 }
 
-test('大窗口：确认交战时右栏只留交战面板；悬停的单位替换状态卡', t => {
+test('右键逐步退回：交战确认 → 选目标 → 行动菜单 → 撤销移动 → 取消选择', async t => {
     const { app, root, context, click } = setup(t);
-    click('开始战斗');
-    const b = context.chatMetadata[META_KEY], u = b.units.find(x => x.side === 'player'), foe = b.units.find(x => x.side === 'enemy');
-    foe.x = u.x + 1; foe.y = u.y;
-    app.bs.sel = u.uid; app.bs.mode = 'action'; app.render();
-    const side = () => find(root, n => n.classes.has('tsrpg-side'));
-    const cards = () => { const out = []; const walk = n => { if (n.classes.has('tsrpg-card')) out.push(n); n.children.forEach(walk); }; walk(side()); return out; };
-    assert.equal(cards().length, 1);
-    app.bs.showUnit(foe);
-    assert.ok(cards().length === 1 && cards()[0].textContent.includes(foe.name));
-    app.bs.showUnit(null);
-    assert.ok(cards()[0].textContent.includes(u.name));
+    const hero = app.data.units.find(u => u.side === 'player' && u.kind !== 'object');
+    hero.skills = [
+        makeSkill({ id: 'far', name: '远击', kind: 'physical', power: 100, rangeMin: 1, rangeMax: 30 }),
+        makeSkill({ id: 'rage', name: '鼓舞', kind: 'support', target: 'self', quick: true, effects: [{ type: 'atk_up', value: 30, turns: 2 }] }),
+    ];
+    app.render(); click('开始战斗');
+    const b = () => context.chatMetadata[META_KEY], unit = () => b().units.find(u => u.defId === hero.id), foe = () => b().units.find(u => u.side === 'enemy');
+    const board = () => find(root, n => n.classes.has('tsrpg-board'));
+    const mouse = (type, x, y) => { const g = board(), cell = g.children[y * b().w + x]; return g.listeners[type]({ button: 0, target: { closest: () => cell }, preventDefault() {} }); };
+    const right = () => mouse('contextmenu', 0, 0);
+    const { x, y } = unit(), pending = b().pending.length;
+    mouse('mousedown', x, y);
+    await mouse('mousedown', x + 1, y);
+    assert.deepEqual([unit().x, unit().moved, app.bs.mode], [x + 1, true, 'action']);
+    find(root, n => n.classes.has('tsrpg-act') && n.textContent.includes('远击')).listeners.click();
+    mouse('mousedown', foe().x, foe().y);
+    assert.ok(app.bs.engagement);
+    right();
+    assert.deepEqual([app.bs.engagement, app.bs.mode], [null, 'skill']);
+    right();
+    assert.equal(app.bs.mode, 'action');
+    right();
+    assert.deepEqual([unit().x, unit().moved, app.bs.sel, app.bs.mode, b().pending.length], [x, false, unit().uid, 'move', pending], '移动撤销，仍然选中，可以重新选位置');
+    right();
+    assert.deepEqual([app.bs.sel, app.bs.mode], [null, 'idle']);
+
+    // 移动后用过速攻：右键不会误撤销速攻
+    mouse('mousedown', x, y);
+    await mouse('mousedown', x + 1, y);
+    await find(root, n => n.classes.has('tsrpg-act') && n.textContent.includes('鼓舞')).listeners.click();
+    assert.ok(!root.textContent.includes('撤销移动'));
+    right();
+    assert.deepEqual([unit().x, unit().moved, E.hasStatus(unit(), 'atk_up'), app.bs.mode], [x + 1, true, true, 'idle']);
+});
+
+test('角色详情浮在棋盘上，悬停临时切换；确认交战时居中面板盖住棋盘，点外面或 Esc 取消', t => {
+    const { app, root, context, click } = setup(t);
+    for (const layout of ['float', 'compact']) {
+        app.settings.ui.layout = layout; delete context.chatMetadata[META_KEY]; app.bs = newBattleUi(); app.render();
+        click('开始战斗');
+        const b = context.chatMetadata[META_KEY], u = b.units.find(x => x.side === 'player'), foe = b.units.find(x => x.side === 'enemy');
+        const card = () => find(root, n => n.classes.has('tsrpg-float-card'));
+        assert.equal(card().hidden, true, '没有选中单位时不挡棋盘');
+        foe.x = u.x + 1; foe.y = u.y;
+        app.bs.sel = u.uid; app.bs.mode = 'action'; app.render();
+        assert.ok(card().parent.classes.has('tsrpg-board-stage') && card().textContent.includes(u.name));
+        app.bs.showUnit(foe);
+        assert.ok(card().textContent.includes(foe.name) && !card().textContent.includes(u.name));
+        app.bs.showUnit(null);
+        assert.ok(card().textContent.includes(u.name));
+
+        const shade = () => find(root, n => n.classes.has('tsrpg-engage-shade'));
+        const cancels = [
+            () => shade().listeners.mousedown({ target: shade(), button: 0 }),
+            () => shade().listeners.contextmenu({ preventDefault() {} }),
+            () => shade().listeners.keydown({ key: 'Escape', preventDefault() {}, stopPropagation() {} }),
+            () => click('取消'),
+        ];
+        for (const cancel of cancels) {
+            app.bs.engagement = { unitId: u.uid, targetId: foe.uid }; app.render();
+            assert.match(shade().textContent, /战斗表现ONOFF.*攻击方式.*应对方式.*战斗取消/);
+            assert.equal(card().hidden, true);
+            shade().listeners.mousedown({ target: shade().children[0], button: 0 });
+            assert.ok(app.bs.engagement, '点面板里面不取消');
+            cancel();
+            assert.deepEqual([app.bs.engagement, shade(), app.bs.mode], [null, undefined, 'action']);
+        }
+    }
+    // 棋盘太小放不下时，详情放在棋盘外
+    app.cellFor = () => 18; app.bs.sel = context.chatMetadata[META_KEY].units[0].uid; app.render();
+    assert.ok(!find(root, n => n.classes.has('tsrpg-float-card')));
+    assert.match(find(root, n => n.classes.has('tsrpg-unit-slot')).textContent, /骑士/);
+});
+
+test('不展开时只有地图和一排按钮；每次只展开一项，再点收起', t => {
+    const { app, root, click } = setup(t);
+    for (const mode of ['float', 'narrow', 'compact']) {
+        app.panel.classList[mode === 'narrow' ? 'add' : 'remove']('narrow');
+        app.settings.ui.layout = mode === 'compact' ? 'compact' : 'float'; app.bs = newBattleUi(); app.render();
+        if (find(root, n => n.textContent === '开始战斗' && n.tag === 'button')) click('开始战斗');
+        const hidden = /回溯|待发送的行动|战斗记录|歼灭战|跳过描写/;
+        assert.doesNotMatch(root.textContent, hidden, mode);
+        click('更多');
+        assert.match(root.textContent, /仅结算回合.*暂停战斗.*回溯.*手动修改.*战场信息.*结束战斗/);
+        click('战况');
+        assert.match(root.textContent, /歼灭战/);
+        assert.ok(!root.textContent.includes('回溯'));
+        click('记录');
+        assert.match(root.textContent, /待发送的行动.*跳过描写.*战斗记录/);
+        click('记录');
+        assert.doesNotMatch(root.textContent, hidden, mode);
+    }
+});
+
+test('双方行动结束时各问一次生成还是跳过', async t => {
+    const { app, context, click } = setupExchange(t);
+    app.settings.send.timing = 'ask';
+    app.settings.send.autoOnEndTurn = true;
+    const sent = [], input = { value: '', dispatchEvent() {} };
+    let generating = false;
+    document.getElementById = id => id === 'send_textarea' ? input : id === 'mes_stop' ? {}
+        : id === 'send_but' ? { click: () => { sent.push(input.value); input.value = ''; generating = true; setTimeout(() => { generating = false; }, 400); } } : null;
+    const oldStyle = globalThis.getComputedStyle;
+    globalThis.getComputedStyle = () => ({ display: generating ? 'flex' : 'none' });
+    t.after(() => { globalThis.getComputedStyle = oldStyle; });
+    const b = context.chatMetadata[META_KEY], [hero, foe] = b.units;
+    hero.maxHp = hero.hp = foe.maxHp = foe.hp = 1000;
+    const attack = { type: 'attack', turn: 1, actor: { uid: hero.uid, name: hero.name, side: 'player' }, target: { uid: foe.uid, name: foe.name, side: 'enemy' }, damage: 5, hpBefore: 1000, hpAfter: 995, hit: true };
+    const ask = () => find(app.panel, n => n.classes.has('tsrpg-ask'));
+    const press = label => find(ask(), n => n.tag === 'button' && n.textContent === label).listeners.click();
+    const until = async test => { for (let i = 0; i < 200 && !test(); i++) await new Promise(r => setTimeout(r, 20)); assert.ok(test()); };
+
+    // 关闭询问：回到棋盘，回合没有结束
+    b.pending.push(attack); hero.acted = true;
+    let run = click('结束回合');
+    assert.match(ask().textContent, /我方行动结束.*生成描写/);
+    ask().parent.listeners.keydown({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+    await run;
+    assert.deepEqual([b.turn, sent.length, b.pending.includes(attack), !!ask()], [1, 0, true, false]);
+
+    // 我方行动生成描写：写完之前敌方不行动；之后再问敌方行动，跳过只记入战斗记录
+    run = click('结束回合');
+    press('生成描写');
+    assert.equal(sent.length, 1);
+    assert.ok(generating && b.phase === 'player' && hero.hp === 1000, '等 LLM 写完再轮到敌方');
+    await run;
+    assert.equal(b.turn, 2);
+    assert.match(ask().textContent, /第 1 回合 · 敌方行动结束/);
+    assert.ok(b.pending.some(e => e.type === 'attack'));
+    press('跳过');
+    await until(() => !b.pending.length);
+    assert.equal(sent.length, 1);
+
+    // 我方跳过：并入敌方行动后的询问，可以先改内容再发送
+    b.pending.push({ ...attack, turn: 2 }); hero.acted = true;
+    run = click('结束回合');
+    press('跳过');
+    await run;
+    assert.ok(b.pending.filter(e => e.type === 'attack').length >= 2);
+    press('编辑内容');
+    find(ask(), n => n.tag === 'textarea').value = '改过的内容';
+    press('生成描写');
+    assert.deepEqual([sent.at(-1), b.pending.length], ['改过的内容', 0]);
+
+    // 仅结算回合不问
+    await until(() => !generating);
+    hero.acted = true;
+    await click('仅结算回合');
+    assert.ok(!ask() && b.pending.length);
+
+    // 只填入输入框：停在我方回合，发送后再继续
+    app.settings.send.mode = 'fill'; hero.acted = true;
+    const turn = b.turn;
+    run = click('结束回合');
+    press('填入输入框');
+    await run;
+    assert.deepEqual([b.turn, b.pending.length, !!input.value], [turn, 0, true]);
+});
+
+test('战斗确认：切换其他打得到同一目标的攻击方式，显示对手的应对', async t => {
+    const { app, root, context, click } = setup(t);
+    app.data.rules.hitEnabled = false; app.data.rules.variance = 0;
+    const def = app.data.units.find(u => u.id === 'unit_sample_knight');
+    def.skills = [
+        makeSkill({ id: 'near', name: '重斩', kind: 'physical', power: 150, rangeMin: 1, rangeMax: 1 }),
+        makeSkill({ id: 'far', name: '远射', kind: 'physical', power: 100, rangeMin: 3, rangeMax: 5 }),
+        makeSkill({ id: 'sweep', name: '横扫', kind: 'physical', power: 80, rangeMin: 1, rangeMax: 2, radius: 1 }),
+        makeSkill({ id: 'cheer', name: '鼓舞', kind: 'support', target: 'self', effects: [{ type: 'atk_up', value: 30, turns: 2 }] }),
+    ];
+    app.render(); click('开始战斗');
+    const b = context.chatMetadata[META_KEY], u = b.units.find(x => x.defId === def.id), [foe, other] = b.units.filter(x => x.side === 'enemy');
+    foe.x = u.x + 1; foe.y = u.y; foe.maxHp = foe.hp = 1000;
+    u.moved = true;
+    app.bs.sel = u.uid; app.bs.mode = 'action';
     app.bs.engagement = { unitId: u.uid, targetId: foe.uid }; app.render();
-    assert.equal(cards().length, 0);
-    assert.match(side().children[0].textContent, /战斗确认/);
-    click('取消');
-    assert.equal(cards().length, 1);
+    const ways = () => { const list = []; find(root, n => { if (n.tag === 'button' && n.classes.has('tsrpg-way')) list.push(n); return false; }); return list; };
+    const active = () => ways().filter(n => n.classes.has('active')).map(n => n.textContent);
+    assert.deepEqual(ways().map(n => n.textContent), ['普通攻击', '重斩150%', '横扫80%'], '够不着的和辅助技能不列出');
+    assert.deepEqual(active(), ['普通攻击']);
+    const loss = () => find(root, n => n.classes.has('tsrpg-duel')).textContent.match(/1000 → (\d+)/)[1];
+    const plain = loss();
+    ways()[1].listeners.click();
+    assert.deepEqual([active(), Number(loss()) < Number(plain)], [['重斩150%'], true]);
+
+    // 范围技能波及多个目标：逐个列出
+    other.x = foe.x; other.y = foe.y + 1;
+    ways()[2].listeners.click();
+    assert.match(root.textContent, /2 个目标/);
+    ways()[1].listeners.click();
+    const expected = Number(loss());
+    await click('战斗');
+    assert.equal(foe.hp, expected);
+    assert.equal(u.skills.find(x => x.id === 'near').name, '重斩');
+    assert.match(b.pending.map(formatEvent).join(), /重斩/);
+
+    // 没有别的攻击方式时只显示当前这一种；建筑无法应对
+    u.acted = false; u.skills = []; foe.object = true;
+    app.bs.sel = u.uid; app.bs.mode = 'action';
+    app.bs.engagement = { unitId: u.uid, targetId: foe.uid }; app.render();
+    assert.equal(ways().length, 0);
+    assert.match(root.textContent, /攻击方式普通攻击.*应对方式无法应对/);
 });

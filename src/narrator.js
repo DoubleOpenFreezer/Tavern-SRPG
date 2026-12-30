@@ -2,7 +2,7 @@
 import { gainText } from './growth.js';
 import { headerFor } from './defaults.js';
 import { gaugeNotes, specialWord } from './gauges.js';
-import { sceneSections, heroView, focusNote, duelNote } from './scene.js';
+import { sceneSections, sceneText, heroView, focusNote, duelNote, isClash } from './scene.js';
 import { SIDE_NAMES, MISSION_NAMES, missionOf, guardTargets, enemyKeyTargets, nextWaveTurn, effectLabel, defendLossLimit, matchupLabel } from './engine.js';
 
 const pos = p => `(${p.x + 1},${p.y + 1})`;
@@ -233,10 +233,13 @@ function briefEvent(e) {
  * @param {string} note 用户补充说明
  * @param {{force?: (e: object) => boolean, background?: (e: object) => boolean}} opts
  *   force：无视描写设置、必须描写的事件（如用户点了「生成描写」的交战）；
+ *   （标有 described 的事件已经用「战斗表现」单独描写过，只列出来提醒 LLM 不要重写）
  *   background：只作为背景信息一句带过的事件（即使关闭了「简要告知」也会附上）
  */
 export function composeMessage(battle, events, settings, note = '', { force, background } = {}) {
     const n = settings.narration;
+    const all = events, done = events.filter(e => e.described && !e.fog);
+    events = events.filter(e => !e.described);
     const scene = n.style !== 'detail';
     const hero = scene ? null : heroView(battle, events, n);
     const OTHER = ['attack', 'skill', 'item', 'move', 'wait', 'levelup', 'terrainDamage', 'terrainEffect', 'terrainHeal', 'dot', 'stunned', 'statusEnd'];
@@ -254,7 +257,7 @@ export function composeMessage(battle, events, settings, note = '', { force, bac
     const lines = [];
     const header = headerFor(settings);
     if (header) lines.push(header);
-    const first = Math.min(battle.turn, ...events.map(e => e.turn || battle.turn));
+    const first = Math.min(battle.turn, ...(events.length ? events : all).map(e => e.turn || battle.turn));
     lines.push(`〔战场：${battle.mapName}｜${first < battle.turn ? `第 ${first}–${battle.turn} 回合` : `第 ${battle.turn} 回合`}〕`);
     if (narrate.length) {
         lines.push('', '【需要描写的行动】');
@@ -264,11 +267,13 @@ export function composeMessage(battle, events, settings, note = '', { force, bac
         lines.push('', '【背景信息（无需详细描写，一笔带过或略过即可）】');
         brief.forEach(s => lines.push(`· ${s}`));
     }
-    const body = scene ? sceneSections(battle, events, settings, { force, background }) : [];
+    const body = scene ? sceneSections(battle, events, settings, { force, background, done }) : [];
     lines.push(...body);
     if (!narrate.length && !brief.length && !body.length) {
         lines.push('', '（本次战场变化无需描写，请继续推进剧情。）');
     }
+    const written = done.filter(isClash).map(e => scene ? sceneText(battle, e) : briefEvent(e)).filter(Boolean);
+    if (written.length) lines.push('', '【已经描写过的交战（之前的回复里写过，不要重写，直接跳过或一句承接）】', ...written.map(s => `· ${s}`));
     const view = narrate.length || brief.length || body.length ? focusNote(battle, events, n) : '';
     if (view) lines.push('', '【叙述聚焦】', view);
     const duel = duelNote(battle, events, n, { force, background });

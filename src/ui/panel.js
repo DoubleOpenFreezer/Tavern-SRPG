@@ -103,8 +103,10 @@ export class App {
     }
 
     mount() {
-        this.tabBar = h('div.tsrpg-tabs');
+        this.tabBar = h('nav.tsrpg-tabs', { 'aria-label': '页面' });
         this.body = h('div.tsrpg-body');
+        // 战斗中的回合信息和操作按钮（宽窗口），由战场页填写
+        this.hud = h('div.tsrpg-hud');
         this.layoutBtn = button('', () => this.setLayout(this.settings.ui.layout === 'compact' ? 'float' : 'compact'), { cls: 'tsrpg-icon-btn' });
         // 剧情同步：开启后在标题栏显示，点击立即读取到最新一楼
         this.syncBadge = h('span.tsrpg-sync-badge', { hidden: true });
@@ -113,6 +115,7 @@ export class App {
         const header = h('div.tsrpg-header',
             h('div.tsrpg-title', h('i.fa-solid.fa-chess-knight'), h('span', ' Tavern-SRPG')),
             this.tabBar,
+            this.hud,
             this.syncBtn,
             this.layoutBtn,
             button('', () => this.toggle(false), { icon: 'fa-xmark', cls: 'tsrpg-icon-btn', title: '收起（点击悬浮按钮可再次打开）' }),
@@ -300,18 +303,20 @@ export class App {
      * 根据面板大小决定格子大小（不超过设置中的上限）
      * @param {number} w 地图宽度（格）
      * @param {number} reserve 宽面板时棋盘旁边信息栏 / 列表占用的宽度
+     * @param {number} [below] 宽面板时棋盘下方留给操作栏的高度
      * @param {number} [rows] 地图高度（格）：给出时棋盘高度也不超过可用高度
      */
-    cellFor(w, reserve = 0, rows = 0) {
+    cellFor(w, reserve = 0, rows = 0, below = 0) {
         const compact = this.settings.ui.layout === 'compact';
-        const max = compact ? Math.min(36, Number(this.settings.ui.cell) || 48) : Number(this.settings.ui.cell) || 48;
-        const avail = (this.body?.clientWidth || 600) - 36;
+        const max = compact ? Math.min(36, Number(this.settings.ui.cell) || 96) : Number(this.settings.ui.cell) || 96;
+        const full = this.panel?.classList.contains('in-battle');
+        const avail = (this.body?.clientWidth || 600) - (full ? 8 : 36);
         const narrow = compact || this.panel?.classList.contains('narrow');
         const room = narrow ? avail : avail - reserve;
         let cell = Math.floor(room / Math.max(1, w)) - 1;
         if (rows && !compact) {
             // 宽面板：棋盘与信息栏并排，棋盘尽量占满高度；窄面板：棋盘上方还有标题和任务栏
-            const height = (this.body?.clientHeight || 600) - (narrow ? 150 : 120);
+            const height = (this.body?.clientHeight || 600) - (full ? 8 : narrow ? 100 : 120 + below);
             cell = Math.min(cell, Math.floor(height / Math.max(1, rows)) - 1);
         }
         return Math.max(18, Math.min(max, cell));
@@ -341,19 +346,36 @@ export class App {
         this.render();
     }
 
+    /** 页签；重建后保留键盘焦点和横向滚动位置，并让当前页签保持可见 */
+    renderTabs() {
+        const bar = this.tabBar, current = this.settings.ui.tab;
+        const focused = bar.contains(document.activeElement) ? document.activeElement.dataset.tab : null;
+        const left = bar.scrollLeft;
+        const tabs = TABS.map(([id, label, icon]) => h(`button.tsrpg-tab${id === current ? '.active' : ''}`, {
+            type: 'button', title: label, 'aria-label': label, 'data-tab': id, 'aria-current': id === current ? 'page' : null, onclick: () => this.setTab(id),
+        }, h(`i.fa-solid.${icon}`), h('span', label)));
+        clear(bar).append(...tabs);
+        bar.scrollLeft = left;
+        tabs.find(t => t.dataset.tab === focused)?.focus({ preventScroll: true });
+        if (bar.scrollWidth <= bar.clientWidth || current === this.shownTab) return;
+        this.shownTab = current;
+        const active = tabs.find(t => t.dataset.tab === current).getBoundingClientRect(), box = bar.getBoundingClientRect();
+        bar.scrollLeft += active.left + active.width / 2 - box.left - box.width / 2;
+    }
+
     render() {
         if (!this.isOpen) { this.updateFab(); return; }
         // 先按当前宽度决定布局，棋盘格子大小依赖它
         this.panel.classList.toggle('narrow', this.panel.getBoundingClientRect().width < 640);
+        this.panel.classList.remove('in-battle');
+        clear(this.hud);
         this.updateSqueeze();
         const s = this.settings;
         useTiles(s.ui.tiles !== false);
         const avatars = ST.chatAvatars(), defs = new Map(this.data.units.map(u => [u.id, u]));
         usePortraits((u, kind) => pictureOf(defs.get(u.defId || u.id) || u, kind, avatars), s.ui.faces !== false);
         if (!TABS.some(t => t[0] === s.ui.tab)) s.ui.tab = 'battle';
-        clear(this.tabBar).append(...TABS.map(([id, label, icon]) =>
-            h(`div.tsrpg-tab${id === s.ui.tab ? '.active' : ''}`, { onclick: () => this.setTab(id), title: label },
-                h(`i.fa-solid.${icon}`), h('span', label))));
+        this.renderTabs();
         const scroll = this.body.scrollTop;
         // 编辑器左右两栏各自滚动：重新渲染后恢复同一列表 / 同一条目的滚动位置
         const inner = new Map([...this.body.querySelectorAll?.('[data-scroll]') || []].map(el => [el.dataset.scroll, el.scrollTop]));

@@ -65,6 +65,20 @@ test('显式绑定才启用，一张资料卡可绑定多个角色；删除时�
     assert.throws(() => removeProfile(s, SAMPLE_PROFILE_ID), /至少保留一张/);
 });
 
+test('旧默认的棋盘格子上限和描写时机随版本更新；自己改过的保留', () => {
+    const had = globalThis.SillyTavern;
+    const load = (cell, timing) => {
+        const s = { ...defaultSettings(), version: 8 };
+        s.ui.cell = cell; s.send.timing = timing;
+        globalThis.SillyTavern = { getContext: () => ({ extensionSettings: { [MODULE_NAME]: s } }) };
+        const next = getSettings();
+        return [next.ui.cell, next.send.timing];
+    };
+    try {
+        assert.deepEqual([load(48, 'key'), load(40, 'turn')], [[96, 'ask'], [40, 'turn']]);
+    } finally { globalThis.SillyTavern = had; }
+});
+
 test('旧默认篇幅改为不要求字数；主动选过的篇幅与升级后的选择保留', () => {
     const had = globalThis.SillyTavern;
     const load = (version, length) => {

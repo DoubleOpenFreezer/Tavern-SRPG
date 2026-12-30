@@ -333,7 +333,7 @@ export const PROFILE_KEYS = ['terrains', 'unitTypes', 'units', 'maps', 'items', 
 
 export function defaultSettings() {
     return {
-        version: 8,
+        version: 9,
         profiles: [sampleProfile()],
         activeProfile: SAMPLE_PROFILE_ID,
         defaultProfile: SAMPLE_PROFILE_ID, // 兼容旧设置，仅作编辑器回退；不启用未绑定聊天
@@ -357,7 +357,7 @@ export function defaultSettings() {
         send: {
             mode: 'preview', // send: 直接发送 ; fill: 填入输入框 ; preview: 预览后发送
             autoOnEndTurn: true, // 结束回合 / 战斗分出胜负时自动整理消息
-            timing: 'key', // key: 只在关键时刻 ; turn: 每回合
+            timing: 'ask', // ask: 双方行动结束时各问一次 ; key: 只在关键时刻 ; turn: 每回合
             skipMoves: true, // 只有走位和待命的回合不描写，也不累积
             quietTurns: 3, // 关键时刻模式下，平淡的回合累积到这么多时也描写一次；0 = 一直等
             header: DEFAULT_HEADER,
@@ -422,13 +422,14 @@ export function defaultSettings() {
             layout: 'float', // float: 完整窗口 ; compact: 战斗小窗
             fab: true, // 显示悬浮按钮
             fabPos: { right: 20, bottom: 140 },
-            cell: 48, // 格子大小上限（会根据面板大小自动缩小）
+            cell: 96, // 格子大小上限（会根据面板大小自动缩小）
             tiles: true, // 棋盘使用像素地块
             faces: true, // 棋子显示头像
             cutin: true, // 释放技能时显示立绘特写
             animate: true,
             actionDelay: 260,
             confirmDefense: true,
+            battleScene: false, // 战斗确认里的「战斗表现」：战斗后立即请 LLM 描写
             left: null, top: null, width: null, height: null, tab: 'battle',
         },
     };

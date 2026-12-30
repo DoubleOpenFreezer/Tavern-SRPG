@@ -29,7 +29,7 @@ const KIND = { physical: '物理', magical: '魔法', support: '辅助' };
 
 /** 战场交互状态（不持久化） */
 export function newBattleUi() {
-    return { sel: null, mode: 'idle', skillId: null, bag: false, itemId: null, hover: null, undo: [], note: '', setupMap: null, showLog: false, busy: null, keep: null, engagement: null, cancelReaction: null, cheat: false, cheatTool: 'edit', cheatDef: null, cheatTerrain: null };
+    return { sel: null, mode: 'idle', skillId: null, bag: false, itemId: null, hover: null, undo: [], note: '', setupMap: null, showLog: false, busy: null, keep: null, engagement: null, cancelReaction: null, drawer: null, cheatLeft: false, cheat: false, cheatTool: 'edit', cheatDef: null, cheatTerrain: null };
 }
 
 export function renderBattleTab(app, root) {
@@ -69,7 +69,7 @@ function renderPaused(app, root, b) {
     add(root, h('div.tsrpg-mission', `战斗已暂停：${b.mapName} · 第 ${b.turn} 回合 · ${PHASE[b.phase] || b.phase}`),
         h('div.tsrpg-muted', '棋盘、HP、技能冷却及待发送行动已保留。暂停期间不注入战场信息、不同步战场变化；关闭窗口或刷新后仍可继续。'),
         h('div.tsrpg-row', button('继续战斗', () => setBattlePaused(app, b, false), { icon: 'fa-play', cls: 'primary' })),
-        h('div.tsrpg-board-wrap', renderBoard({ w: b.w, h: b.h, tiles: b.tiles, cell: app.cellFor(b.w, 312, b.h), terrain: battleTerrain(app, b), units: E.alive(b).filter(u => E.visibleTo(b, 'P', u)), marks: fogMarks(b) })));
+        h('div.tsrpg-board-wrap', renderBoard({ w: b.w, h: b.h, tiles: b.tiles, cell: app.cellFor(b.w, 0, b.h, 60), terrain: battleTerrain(app, b), units: E.alive(b).filter(u => E.visibleTo(b, 'P', u)), marks: fogMarks(b) })));
 }
 
 // ---------------------------------------------------------------- 开战准备
@@ -102,7 +102,7 @@ function renderSetup(app, root) {
                 select(app.data.maps.map(m => [m.id, m.name]), map.id, v => { ui.setupMap = v; app.render(); }),
                 button('开始战斗', () => startBattle(app, map), { icon: 'fa-flag', cls: 'primary', disabled: problems.length > 0 })),
             problems.map(p => h('div.tsrpg-warn', p)),
-            h('div.tsrpg-board-wrap', renderBoard({ w: map.w, h: map.h, tiles: map.tiles, terrain: terr, units, marks, cell: app.cellFor(map.w) })),
+            h('div.tsrpg-board-wrap', renderBoard({ w: map.w, h: map.h, tiles: map.tiles, terrain: terr, units, marks, cell: Math.min(48, app.cellFor(map.w)) })),
             campPanel(app),
         );
         return;
@@ -278,6 +278,34 @@ function undo(app) {
     app.bs.sel = null; app.bs.mode = 'idle';
     app.bs.engagement = null; app.bs.itemId = null;
     app.updateInjection();
+    app.render();
+}
+
+/** 上一步操作是否就是这个单位的移动（或原地行动）；移动后又用过速攻、道具，或发现了迷雾中的敌人时不能单独撤销移动 */
+function canUndoMove(ui, u) {
+    const was = u?.moved && !u.acted && ui.undo.at(-1)?.units.find(x => x.uid === u.uid);
+    return !!was && !was.moved;
+}
+
+/** 撤销移动，并保持选中，可以马上重新选择位置 */
+function undoMove(app, uid) {
+    undo(app);
+    const b = ST.getBattle();
+    if (!canControl(b, E.getUnit(b, uid))) return;
+    app.bs.sel = uid; app.bs.mode = 'move';
+    app.render();
+}
+
+/** 右键：每次退回一步。交战确认 → 选目标 → 行动菜单 → 撤销移动 → 取消选择 */
+function stepBack(app, b) {
+    const ui = app.bs;
+    if (ui.busy || b.paused || ST.getBattle() !== b) return;
+    const u = selUnit(b, ui);
+    if (ui.itemId) ui.itemId = null;
+    else if (ui.engagement) ui.engagement = null;
+    else if (ui.mode === 'attack' || ui.mode === 'skill') { ui.mode = ui.mode === 'skill' && ui.skillBack || 'action'; ui.skillId = null; ui.skillBack = null; }
+    else if (ui.mode === 'action' && !ui.cheat && canUndoMove(ui, u)) return undoMove(app, u.uid);
+    else { ui.sel = null; ui.mode = 'idle'; }
     app.render();
 }
 
@@ -520,24 +548,38 @@ function onHover(app, b, x, y, refs) {
         if (unit) setTokenPreview(tok, unit, shown?.get(unit.uid));
     });
     clear(refs.hoverInfo);
-    const show = at && at !== u && !refs.slot ? at : null;
-    ui.showUnit?.(at);
-    if (show) refs.hoverInfo.append(unitCard(b, show, true, app.data.rules));
-    else {
-        const t = E.terrainAt(b, x, y);
-        const fog = fogView(b, ui);
-        const sight = b.fog?.enabled ? `${Number(t.visionBonus) ? ` 视野${t.visionBonus > 0 ? '+' : ''}${t.visionBonus}` : ''}${Number(t.conceal) > 0 ? ` 隐蔽(${t.conceal}格内才能发现)` : ''}${E.blocksSight(t) ? ' 遮挡视线' : ''}` : '';
-        const landFx = E.terrainEffectSummary(t);
-        refs.hoverInfo.append(h('div.tsrpg-muted', `(${x + 1},${y + 1}) ${t.name}${t.defBonus ? ` 减伤${t.defBonus}%` : ''}${Number(t.avoid) ? ` 闪避${t.avoid > 0 ? '+' : ''}${t.avoid}%` : ''}${t.healPct ? ` 回复${t.healPct}%` : ''}${t.passable === false ? ' 不可步行' : ''}${landFx ? ` 落脚获得：${landFx}` : ''}${sight} ${t.desc || ''}`));
-        if (fog && !E.visibleTiles(b, 'P').has(`${x},${y}`)) refs.hoverInfo.append(h('div.tsrpg-muted', h('i.fa-solid.fa-smog'), ' 迷雾中：看不到这里有没有敌人'));
-        const ghost = fog && E.lastSeen(b, 'P').find(g => g.x === x && g.y === y);
-        if (ghost) refs.hoverInfo.append(h('div.tsrpg-warn', `最后发现：${ghost.unit.name}（第 ${ghost.turn} 回合），现在可能已经离开`));
-        for (const w of b.reinforcements || []) {
-            const turn = E.nextWaveTurn(b, w);
-            if (w.x !== x || w.y !== y || turn == null) continue;
-            refs.hoverInfo.append(h('div.tsrpg-warn', `增援出现点：第 ${turn} 回合结束时 ${b.unitDefs?.[w.unitId]?.name || '?'}×${w.count || 1}${Number(w.every) ? `，之后每 ${w.every} 回合一次` : ''}`));
-        }
+    ui.showUnit?.(at, [x, y]);
+    const t = E.terrainAt(b, x, y);
+    const fog = fogView(b, ui);
+    const sight = b.fog?.enabled ? `${Number(t.visionBonus) ? ` 视野${t.visionBonus > 0 ? '+' : ''}${t.visionBonus}` : ''}${Number(t.conceal) > 0 ? ` 隐蔽(${t.conceal}格内才能发现)` : ''}${E.blocksSight(t) ? ' 遮挡视线' : ''}` : '';
+    const landFx = E.terrainEffectSummary(t);
+    const gains = `${t.defBonus ? ` 减伤${t.defBonus}%` : ''}${Number(t.avoid) ? ` 闪避${t.avoid > 0 ? '+' : ''}${t.avoid}%` : ''}${t.healPct ? ` 回复${t.healPct}%` : ''}${t.passable === false ? ' 不可步行' : ''}${landFx ? ` 落脚获得：${landFx}` : ''}${sight}`.trim();
+    refs.hoverInfo.append(h('div.tsrpg-terrain-name', h('b', t.name), h('small', ` (${x + 1},${y + 1})`)), ...[gains ? h('div', ` ${gains}`) : null, t.desc ? h('div.tsrpg-muted', ` ${t.desc}`) : null].filter(Boolean));
+    if (fog && !E.visibleTiles(b, 'P').has(`${x},${y}`)) refs.hoverInfo.append(h('div.tsrpg-muted', h('i.fa-solid.fa-smog'), ' 迷雾中：看不到这里有没有敌人'));
+    const ghost = fog && E.lastSeen(b, 'P').find(g => g.x === x && g.y === y);
+    if (ghost) refs.hoverInfo.append(h('div.tsrpg-warn', `最后发现：${ghost.unit.name}（第 ${ghost.turn} 回合），现在可能已经离开`));
+    for (const w of b.reinforcements || []) {
+        const turn = E.nextWaveTurn(b, w);
+        if (w.x !== x || w.y !== y || turn == null) continue;
+        refs.hoverInfo.append(h('div.tsrpg-warn', `增援出现点：第 ${turn} 回合结束时 ${b.unitDefs?.[w.unitId]?.name || '?'}×${w.count || 1}${Number(w.every) ? `，之后每 ${w.every} 回合一次` : ''}`));
     }
+}
+
+/** 棋盘角落的小卡：只放一眼要看的东西，其余在完整资料里 */
+function glanceCard(b, u) {
+    const portrait = portraitImg(u), pct = Math.round((u.hp / u.maxHp) * 100), magic = u.atkType === 'magical';
+    const sub = [levelOf(b, u) ? `Lv.${levelOf(b, u)}` : '', E.unitTypeName(b, u) || E.SIDE_NAMES[u.side], u.keyTarget ? '★ 关键目标' : '', u.acted && !u.object ? '已行动' : ''].filter(Boolean).join(' · ');
+    const taunt = E.taunters(b, u);
+    const nums = u.object ? [['DEF', 'def'], ['MDEF', 'mdef']] : [magic ? ['MATK', 'matk'] : ['ATK', 'atk'], ['DEF', 'def'], ['MDEF', 'mdef']];
+    return h(`div.tsrpg-card.glance.side-${u.side}`, portrait || renderToken(u), h('div.tsrpg-card-body',
+        h('div.tsrpg-card-title', h('b', { title: u.name }, u.name)),
+        h('small.tsrpg-muted', sub),
+        h('div.tsrpg-hp', h('div', { style: { width: `${pct}%` } }), ...tempSegments(u),
+            h('span', `HP ${u.hp}/${u.maxHp}${E.tempHp(u) && u.hp > 0 ? ` + 临时 ${E.tempHp(u)}` : ''}`)),
+        h('div.tsrpg-glance-stats', nums.map(([label, key]) => h('span', h('small', label), ` ${E.stat(u, key)}`))),
+        taunt.length ? h('small.tsrpg-warn', `被嘲讽：只能攻击${taunt.map(t => t.name).join('、')}`) : null,
+        (u.statuses || []).length ? h('div.tsrpg-statuses', u.statuses.map(st =>
+            h(`span.tsrpg-chip${E.EFFECTS[st.type]?.debuff ? '.debuff' : ''}`, `${E.effectLabel(st)} · ${st.turns}回合`))) : null));
 }
 
 /** mini：战斗小窗里的固定高度状态卡，立绘在左，其余信息紧凑排列 */
@@ -606,25 +648,7 @@ function pickUnit(app, b, u) {
     app.render();
 }
 
-/** 没有选中单位时，状态卡的位置显示任务 */
-function missionCard(b) {
-    const waves = !b.result && upcomingWaves(b);
-    return h('div.tsrpg-card.mini.mission', h('div.tsrpg-card-body',
-        h('div.tsrpg-card-title', h('i.fa-solid.fa-bullseye'), h('b', b.mapName)),
-        h('div', b.result ? `${b.result === 'victory' ? '胜利' : '战败'}：${b.resultReason || ''}` : missionText(b)),
-        waves ? h('div.tsrpg-muted', `增援：${waves}`) : null,
-        h('div.tsrpg-muted', '点击头像或棋子查看状态，悬停可快速预览。')));
-}
-
 // ---------------------------------------------------------------- 立绘演出
-
-/** 对峙横幅：双方都没有立绘时不显示 */
-function versusBanner(left, right) {
-    if (!left || !right || (!portraitImg(left) && !portraitImg(right))) return null;
-    const half = (u, cls) => h(`div.tsrpg-versus-half.${cls}.side-${u.side}`,
-        h('span.tsrpg-versus-letter', u.icon || u.name.slice(0, 1)), portraitImg(u, 'wide'), h('b', u.name));
-    return h('div.tsrpg-versus', half(left, 'left'), half(right, 'right'));
-}
 
 /** 技能特写：回放到施放技能那一帧时，横幅叠在棋盘上 */
 function cutIn(b, ui) {
@@ -727,14 +751,23 @@ function actionPanel(app, b, u) {
     // 行动菜单显示在棋盘上、角色的旁边（见 boardMenu）
     const targets = E.attackTargets(b, u);
     const plainAct = (icon, title, onClick, hint = '') => h('button.menu_button.tsrpg-btn.tsrpg-menu-item', { type: 'button', onclick: onClick, title: hint }, h(`i.fa-solid.${icon}`), title);
-    return h('div.tsrpg-command.tsrpg-act-menu', { role: 'menu', 'aria-label': `${u.name}的行动`, 'data-scroll': 'actions' },
-        actionGroups([['特殊行动', special]], card),
-        actionCard({ icon: 'fa-khanda', title: '攻击', note: attackBrief(u), tags: [`${targets.length} 个目标`], block: targets.length ? '' : '没有目标',
-            onClick: () => { ui.mode = 'attack'; ui.skillId = null; ui.skillBack = null; app.render(); }, hint: targets.length ? '也可以直接点击敌人' : '射程内没有敌人' }),
-        actionGroups(groups, card),
+    // 每个技能只占一行：名称、威力或主要效果；不能用时写原因。完整说明在悬停提示和选中后显示
+    const row = sk => {
+        const block = skillBlock(b, u, sk).replace(/^第 (\d+) 回合可用$/, '第$1回合'), cost = E.gaugeCost(u, sk);
+        return actionCard({
+            icon: E.isQuick(sk) ? 'fa-bolt' : skillIcon(sk), title: sk.name, note: block ? '' : skillShort(sk), block, special: !!sk.special && !block, onClick: () => pick(sk),
+            tags: [cost ? `${cost.gauge.icon || `${cost.gauge.name} `}${cost.amount}` : null, sk.uses ? `×${sk.usesLeft}` : null],
+            hint: `${E.isQuick(sk) ? '速攻：不消耗行动，每回合一次\n' : ''}${skillInfo(u, sk)}${sk.desc ? `\n${sk.desc}` : ''}`,
+        });
+    };
+    const rows = [...special, ...groups.flatMap(([, list]) => list)];
+    return h('div.tsrpg-command.tsrpg-act-menu', { role: 'menu', 'aria-label': `${u.name}的行动`, 'data-scroll': 'actions', oncontextmenu: e => { e.preventDefault(); stepBack(app, b); } },
+        actionCard({ icon: 'fa-khanda', title: '攻击', note: '', tags: [`${targets.length} 个目标`], block: targets.length ? '' : '没有目标',
+            onClick: () => { ui.mode = 'attack'; ui.skillId = null; ui.skillBack = null; app.render(); }, hint: `${attackBrief(u)}\n${targets.length ? '也可以直接点击敌人' : '射程内没有敌人'}` }),
+        rows.length ? h('div.tsrpg-act-grid', rows.map(row)) : null,
         h('div.tsrpg-menu-foot',
             plainAct('fa-hourglass', '待机', () => act(app, b, () => E.doWait(b, u))),
-            ui.undo.length ? plainAct('fa-rotate-left', '撤销移动', () => undo(app)) : null));
+            canUndoMove(ui, u) ? plainAct('fa-rotate-left', '撤销移动', () => undoMove(app, u.uid), '也可以在棋盘上点右键') : null));
 }
 
 const attackBrief = u => `${u.weaponName ? `${u.weaponName} · ` : ''}${KIND[u.atkType] || '物理'} · 射程 ${u.rangeMin === u.rangeMax ? u.rangeMax : `${u.rangeMin}-${u.rangeMax}`}`;
@@ -759,6 +792,72 @@ function boardStage(app, b, u, board, panel) {
         board.children[u.y * b.w + u.x]?.append(h('span.tsrpg-stay', '原地'));
     }
     return stage;
+}
+
+/**
+ * 详情卡放在棋盘边缘的空位：避开选中与查看的单位、行动菜单、鼠标所在格，尽量不挡可操作的格子。
+ * 卡片不拦截点击；完整版一定会挡住要紧的格子时，换成只有名字和 HP 的一条。
+ */
+function placeCard(app, b, stage, board, card, keep, at = null) {
+    if (!card.isConnected || card.hidden) return;
+    const origin = stage.getBoundingClientRect(), wrap = stage.parentElement.getBoundingClientRect(), body = app.body?.getBoundingClientRect?.() || wrap;
+    const view = { l: Math.max(origin.left, wrap.left, body.left), t: Math.max(origin.top, wrap.top, body.top), r: Math.min(origin.right, wrap.right, body.right), b: Math.min(origin.bottom, wrap.bottom, body.bottom) };
+    const index = v => v.y * b.w + v.x, weights = new Map();
+    const weigh = (i, k) => weights.set(i, Math.max(k, weights.get(i) || 0));
+    [...board.children].forEach((c, i) => {
+        if (['m-target', 'm-skill', 'm-heal'].some(m => c.classList.contains(m))) weigh(i, 3);
+        else if (c.classList.contains('m-reach')) weigh(i, 1);
+        if (c.querySelector('.tsrpg-token')) weigh(i, 3);
+    });
+    keep.filter(Boolean).forEach(v => weigh(index(v), 40));
+    if (at) weigh(at[1] * b.w + at[0], 40);
+    const avoid = [...weights].map(([i, k]) => [board.children[i].getBoundingClientRect(), k]);
+    const menu = stage.querySelector('.tsrpg-act-menu');
+    if (menu) avoid.push([menu.getBoundingClientRect(), 60]);
+    stage.closest('.tsrpg-map')?.querySelectorAll('.tsrpg-map-float, .tsrpg-map-bar > *').forEach(el => { if (el.children.length) avoid.push([el.getBoundingClientRect(), 60]); });
+    const best = () => {
+        const { width: w, height: hgt } = card.getBoundingClientRect(), g = 4;
+        const xs = [view.r - w - g, view.l + g, (view.l + view.r - w) / 2], ys = [view.t + g, view.b - hgt - g, (view.t + view.b - hgt) / 2];
+        return ys.flatMap(y => xs.map(x => ({ x, y }))).slice(0, 8)
+            .map(p => ({ ...p, cost: avoid.reduce((n, [r, k]) => n + (p.x < r.right && p.x + w > r.left && p.y < r.bottom && p.y + hgt > r.top ? k : 0), 0) }))
+            .reduce((m, p) => p.cost < m.cost ? p : m);
+    };
+    card.style.maxHeight = `${Math.max(60, view.b - view.t - 8)}px`;
+    card.classList.remove('slim');
+    let spot = best();
+    if (spot.cost > 8) { card.classList.add('slim'); spot = best(); }
+    Object.assign(card.style, { left: `${spot.x - origin.left}px`, top: `${spot.y - origin.top}px`, right: 'auto' });
+}
+
+/** 地形小框：放在详情卡对面的角落，鼠标所在格和行动菜单占着时换一个角 */
+function placeTerrain(stage, board, card, box, cell) {
+    if (!box.isConnected) return;
+    const o = board.getBoundingClientRect(), { width: w, height: hgt } = box.getBoundingClientRect(), g = 8;
+    const avoid = [cell, card.hidden ? null : card, stage.querySelector('.tsrpg-act-menu'), ...stage.closest('.tsrpg-map').querySelectorAll('.tsrpg-map-float, .tsrpg-map-bar > *')].filter(Boolean).map(el => el.getBoundingClientRect());
+    const spots = [[o.left + g, o.top + g], [o.right - w - g, o.top + g], [o.left + g, o.bottom - hgt - g], [o.right - w - g, o.bottom - hgt - g]];
+    const cost = ([x, y]) => avoid.filter(r => r.width && x < r.right && x + w > r.left && y < r.bottom && y + hgt > r.top).length;
+    const [x, y] = spots.reduce((best, s) => cost(s) < cost(best) ? s : best), origin = stage.getBoundingClientRect();
+    Object.assign(box.style, { left: `${x - origin.left}px`, top: `${y - origin.top}px` });
+}
+
+/** 完整资料：技能、特质、状态的说明直接写出来，手机上也能看 */
+function unitDialog(app, b, u) {
+    const lines = [
+        ...(u.traits || []).map(t => [`特质：${t.name}`, [t.desc, E.traitSummary(t)].filter(Boolean).join('　')]),
+        ...(u.statuses || []).map(st => [`${E.effectLabel(st)} · ${st.turns}回合`, E.EFFECTS[st.type]?.help || '']),
+        ...shownSkills(b, u).map(sk => [sk.name, [skillInfo(u, sk), sk.desc].filter(Boolean).join('　')]),
+    ];
+    const close = () => overlay.remove();
+    const done = button('关闭', close, { cls: 'primary' });
+    const overlay = h('div.tsrpg-overlay', {
+        onmousedown: e => { if (e.target === overlay) close(); },
+        onkeydown: e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } },
+    }, h('div.tsrpg-dialog.tsrpg-unit-dialog', { role: 'dialog', 'aria-modal': 'true', 'aria-label': `${u.name}的资料` },
+        h('div.tsrpg-unit-sheet', unitCard(b, u, false, app.data.rules),
+            lines.length ? h('dl.tsrpg-unit-notes', lines.map(([name, text]) => [h('dt', name), h('dd', text)])) : null),
+        h('div.tsrpg-row', done)));
+    app.panel.append(overlay);
+    done.focus();
 }
 
 function placeMenu(app, b, u, stage, board, menu) {
@@ -807,6 +906,9 @@ function skillBrief(sk) {
     return [what, range, radius ? `范围 ${radius}` : null].filter(Boolean).join(' · ');
 }
 
+/** 行动菜单里的一行说明：伤害技能写威力，辅助技能写第一个效果 */
+const skillShort = sk => sk.kind !== 'support' ? `${sk.power}%` : sk.effects.length ? effectBrief(sk.effects[0]) : E.skillTargetSide(sk) === 'tile' ? '传送' : '';
+
 /** 效果的简短写法 */
 const effectBrief = e => e.type === 'heal_pct' ? `恢复 ${e.value}%HP` : e.type === 'heal' ? `恢复 MATK×${e.value}%` : E.effectLabel(e);
 
@@ -816,7 +918,7 @@ function actionCard({ icon, emoji, title, note, tags = [], block = '', active = 
         h('span.tsrpg-act-icon', emoji || h(`i.fa-solid.${icon}`)),
         h('span.tsrpg-act-text',
             h('span.tsrpg-act-head', h('b', title), block ? h('small.tsrpg-act-tag.block', block) : tags.filter(Boolean).map(t => h('small.tsrpg-act-tag', t))),
-            h('small.tsrpg-act-note', note)));
+            note ? h('small.tsrpg-act-note', note) : null));
 }
 
 function actionGroups(groups, card) {
@@ -906,6 +1008,10 @@ function syncBindings(app, b) {
 function renderActive(app, root, b) {
     const s = app.settings;
     const ui = app.bs;
+    const small = s.ui.layout === 'compact' || !!app.panel?.classList.contains('narrow');
+    // 宽窗口：标题栏右侧就是操作按钮，下面只有地图
+    if (!small) app.panel?.classList.add('in-battle');
+    app.body?.style.removeProperty('--tsrpg-need');
     if (!ui.playback && syncBindings(app, b)) app.updateInjection();
     const u = selUnit(b, ui);
     if (u && u.hp <= 0 && !ui.cheat) { ui.sel = null; ui.mode = 'idle'; }
@@ -924,7 +1030,7 @@ function renderActive(app, root, b) {
     const shown = (ui.playback ? b.units.filter(x => (x.hp > 0 && !x.retreated) || ui.playback.effects?.some(e => e.uid === x.uid && e.ko)) : E.alive(b))
         .filter(x => !fogView(b, ui) || E.visibleTo(b, 'P', x) || ui.playback?.effects?.some(e => e.uid === x.uid && e.ko));
     refs.board = renderBoard({
-        w: b.w, h: b.h, tiles: b.tiles, cell: app.cellFor(b.w, 312, b.h),
+        w: b.w, h: b.h, tiles: b.tiles, cell: app.cellFor(b.w, 0, b.h, 44),
         terrain: battleTerrain(app, b),
         units: [...shown, ...ghostTokens(b, ui, shown)],
         marks: computeMarks(b, ui, activeItem(app, b)),
@@ -934,128 +1040,137 @@ function renderActive(app, root, b) {
         selected: ui.sel,
         onCell: (x, y) => onCell(app, b, x, y),
         onHover: (x, y) => onHover(app, b, x, y, refs),
-        onContext: () => {
-            if (ui.itemId) ui.itemId = null;
-            else if (ui.mode === 'attack' || ui.mode === 'skill') { ui.mode = ui.mode === 'skill' && ui.skillBack || 'action'; ui.skillId = null; ui.skillBack = null; }
-            else { ui.sel = null; ui.mode = 'idle'; }
-            app.render();
-        },
+        onContext: () => stepBack(app, b),
         onLeave: () => { ui.hover = null; ui.showUnit?.(null); },
     });
     ui.showUnit = null;
-    // 行动菜单浮在棋盘上，其余面板放在棋盘外
+    // 宽窗口里行动菜单浮在棋盘上；小窗和窄窗口棋盘太小，会被盖住，改为放在棋盘下方
     const acts = ui.busy || ui.cheat || ui.engagement ? null : bagPanel(app, b) || actionPanel(app, b, u);
-    const stage = boardStage(app, b, u, refs.board, acts);
-    const panel = acts?.classList.contains('tsrpg-act-menu') ? null : acts;
+    const stage = boardStage(app, b, u, refs.board, small && acts?.classList.contains('tsrpg-act-menu') ? null : acts);
+    const panel = !small && acts?.classList.contains('tsrpg-act-menu') ? null : acts;
 
+    // 角色详情浮在棋盘空位上：平时是选中的单位，悬停时临时换成看的那个；棋盘太小放不下时退回棋盘外
+    const cell = app.cellFor(b.w, 0, b.h, 44), roomy = b.w * cell >= 260 && b.h * cell >= 180;
+    refs.slot = h(`div.${roomy ? 'tsrpg-float-card' : 'tsrpg-unit-slot'}${small ? '.small' : ''}`);
+    if (roomy) stage.append(refs.slot);
+    // 宽窗口：地形小框和详情卡分在左右两个角落
+    if (roomy && !small) stage.append(h('div.tsrpg-terrain-box', refs.hoverInfo));
+    const showCard = (v, at) => {
+        const hidden = !v || ui.busy || ui.engagement;
+        refs.slot.hidden = !!hidden;
+        clear(refs.slot);
+        if (hidden) return;
+        refs.slot.append(roomy ? glanceCard(b, v) : unitCard(b, v, true, app.data.rules, true),
+            button('', () => unitDialog(app, b, v), { icon: 'fa-circle-info', cls: 'tsrpg-card-more', title: '查看完整资料' }));
+        if (roomy) placeCard(app, b, stage, refs.board, refs.slot, [v, u], at);
+    };
+    // 操作提示贴在选中单位对面的边上，伤害预测贴在鼠标对面的边上，都不挡正在看的格子
+    const upper = h('div.tsrpg-map-bar.top'), lower = h('div.tsrpg-map-bar.bottom');
+    ui.showUnit = (v, at) => {
+        if (!small && at) (at[1] >= b.h / 2 ? upper : lower).append(refs.preview);
+        showCard(v || u, at);
+        if (!roomy || small || !at) return;
+        globalThis.requestAnimationFrame?.(() => {
+            const box = stage.querySelector('.tsrpg-terrain-box');
+            if (!box?.isConnected) return;
+            if (v || u) placeCard(app, b, stage, refs.board, refs.slot, [v || u, u], at);
+            placeTerrain(stage, refs.board, refs.slot, box, refs.board.children[at[1] * b.w + at[0]]);
+        });
+    };
+    showCard(u);
+    if (roomy && !refs.slot.hidden) globalThis.requestAnimationFrame?.(() => placeCard(app, b, stage, refs.board, refs.slot, [u]));
+
+    // 确认交战：面板浮在画面中间，盖住棋盘
+    if (ui.engagement && !ui.busy && !ui.cheat) engagementLayer(app, b, root);
+
+    // 一排按钮：平时只有它和地图，其余内容点开才显示；一次只开一个
     const pending = b.pending.filter(e => e.type !== 'phase' || b.pending.length > 1);
-    const focus = s.narration.style === 'detail' ? new Set() : pickFocus(b, pending, s.narration);
-    const pendingList = h('div.tsrpg-events', pending.length
-        ? pending.map(e => h(`div.tsrpg-event${focus.has(e) ? '.focus' : shouldNarrate(e, s.narration) ? '' : '.muted'}`, formatEvent(e)))
-        : h('div.tsrpg-muted', '暂无待发送的行动。'));
+    const toggle = (id, label, icon, title, cls = '') => button(label, () => { ui.drawer = ui.drawer === id ? null : id; app.render(); },
+        { icon, title, cls: `${cls} ${ui.drawer === id ? 'active' : ''}`.trim() });
+    const hud = [
+        h('div.tsrpg-topbar-info', ui.busy ? processStatus(app) : [
+            h('b.tsrpg-turn', `第 ${b.turn} 回合`), status,
+            b.phase === 'player' && !b.result ? h('span.tsrpg-muted', `待行动 ${left}`) : null]),
+        h('div.tsrpg-btn-group',
+            button('撤销', () => undo(app), { icon: 'fa-rotate-left', cls: 'icon', disabled: !ui.undo.length || !!ui.busy, title: '撤销上一步操作' }),
+            button('结束回合', () => endTurn(app, b), { icon: 'fa-forward', cls: 'primary', disabled: !!b.result || b.phase !== 'player' || !!ui.busy })),
+        h('div.tsrpg-btn-group.tools',
+            b.llm?.proposals ? toggle('proposals', '剧情提议', 'fa-book-open-reader', '剧情同步提出的战场变化，等待确认', 'notice') : null,
+            toggle('info', '战况', 'fa-bullseye', '任务、增援和双方角色'),
+            bagButton(app, b),
+            toggle('records', '记录', 'fa-scroll', `行动与记录：待描写 ${pending.length} 条，发送、补充要求和战斗记录`),
+            toggle('more', '更多', 'fa-ellipsis', '仅结算回合、暂停、回溯、手动修改、战场信息、结束战斗')),
+    ];
+    const drawer = drawerPanel(app, b, shown, pending);
+    if (small || !app.hud) add(root, h('div.tsrpg-topbar', hud));
+    else add(app.hud, hud);
 
-    if (s.ui.layout === 'compact') {
-        // 状态卡固定高度：选中 > 回放中行动的单位 > 任务；悬停时临时换成看的那个单位
-        const acting = ui.playback?.effects?.[0]?.uid;
-        const base = acting ? E.getUnit(b, acting) : u;
-        const content = v => v ? unitCard(b, v, true, app.data.rules, true) : missionCard(b);
-        refs.slot = h('div.tsrpg-unit-slot', content(base));
-        ui.showUnit = v => { if (!ui.busy) clear(refs.slot).append(content(v || base)); };
-        const noteInput = h('input.text_pole', { type: 'text', value: ui.note, placeholder: '补充要求（可选），会和战斗结果一起发送', oninput: e => { ui.note = e.target.value; } });
+    if (small) {
         add(root,
-            h('div.tsrpg-topbar',
-                h('div.tsrpg-topbar-info', h('b', `第 ${b.turn} 回合`), status,
-                    b.phase === 'player' && !b.result ? h('span.tsrpg-muted', `待行动 ${left}`) : null),
-                h('div.tsrpg-btn-group',
-                    button('撤销', () => undo(app), { icon: 'fa-rotate-left', disabled: !ui.undo.length || !!ui.busy, title: '撤销上一步操作' }),
-                    button('结束回合', () => endTurn(app, b), { icon: 'fa-forward', cls: 'primary', disabled: !!b.result || b.phase !== 'player' || !!ui.busy }),
-                    quietTurnButton(app, b)),
-                h('div.tsrpg-btn-group.tools', pauseButton(app, b))),
-            roster(app, b, shown),
-            h('div.tsrpg-board-wrap', stage, cutIn(b, ui)),
-            h('div.tsrpg-item-line', h('div.tsrpg-terrain-line', refs.hoverInfo), bagButton(app, b)),
-            processStatus(app),
-            growthPanel(app, b),
-            ui.engagement && !ui.busy ? null : refs.slot,
-            ui.busy ? null : ui.cheat ? manualPanel(app, b) : ui.engagement ? engagementPanel(app, b) : panel,
-            refs.preview,
-            h('div.tsrpg-row.tsrpg-send-row',
-                noteInput,
-                button('发送行动', () => dispatch(app, b), { icon: 'fa-paper-plane', disabled: !!ui.busy || (!b.pending.length && !ui.note.trim()) }),
-                skipButton(app, b),
-                b.llm?.proposals ? button('处理剧情提议', () => { app.setLayout('float'); app.setTab('battle'); }, { icon: 'fa-scroll' }) : null,
-                button('取消选择', () => { ui.sel = null; ui.mode = 'idle'; app.render(); }, { disabled: !ui.sel })),
-            h('details.tsrpg-battle-management', { open: ui.showPending, ontoggle: e => { ui.showPending = e.target.open; } },
-                h('summary', `行动与记录（待描写 ${pending.length}）`),
-                pendingList,
-                b.log.length ? [h('div.tsrpg-muted', '最近的战斗记录'), h('div.tsrpg-events', b.log.slice(-20).map(l => h('div.tsrpg-event', l)))] : null),
-            h('details.tsrpg-battle-management', { open: ui.cheat || ui.showManage, ontoggle: e => { ui.showManage = e.target.open; } },
-                h('summary', '战斗管理'),
-                manualToggle(app),
-                rewindButton(app, b),
-                button('结束战斗', () => endBattle(app), { icon: 'fa-flag-checkered', cls: 'danger', disabled: !!ui.busy })),
-        );
+            drawer ? h('div.tsrpg-drawer', { 'data-scroll': 'drawer' }, drawer) : null,
+            h('div.tsrpg-battle',
+                h('div.tsrpg-board-wrap', stage, cutIn(b, ui)),
+                h('div.tsrpg-side',
+                    growthPanel(app, b),
+                    ui.busy ? null : ui.cheat ? manualPanel(app, b) : panel,
+                    refs.preview,
+                    roomy ? null : refs.slot,
+                    refs.hoverInfo)));
         return;
     }
+    const cheatFloat = () => h('div.tsrpg-float-box', h('div.tsrpg-row', h('div.tsrpg-spacer'),
+        button(ui.cheatLeft ? '移到右边' : '移到左边', () => { ui.cheatLeft = !ui.cheatLeft; app.render(); }, { icon: ui.cheatLeft ? 'fa-arrow-right' : 'fa-arrow-left', cls: 'ghost', title: '挡住要点的格子时换一边' }),
+        manualToggle(app)), manualPanel(app, b));
+    const cheating = !ui.busy && ui.cheat;
+    const edge = u && u.y >= b.h / 2 ? upper : lower;
+    add(edge, ui.busy || ui.cheat ? null : panel);
+    add(lower, refs.preview, roomy ? null : [refs.slot, h('div.tsrpg-terrain-line', refs.hoverInfo)]);
+    add(root, h('div.tsrpg-map',
+        h('div.tsrpg-board-wrap', stage, cutIn(b, ui)),
+        upper, lower,
+        h('div.tsrpg-map-float.left', { 'data-scroll': 'map-left' }, growthPanel(app, b), cheating && ui.cheatLeft ? cheatFloat() : null),
+        h('div.tsrpg-map-float.right', { 'data-scroll': 'map-right' }, cheating && !ui.cheatLeft ? cheatFloat() : null, drawer)));
+}
 
+/** 从右上角按钮展开的内容；没有展开时返回 null */
+function drawerPanel(app, b, shown, pending) {
+    const s = app.settings, ui = app.bs;
+    const box = (id, label, ...content) => h(`div.tsrpg-drawer-box.${id}`, { role: 'region', 'aria-label': label }, content);
+    if (ui.drawer === 'proposals') return ui.busy || !b.llm?.proposals ? null : box('proposals', '剧情提议', proposalPanel(app, b));
+    if (ui.drawer === 'info') {
+        const waves = !b.result && upcomingWaves(b);
+        return box('info', '战况',
+            h('b.tsrpg-map-name', b.mapName),
+            h('div.tsrpg-mission.slim',
+                h('i.fa-solid.fa-bullseye'), ' ', b.result ? `${b.result === 'victory' ? '胜利' : '战败'}：${b.resultReason || ''}` : missionText(b),
+                waves ? h('div.tsrpg-muted', h('i.fa-solid.fa-people-group'), ` 增援：${waves}`) : null,
+                b.fog?.enabled ? h('div.tsrpg-muted', h('i.fa-solid.fa-smog'), E.fogOn(b, 'E') ? ' 战争迷雾：双方都只能看到视野内的敌人' : ' 战争迷雾：我方只能看到视野内的敌人') : null),
+            roster(app, b, shown));
+    }
+    if (ui.drawer === 'more') {
+        return box('more', '更多操作',
+            quietTurnButton(app, b), pauseButton(app, b), rewindButton(app, b), manualToggle(app),
+            button('战场信息', () => textDialog(app.panel, 'LLM 看到的战场信息', app.battleContext(), { note: '自动注入与 {{srpg}} 宏的内容。可在「设置 → LLM 读取战场」中调整。' }), { icon: 'fa-eye', title: '查看 LLM 看到的战场信息' }),
+            button('结束战斗', () => endBattle(app), { icon: 'fa-flag-checkered', title: '结束 / 放弃战斗', disabled: !!ui.busy }));
+    }
+    if (ui.drawer !== 'records') return null;
+    const focus = s.narration.style === 'detail' ? new Set() : pickFocus(b, pending.filter(e => !e.described), s.narration);
     const noteBox = textArea(ui.note, v => { ui.note = v; }, 2, '补充要求（可选）：例如“着重描写骑士的心理”。会和战斗结果一起发送。');
     noteBox.addEventListener('input', e => { ui.note = e.target.value; });
-
-    // 状态卡：悬停时临时换成看的那个单位；确认交战时双方都在交战面板里，不再显示
-    const card = v => v && v !== u ? unitCard(b, v, true, app.data.rules) : u ? unitCard(b, u, false, app.data.rules)
-        : h('div.tsrpg-side-hint', h('i.fa-solid.fa-hand-pointer'), ' 点击我方单位选择，右键取消。悬停查看地形与敌人。');
-    refs.slot = h('div.tsrpg-side-slot', card());
-    ui.showUnit = v => { if (!ui.busy) clear(refs.slot).append(card(v)); };
-    const fighting = !!ui.engagement && !ui.busy && !ui.cheat;
-
     const sendLabel = { send: '发送给 LLM', fill: '填入输入框', preview: '预览并发送' }[s.send.mode];
-
-    add(root,
-        h('div.tsrpg-topbar',
-            h('div.tsrpg-topbar-info',
-                h('b.tsrpg-map-name', b.mapName), h('span.tsrpg-turn', `第 ${b.turn} 回合`), status,
-                b.fog?.enabled ? h('span.tsrpg-tag', { title: E.fogOn(b, 'E') ? '战争迷雾：双方都只能看到视野内的敌人' : '战争迷雾：我方只能看到视野内的敌人' }, h('i.fa-solid.fa-smog'), ' 迷雾') : null,
-                b.phase === 'player' && !b.result ? h('span.tsrpg-muted', `待行动 ${left}`) : null),
-            h('div.tsrpg-btn-group',
-                button('撤销', () => undo(app), { icon: 'fa-rotate-left', disabled: !ui.undo.length || !!ui.busy, title: '撤销上一步操作' }),
-                button('结束回合', () => endTurn(app, b), { icon: 'fa-forward', cls: 'primary', disabled: !!b.result || b.phase !== 'player' || !!ui.busy }),
-                quietTurnButton(app, b)),
-            // 不常用的操作只显示图标（悬停查看说明）
-            h('div.tsrpg-btn-group.tools',
-                pauseButton(app, b),
-                rewindButton(app, b),
-                manualToggle(app),
-                button('', () => textDialog(app.panel, 'LLM 看到的战场信息', app.battleContext(), { note: '自动注入与 {{srpg}} 宏的内容。可在「设置 → LLM 读取战场」中调整。' }), { icon: 'fa-eye', title: '查看 LLM 看到的战场信息' }),
-                button('', () => endBattle(app), { icon: 'fa-flag-checkered', title: '结束 / 放弃战斗' })),
-        ),
-        h('div.tsrpg-mission',
-            h('i.fa-solid.fa-bullseye'), ' ', b.result ? `${b.result === 'victory' ? '胜利' : '战败'}：${b.resultReason || ''}` : missionText(b),
-            !b.result && upcomingWaves(b) ? h('div.tsrpg-muted', h('i.fa-solid.fa-people-group'), ` 增援：${upcomingWaves(b)}`) : null),
-        h('div.tsrpg-battle',
-            h('div.tsrpg-board-wrap', stage, cutIn(b, ui)),
-            // 右栏单独滚动，和棋盘一起留在画面里；换了操作步骤时回到顶端
-            h('div.tsrpg-side', { 'data-scroll': `side-${fighting ? 'fight' : ui.mode}-${ui.sel || ''}`, style: { '--side-max': `${Math.max(320, (app.body?.clientHeight || 700) - 24)}px` } },
-                processStatus(app),
-                growthPanel(app, b),
-                ui.busy ? null : proposalPanel(app, b),
-                ui.busy ? null : ui.cheat ? manualPanel(app, b) : fighting ? engagementPanel(app, b) : panel,
-                refs.preview,
-                fighting ? null : refs.slot,
-                ui.busy || ui.cheat || fighting || (ui.bag && panel) ? null : h('div.tsrpg-row', bagButton(app, b)),
-                refs.hoverInfo,
-                h('div.tsrpg-side-card',
-                    h('div.tsrpg-section-title', h('i.fa-solid.fa-scroll'), ' 待发送的行动', h('small.tsrpg-muted', `${pending.length ? ` ${pending.length} 条` : ''}（${s.narration.style === 'detail' ? '' : '左侧有竖线＝描写重点，'}灰色＝按设置不描写）`)),
-                    pendingList,
-                    noteBox,
-                    h('div.tsrpg-row',
-                        button(sendLabel, () => dispatch(app, b), { icon: 'fa-paper-plane', cls: 'primary' }),
-                        skipButton(app, b))),
-                h('details.tsrpg-log.tsrpg-side-card', { open: ui.showLog, ontoggle: e => { ui.showLog = e.target.open; } },
-                    h('summary', h('i.fa-solid.fa-book'), ` 战斗记录（${b.log.length}）`),
-                    h('div.tsrpg-events', b.log.slice(-80).map(l => h('div.tsrpg-event', l)))),
-            ),
-        ),
-    );
+    return box('records', '行动与记录',
+        h('div.tsrpg-side-card',
+            h('div.tsrpg-section-title', h('i.fa-solid.fa-scroll'), ' 待发送的行动', h('small.tsrpg-muted', `${pending.length ? ` ${pending.length} 条` : ''}（${s.narration.style === 'detail' ? '' : '左侧有竖线＝描写重点，'}灰色＝按设置不描写）`)),
+            h('div.tsrpg-events', pending.length
+                ? pending.map(e => h(`div.tsrpg-event${focus.has(e) ? '.focus' : !e.described && shouldNarrate(e, s.narration) ? '' : '.muted'}`, eventLine(e)))
+                : h('div.tsrpg-muted', '暂无待发送的行动。')),
+            noteBox,
+            h('div.tsrpg-row',
+                button(sendLabel, () => dispatch(app, b), { icon: 'fa-paper-plane', cls: 'primary', disabled: !!ui.busy }),
+                skipButton(app, b))),
+        h('details.tsrpg-log.tsrpg-side-card', { open: ui.showLog, ontoggle: e => { ui.showLog = e.target.open; } },
+            h('summary', h('i.fa-solid.fa-book'), ` 战斗记录（${b.log.length}）`),
+            h('div.tsrpg-events', b.log.slice(-80).map(l => h('div.tsrpg-event', l)))));
 }
 
 const approx = value => Number(value.toFixed(1));
@@ -1068,24 +1183,13 @@ function hpForecast(u, after, fate = '') {
     const lo = Math.min(next, u.hp), hi = Math.max(next, u.hp);
     const ko = next <= 0 && u.hp > 0;
     // 将损失 / 回复的部分直接画在血条上（标出 −伤害；击败时标出「击败」）
-    const chunk = hi > lo ? h(`div.tsrpg-fbar-${next < u.hp ? 'loss' : 'gain'}`, { style: { left: pct(lo), width: pct(hi - lo) } },
-        h('span', ko ? fate === 'maybe' ? '可能击败' : '击败' : `${next < u.hp ? '−' : '+'}${hi - lo}`)) : null;
+    const chunk = hi > lo ? h(`div.tsrpg-fbar-${next < u.hp ? 'loss' : 'gain'}`, { style: { left: pct(lo), width: pct(hi - lo) } }) : null;
+    // 数字单独一层，不受损失段宽度限制：段够宽时居中，太窄时从段的一端向血条中间延伸
+    const at = (hi - lo) / max >= 0.45 ? { left: pct(lo), width: pct(hi - lo), textAlign: 'center' } : hi / max >= 0.5 ? { right: pct(max - hi) } : { left: pct(lo) };
+    const label = chunk ? h('span.tsrpg-fbar-num', { style: at }, ko ? fate === 'maybe' ? '可能击败' : '击败' : `${next < u.hp ? '−' : '+'}${hi - lo}`) : null;
     return h(`div.tsrpg-fbar.side-${u.side}${ko ? '.ko' : ''}`, { title: `HP ${u.hp}/${u.maxHp}${next !== u.hp ? ` → ${next}` : ''}` },
-        h('div.tsrpg-fbar-keep', { style: { width: pct(lo) } }), ...tempSegments(u, 'tsrpg-fbar-temp'), chunk,
+        h('div.tsrpg-fbar-keep', { style: { width: pct(lo) } }), ...tempSegments(u, 'tsrpg-fbar-temp'), chunk, label,
         chunk ? null : h('span.tsrpg-fbar-text', `${u.hp}/${u.maxHp}`));
-}
-
-/** 交战预测的一侧：头像、名字、HP 变化，下面是大血条和一个小标签 */
-function forecastSide(u, after, tag, rules, cls = '', tempAfter = 0, fate = '') {
-    const next = Math.max(0, after);
-    const temp = u.hp > 0 ? E.tempHp(u) : 0;
-    return h(`div.tsrpg-fc-side${cls}`,
-        h('div.tsrpg-fc-name', renderToken(u), h('b', u.name),
-            h('small.tsrpg-fc-hp', next === u.hp ? `${u.hp}/${u.maxHp}` : `${u.hp} → ${next}`),
-            temp ? h('small.tsrpg-fc-temp', { title: '临时HP：先于HP承受伤害，到期消失' }, `临时 ${tempAfter === temp ? temp : `${temp}→${tempAfter}`}`) : null,
-            E.toughApplies(u, rules) ? h('small.tsrpg-fc-tough', { title: '韧性：防御或反击各消耗1点' }, `🛡${E.toughLeft(u)}`) : null),
-        hpForecast(u, after, fate),
-        tag ? h('div.tsrpg-fc-tag', tag) : null);
 }
 
 /** 一次交战的预计 HP（按命中计算；被援护时由援护者承受；反击 / 先攻计入攻击者） */
@@ -1122,75 +1226,184 @@ function engagementForecast(app, b) {
     return forecastHp(b, actor, skill || null, targets, app.data.rules);
 }
 
-function previewCard(b, actor, target, rules, skill, reaction, defendingView = false) {
-    const p = exchangePreview(b, actor, target, rules, skill, reaction);
-    const targetAfter = E.hpAfterDamage(target, p.hit > 0 ? p.damage : 0);
-    const tempLeft = (u, dmg) => Math.max(0, E.tempHp(u) - dmg);
-    const countered = p.responds && (p.firstStrike || targetAfter > 0);
-    const actorAfter = countered ? E.hpAfterDamage(actor, p.counter) : actor.hp;
-    // 目标一侧的标签：命中率，以及防御 / 韧性耗尽等状态
-    const state = reaction === 'defend' && !target.object ? ' · 防御' : !target.object && E.isFoe(actor, target) && !E.canBrace(target, rules) ? ' · 韧性耗尽' : '';
-    const fate = p.hit > 0 ? koFate(p.range, target) : '', counterFate = countered && p.counterHit > 0 ? koFate(p.counterRange, actor) : '';
-    const hurt = (range, f) => ` · 伤害 ${rangeText(range)}${f ? ` · ${FATE_TEXT[f]}` : ''}`;
-    const hit = forecastSide(target, targetAfter, `命中 ${p.hit}%${state}${hurt(p.range, fate)}`, rules, defendingView ? '' : '.right', tempLeft(target, p.hit > 0 ? p.damage : 0), fate);
-    const strikeTag = countered ? `${p.firstStrike ? '先攻' : '反击'} 命中 ${p.counterHit}%${hurt(p.counterRange, counterFate)}` : p.responds ? `击败则无反击（否则反击 ${rangeText(p.counterRange)}）` : '无反击';
-    const strike = forecastSide(actor, actorAfter, strikeTag, rules, defendingView ? '.right' : '', tempLeft(actor, countered ? p.counter : 0), counterFate);
-    // 兵种克制：进攻方向，以及对方反击时的方向
-    const edges = [[actor, target], ...(p.responds ? [[target, actor]] : [])].map(([a, d]) => {
-        const label = E.matchupLabel(E.matchup(b, a, d));
-        return label ? `${E.unitTypeName(b, a)}→${E.unitTypeName(b, d)}：${label}` : '';
+/** 多目标技能：每个目标一行血条预览 */
+function targetRows(b, actor, skill, targets, rules, map) {
+    return h('div.tsrpg-exchange-card.tsrpg-multi-forecast', targets.map(t => {
+        const c = E.coverFor(b, actor, t, skill);
+        const v = c ? c.unit : t;
+        const p = exchangePreview(b, actor, v, rules, skill, E.defaultReaction(b, actor, v, rules, skill, !!c));
+        const fate = p.hit > 0 ? koFate(p.range, v) : '';
+        const answer = p.responds ? `反击 ${rangeText(p.counterRange)}` : p.reaction === 'defend' && !v.object ? '防御' : '';
+        return h('div.tsrpg-fc-row', renderToken(v), h('b', v.name), hpForecast(v, map.get(v.uid) ?? v.hp, fate),
+            h('small', `${c ? `援护${t.name} · ` : ''}${E.isFoe(actor, v) ? '' : '误伤 · '}命中 ${p.hit}% · 伤害 ${rangeText(p.range)}${fate ? ` · ${FATE_TEXT[fate]}` : ''}${answer ? ` · ${answer}` : ''}`));
+    }));
+}
+
+/** 从现在的位置能打到同一个目标的攻击方式：普通攻击和伤害技能。换回最初选的技能时，沿用当时瞄准的格子 */
+function attackWays(b, ui, actor, plan) {
+    if (!canControl(b, actor)) return [];
+    plan.first ||= { skillId: plan.skillId, x: plan.x, y: plan.y };
+    if (!plan.aim) {
+        const skill = plan.skillId && actor.skills.find(sk => sk.id === plan.skillId);
+        const foes = skill ? shownTargets(b, ui, E.skillAffected(b, actor, skill, plan.x, plan.y)).filter(t => E.isFoe(actor, t)) : [];
+        plan.aim = plan.targetId || (foes.find(t => t.x === plan.x && t.y === plan.y) || foes[0])?.uid || null;
+    }
+    const foe = plan.aim && E.getUnit(b, plan.aim), ways = [];
+    if (foe && E.attackTargets(b, actor).includes(foe)) ways.push({ skill: null, plan: { skillId: undefined, targetId: foe.uid, x: undefined, y: undefined } });
+    for (const skill of shownSkills(b, actor)) {
+        if (skill.kind === 'support' || skillBlock(b, actor, skill)) continue;
+        const [x, y] = plan.first.skillId === skill.id ? [plan.first.x, plan.first.y] : foe ? [foe.x, foe.y] : [];
+        if (!E.skillTargetTiles(b, actor, skill).some(([tx, ty]) => tx === x && ty === y)) continue;
+        if (plan.first.skillId !== skill.id && !E.skillAffected(b, actor, skill, x, y).includes(foe)) continue;
+        ways.push({ skill, plan: { skillId: skill.id, targetId: undefined, x, y } });
+    }
+    return ways;
+}
+
+/** 交战确认浮层：始终在可见区域中间，不随页面滚动；点面板外、右键或 Esc 取消 */
+const focusedPlans = new WeakSet();
+function engagementLayer(app, b, root) {
+    const plan = app.bs.engagement, panel = engagementPanel(app, b);
+    const shade = h('div.tsrpg-engage-shade', {
+        style: { height: `${app.body?.clientHeight || 600}px` },
+        onmousedown: e => { if (e.target === shade && e.button === 0) stepBack(app, b); },
+        oncontextmenu: e => { e.preventDefault(); stepBack(app, b); },
+        onkeydown: e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); stepBack(app, b); } },
+    }, panel);
+    add(root, h('div.tsrpg-engage-layer', shade));
+    // 小窗高度随内容变化，平时只有地图那么高：确认时临时加高，放得下整个面板
+    if (app.settings.ui.layout === 'compact' && app.body?.clientHeight) {
+        app.body.style.setProperty('--tsrpg-need', `${panel.scrollHeight + 26}px`);
+        shade.style.height = `${app.body.clientHeight}px`;
+    }
+    // 内容排好后再量一次高度；只在刚打开时把焦点放到「战斗」上，之后的重绘不抢焦点
+    // 等鼠标按下的默认行为结束，否则浏览器会把焦点移走，回车和 Esc 就不起作用
+    setTimeout(() => {
+        if (!shade.isConnected) return;
+        if (app.body?.clientHeight) shade.style.height = `${app.body.clientHeight}px`;
+        // 切换攻击方式或开关后会重画，焦点留在刚点的按钮上
+        const key = focusedPlans.has(plan) ? plan.focus : 'fight';
+        focusedPlans.add(plan); plan.focus = null;
+        if (key) panel.querySelector?.(`[data-key="${key}"]`)?.focus({ preventScroll: true });
+    }, 0);
+}
+
+/** 一次一对一交战的预测：双方结算后的 HP、能否击败、兵种克制和计量变化 */
+function duelForecast(b, actor, foe, skill, reaction, rules) {
+    const p = exchangePreview(b, actor, foe, rules, skill, reaction);
+    const dealt = p.hit > 0 ? p.damage : 0, foeAfter = E.hpAfterDamage(foe, dealt);
+    const countered = p.responds && (p.firstStrike || foeAfter > 0), taken = countered ? p.counter : 0;
+    const edges = [[actor, foe], ...(p.responds ? [[foe, actor]] : [])].map(([x, d]) => {
+        const label = E.matchupLabel(E.matchup(b, x, d));
+        return label ? `${E.unitTypeName(b, x)}→${E.unitTypeName(b, d)}：${label}` : '';
     }).filter(Boolean);
-    const changes = E.gaugeChanges(skill?.gauges, target);
-    return h('div.tsrpg-exchange-card', { title: `命中伤害 ${rangeText(p.range)}，命中率 ${p.hit}%，期望伤害 ≈${approx(p.expectedDamage)}${p.responds ? `；${p.firstStrike ? '先攻' : '存活后反击'} ${rangeText(p.counterRange)}，命中率 ${p.counterHit}%` : ''}` },
-        h('div.tsrpg-forecast', defendingView ? [hit, h('div.tsrpg-fc-vs', '⚔'), strike] : [strike, h('div.tsrpg-fc-vs', '⚔'), hit]),
-        edges.length ? h('div.tsrpg-edge', h('i.fa-solid.fa-chess'), ` 兵种克制　${edges.join('；')}`) : null,
-        changes.length ? h('div.tsrpg-edge', `命中后${changes.map(c => `${c.gauge.name} ${c.from}→${c.to}`).join('、')}`) : null,
-        p.firstStrike && counterFate ? h('div.tsrpg-warn', defendingView ? '我方先攻可能击败对手，使其无法出手。' : '我方存在先被击败、无法出手的风险。') : null);
+    const changes = E.gaugeChanges(skill?.gauges, foe);
+    return {
+        ...p, countered, foeAfter, actorAfter: taken ? E.hpAfterDamage(actor, taken) : actor.hp,
+        foeTemp: Math.max(0, E.tempHp(foe) - dealt), actorTemp: Math.max(0, E.tempHp(actor) - taken),
+        fate: p.hit > 0 ? koFate(p.range, foe) : '', counterFate: countered && p.counterHit > 0 ? koFate(p.counterRange, actor) : '',
+        notes: [
+            edges.length ? h('div.tsrpg-edge', h('i.fa-solid.fa-chess'), ` 兵种克制　${edges.join('；')}`) : null,
+            changes.length ? h('div.tsrpg-edge', `命中后${changes.map(c => `${c.gauge.name} ${c.from}→${c.to}`).join('、')}`) : null],
+    };
 }
 
-/** 多目标技能：每个目标一行血条预览，攻击者合计反击 */
-function multiForecast(b, actor, skill, targets, rules) {
-    const map = forecastHp(b, actor, skill, targets, rules);
-    return h('div.tsrpg-exchange-card.tsrpg-multi-forecast',
-        forecastSide(actor, map.get(actor.uid) ?? actor.hp, map.has(actor.uid) ? '会受到反击' : '无反击', rules),
-        targets.map(t => {
-            const c = E.coverFor(b, actor, t, skill);
-            const v = c ? c.unit : t;
-            const p = exchangePreview(b, actor, v, rules, skill, E.defaultReaction(b, actor, v, rules, skill, !!c));
-            const fate = p.hit > 0 ? koFate(p.range, v) : '';
-            return h('div.tsrpg-fc-row', renderToken(v), h('b', v.name), hpForecast(v, map.get(v.uid) ?? v.hp, fate),
-                h('small', `${c ? `援护${t.name} · ` : ''}${E.isFoe(actor, v) ? '' : '误伤 · '}命中 ${p.hit}% · 伤害 ${rangeText(p.range)}${fate ? ` · ${FATE_TEXT[fate]}` : ''}${p.responds ? ` · 反击 ${rangeText(p.counterRange)}` : ''}`));
-        }));
+/** 对阵画面的零件：立绘、HP 与血条、命中与伤害、一种攻击或应对方式、「战斗表现」开关 */
+const duelPicture = (u, cls) => h(`div.tsrpg-versus-half.${cls}.side-${u.side}`,
+    h('span.tsrpg-versus-letter', u.icon || u.name.slice(0, 1)), portraitImg(u, 'wide'), h('b', { title: u.name }, u.name));
+const duelLife = (u, after, fate, tempAfter, rules) => [
+    h('div.tsrpg-duel-hp',
+        h('small.tsrpg-fc-hp', after === u.hp ? `${u.hp}/${u.maxHp}` : `${u.hp} → ${after}`),
+        E.tempHp(u) ? h('small.tsrpg-fc-temp', { title: '临时HP：先于HP承受伤害，到期消失' }, `临时 ${tempAfter === E.tempHp(u) ? tempAfter : `${E.tempHp(u)}→${tempAfter}`}`) : null,
+        E.toughApplies(u, rules) ? h('small.tsrpg-fc-tough', { title: '韧性：防御或反击各消耗1点' }, `🛡${E.toughLeft(u)}`) : null),
+    hpForecast(u, after, fate)];
+const duelStrike = (hit, range, fate) => h('div.tsrpg-duel-strike', h('span', `命中 ${hit}%`), h('span', `伤害 ${rangeText(range)}`), fate ? h('b', FATE_TEXT[fate]) : null);
+const duelNoStrike = () => h('div.tsrpg-duel-strike', h('span', '不会还手'));
+function duelWay({ icon, title, note, hint, key, active, disabled, onClick }) {
+    const attrs = { title: hint, ...(onClick ? { type: 'button', 'aria-pressed': String(!!active), 'data-key': key, disabled: !!disabled, onclick: onClick } : {}) };
+    return h(`${onClick ? 'button.menu_button.tsrpg-btn' : 'div'}.tsrpg-way${active ? '.active' : ''}`, attrs,
+        h(`i.fa-solid.${icon}`), h('span.tsrpg-way-name', title), note ? h('small', note) : null);
 }
+const attackWay = (u, sk, extra) => duelWay({
+    icon: sk ? skillIcon(sk) : 'fa-khanda', title: sk ? sk.name : u.weaponName || '普通攻击', note: sk ? skillShort(sk) : '',
+    hint: sk ? skillInfo(u, sk) : attackBrief(u), ...extra });
+const duelWays = (label, ways) => h('div.tsrpg-ways', { role: 'group', 'aria-label': label, 'data-scroll': 'ways' }, ways);
+/** 中间一栏；off 为不能打开的原因 */
+function duelMiddle(app, onChange, off = '') {
+    const prefs = app.settings.ui, on = !!prefs.battleScene && !off;
+    return h('div.tsrpg-duel-mid',
+        h('small', '战斗表现'),
+        h('button.menu_button.tsrpg-btn.tsrpg-switch', {
+            type: 'button', role: 'switch', 'aria-checked': String(on), 'aria-label': '战斗表现', 'data-key': 'scene', disabled: !!off,
+            title: off || 'ON：结算后请 LLM 描写这次交战\nOFF：只结算',
+            onclick: () => { prefs.battleScene = !on; app.save?.(); onChange(); },
+        }, h(`span${on ? '.on' : ''}`, 'ON'), h(`span${on ? '' : '.on'}`, 'OFF')),
+        h('div.tsrpg-fc-vs', '⚔'));
+}
+const duelSide = (cls, title, ...content) => {
+    const [top, ways] = content;
+    return h(`div.tsrpg-duel-side${cls}`, top, h('small.tsrpg-duel-title', title), ways);
+};
 
+/**
+ * 战斗确认：左边是攻击方和攻击方式，右边是对手和它的应对方式，中间是「战斗表现」开关。
+ * 命中和伤害写在出手的一方下面，血条显示这一方会损失多少。
+ */
 function engagementPanel(app, b) {
-    const plan = app.bs.engagement;
+    const plan = app.bs.engagement, rules = app.data.rules;
     const actor = E.getUnit(b, plan.unitId);
-    const skill = plan.skillId && actor?.skills.find(sk => sk.id === plan.skillId);
+    const skill = plan.skillId && actor?.skills.find(sk => sk.id === plan.skillId) || null;
     const target = plan.targetId && E.getUnit(b, plan.targetId);
     const targets = actor ? skill ? shownTargets(b, app.bs, E.skillAffected(b, actor, skill, plan.x, plan.y)) : target ? [target] : [] : [];
-    const covered = t => actor && E.coverFor(b, actor, t, skill);
-    return h('div.tsrpg-engagement',
-        h('div.tsrpg-section-title', h('i.fa-solid.fa-khanda'), ' 战斗确认'),
-        h('b', { title: skill ? skillInfo(actor, skill) : '' }, `${actor?.name || '单位'} → ${skill ? skill.name : target?.name || '目标'}`),
-        targets.length === 1 ? versusBanner(actor, covered(targets[0])?.unit || targets[0]) : null,
-        targets.length > 1 ? multiForecast(b, actor, skill, targets, app.data.rules) : targets.map(t => {
-            const c = covered(t);
-            if (!c) return previewCard(b, actor, t, app.data.rules, skill, E.defaultReaction(b, actor, t, app.data.rules, skill));
-            return [h('div.tsrpg-warn', `【援护】${c.unit.name}将替${t.name}承受这次攻击（不反击）`),
-                previewCard(b, actor, c.unit, app.data.rules, skill, E.defaultReaction(b, actor, c.unit, app.data.rules, skill, true))];
-        }),
+    const change = (key, apply) => () => { apply?.(); plan.focus = key; app.render(); };
+
+    // 只有一个目标时，右边是实际承受攻击的单位（被援护时是援护者）
+    const cover = targets.length === 1 ? E.coverFor(b, actor, targets[0], skill) : null;
+    const foe = targets.length === 1 ? cover?.unit || targets[0] : null;
+    const p = foe && duelForecast(b, actor, foe, skill, E.defaultReaction(b, actor, foe, rules, skill, !!cover), rules);
+    const hp = targets.length > 1 ? forecastHp(b, actor, skill, targets, rules) : new Map();
+
+    const current = way => (way.skill?.id || '') === (plan.skillId || '');
+    const ways = actor ? attackWays(b, app.bs, actor, plan) : [];
+    // 对手的应对由 AI 决定，这里只显示
+    const response = !p ? null
+        : foe.object ? ['fa-ban', '无法应对', '']
+        : !E.isFoe(actor, foe) ? ['fa-triangle-exclamation', '误伤我方', '']
+        : p.responds ? [p.firstStrike ? 'fa-bolt' : 'fa-reply', p.firstStrike ? '先攻' : '反击', p.countered ? '' : '被击败则无法反击']
+        : p.reaction === 'defend' ? ['fa-shield', cover ? '援护防御' : '防御', '伤害已减少']
+        : ['fa-heart-crack', '承受', E.canBrace(foe, rules) ? '无法反击' : '韧性耗尽'];
+
+    return h('div.tsrpg-engagement', { role: 'dialog', 'aria-label': '战斗确认' },
+        actor ? h('div.tsrpg-duel',
+            duelPicture(actor, 'left'),
+            duelMiddle(app, change('scene')),
+            foe ? duelPicture(foe, 'right') : h('div.tsrpg-versus-half.right.side-enemy.many', h('div.tsrpg-duel-crowd', targets.slice(0, 5).map(t => renderToken(t))), h('b', targets.length ? `${targets.length} 个目标` : '没有目标')),
+            duelSide('', '攻击方式',
+                [duelLife(actor, p ? p.actorAfter : hp.get(actor.uid) ?? actor.hp, p?.counterFate, p ? p.actorTemp : E.tempHp(actor), rules), p ? duelStrike(p.hit, p.range, p.fate) : null],
+                ways.length > 1
+                    ? duelWays('攻击方式', ways.map(way => {
+                        const key = `way-${way.skill?.id || 'attack'}`;
+                        return attackWay(actor, way.skill, { key, active: current(way), onClick: change(key, () => Object.assign(plan, way.plan)) });
+                    }))
+                    : attackWay(actor, skill)),
+            foe ? duelSide('.right', '应对方式',
+                [duelLife(foe, p.foeAfter, p.fate, p.foeTemp, rules), p.countered ? duelStrike(p.counterHit, p.counterRange, p.counterFate) : duelNoStrike()],
+                duelWay({ icon: response[0], title: response[1], note: response[2], hint: '由对手自动选择' })) : null) : null,
+        cover ? h('div.tsrpg-warn', `【援护】${foe.name}将替${targets[0].name}承受这次攻击（不反击）`) : null,
+        targets.length > 1 ? targetRows(b, actor, skill, targets, rules, hp) : null,
+        p?.notes,
+        p?.firstStrike && p.counterFate ? h('div.tsrpg-warn', '我方存在先被击败、无法出手的风险。') : null,
         !targets.length ? h('div.tsrpg-warn', fogView(b, app.bs) ? '范围内没有看得见的目标（迷雾中可能有敌人）；执行仍会消耗技能。' : '范围内没有目标；执行仍会消耗技能。') : null,
         h('div.tsrpg-row.tsrpg-engagement-buttons',
-            button('战斗', () => performEngagement(app, b, false), { icon: 'fa-khanda', cls: 'primary' }),
-            button('战斗并生成描写', () => performEngagement(app, b, true), { icon: 'fa-comment' }),
+            duelConfirm('战斗', () => performEngagement(app, b, !!app.settings.ui.battleScene)),
             button('取消', () => { app.bs.engagement = null; app.render(); })),
     );
 }
+const duelConfirm = (label, onClick) => h('button.menu_button.tsrpg-btn.primary', { type: 'button', 'data-key': 'fight', onclick: onClick }, h('i.fa-solid.fa-khanda'), h('span', label));
 
 export async function performEngagement(app, b, narrate = false) {
     if (app.bs.busy || b.paused || ST.getBattle() !== b || !app.bs.engagement) return;
-    if (narrate && ST.isGenerating()) return toast('warning', 'LLM正在生成，请稍后再选择生成描写。');
+    if (narrate && ST.isGenerating()) return toast('warning', 'LLM 正在生成，请等它写完，或先把「战斗表现」设为 OFF。');
     const plan = app.bs.engagement;
     const actor = E.getUnit(b, plan.unitId);
     const skill = plan.skillId && actor?.skills.find(sk => sk.id === plan.skillId);
@@ -1212,36 +1425,63 @@ export async function performEngagement(app, b, narrate = false) {
         const responses = Object.fromEntries(E.skillAffected(b, actor, skill, plan.x, plan.y).map(react));
         return E.doSkill(b, actor, skill, plan.x, plan.y, app.data.rules, Math.random, responses);
     })).finally(() => { ui.narrating = false; });
-    if (narrate) sendEngagementNarration(app, b, events);
+    if (!narrate) return;
+    sendEngagementNarration(app, b, events?.filter(e => e.type !== 'result'));
+    // 在我方回合分出胜负后不会再有「结束回合」：其余行动和战斗的结局在这里问
+    if (b.result && app.bs === ui && ST.getBattle() === b) await narrateRest(app, b);
 }
 
+/** 还没描写过的待发送行动（「战斗表现」为 ON 的交战已经单独描写过） */
+const fresh = b => b.pending.filter(e => !e.described);
+
 /**
- * 发送「生成描写」：选中的交战必须描写，自上次发送以来的其余行动作为背景信息一并发送，
- * 之后清空待发送列表，避免已经过去的行动在下次发送时被重复要求描写。
+ * 「战斗表现」为 ON：单独请 LLM 描写选中的交战。其他行动不在这里提，留到回合结束时再问；
+ * 写过的交战标上 described 留在待发送列表里，之后的消息会注明已经描写过。
  */
 function sendEngagementNarration(app, b, events) {
     if (!events?.length || ST.getBattle() !== b || b.paused) return false;
     if (ST.isGenerating()) { toast('warning', 'LLM正在生成，本次战斗已保留在待发送行动中。'); return false; }
     let note = app.bs.note;
     if (app.settings.send.includeInput) note = [note, ST.readMainInput().trim()].filter(Boolean).join('\n');
+    // 没有别的行动等着写时，战斗的结局也放进这一次，不为它再写一段
+    const others = fresh(b).filter(e => !events.includes(e) && e.type !== 'result');
+    if (onlyMoves(others)) events = [...events, ...fresh(b).filter(e => e.type === 'result')];
     const chosen = new Set(events);
-    const all = [...b.pending, ...events.filter(e => !b.pending.includes(e))];
+    // 开战信息、回溯和手动修改等说明随第一次描写告诉 LLM，不必再等
+    const notices = fresh(b).filter(e => ['mission', 'rewind', 'manual', 'growth'].includes(e.type) && !chosen.has(e));
     // 用户明确要求描写这次交战：攻击 / 技能不受「描写设置」限制，不能被归为可略过的背景信息
-    const text = composeMessage(b, all, app.settings, note, {
+    const text = composeMessage(b, [...notices, ...events], app.settings, note, {
         force: e => chosen.has(e) && (e.type === 'attack' || e.type === 'skill'),
         background: e => !chosen.has(e),
     });
     if (ST.sendAsUser(text) === false) return false;
-    b.pending = [];
-    logEvents(b, all);
+    logEvents(b, notices);
+    b.pending = b.pending.filter(e => !notices.includes(e));
+    for (const e of events) e.described = true;
     app.bs.note = '';
     ST.saveBattle(); app.render();
     return true;
 }
 
-function askReaction(app, b, request) {
-    const { attacker, target, skill, cover } = request;
-    const fallback = E.defaultReaction(b, attacker, target, app.data.rules, skill, !!cover);
+/** 单独的描写写完后，照常处理其余行动（询问生成还是跳过）；没有其余行动时不用等 */
+async function narrateRest(app, b) {
+    const ui = app.bs, { send } = app.settings;
+    if (worthNarrating(app, b) && (send.timing !== 'key' || extraNote(app) || isKeyMoment(b, fresh(b), app.settings))) {
+        ui.busy = '等 LLM 写完这场交战……'; app.render();
+        await ST.waitGeneration();
+        if (app.bs !== ui) return;
+        ui.busy = null; app.render();
+    }
+    if (ST.getBattle() === b && !b.paused) await autoNarrate(app, b);
+}
+
+/**
+ * 敌人打过来时，和「战斗确认」同样的对阵画面：左边是来袭的敌人和它的攻击方式，右边是我方，选怎么回应。
+ * 不能用的回应也列出来，写明原因。quiet＝仅结算回合，不请 LLM 描写
+ */
+function askReaction(app, b, request, quiet = false) {
+    const { attacker, target, skill, cover } = request, rules = app.data.rules;
+    const fallback = E.defaultReaction(b, attacker, target, rules, skill, !!cover);
     if (target.side !== 'player' || target.object || !E.isFoe(attacker, target) || app.settings.ui.confirmDefense === false || app.isOpen === false) return fallback;
     return new Promise(resolve => {
         const ui = app.bs;
@@ -1253,51 +1493,52 @@ function askReaction(app, b, request) {
             ui.busy = '回合结算中……';
             resolve(value);
         };
-        // 有韧性时可以防御 / 反击，也可以主动承受以保留韧性；韧性耗尽时只能承受。都可以选择生成描写
-        const braced = E.canBrace(target, app.data.rules);
+        // 有韧性时可以防御 / 反击，也可以主动承受以保留韧性；韧性耗尽时只能承受
+        const braced = E.canBrace(target, rules), tough = E.toughApplies(target, rules);
         const guard = braced && E.canDefend(target); // 封印防御时不能防御
-        const tough = E.toughApplies(target, app.data.rules);
-        const responds = E.canRespond(b, attacker, target, app.data.rules, skill, !!cover);
-        const generate = reaction => {
-            if (ST.isGenerating()) return toast('warning', 'LLM正在生成，请稍后再选择生成描写。');
-            settle({ reaction, narrate: true });
+        const responds = E.canRespond(b, attacker, target, rules, skill, !!cover);
+        const cost = tough ? '韧性 −1' : '';
+        const first = responds && exchangePreview(b, attacker, target, rules, skill || null, 'counter').firstStrike;
+        const options = [
+            { id: 'counter', icon: first ? 'fa-bolt' : 'fa-reply', title: '反击', ok: responds, hint: first ? '后手武器：我方先攻一次' : '受击后存活才能还手',
+                note: responds ? [first ? '先攻' : '', cost].filter(Boolean).join(' · ') : !braced ? '韧性耗尽' : cover ? '援护时不能' : E.hasStatus(target, 'seal_counter') ? '被封印' : skill?.noCounter ? '此技不可反击' : '无法反击' },
+            { id: 'defend', icon: 'fa-shield', title: '防御', ok: guard, hint: '放弃反击，减少受到的伤害', note: guard ? cost : !braced ? '韧性耗尽' : '被封印' },
+            { id: 'none', icon: 'fa-heart-crack', title: '承受', ok: true, hint: '不防御也不反击，承受全额伤害', note: braced && tough ? '保留韧性' : '' },
+        ];
+        let choice = guard ? 'defend' : 'none', stops = [];
+        const confirm = () => settle(app.settings.ui.battleScene && !quiet ? { reaction: choice, narrate: true } : choice);
+        const dialog = h('div.tsrpg-dialog.tsrpg-engagement', { role: 'dialog', 'aria-modal': 'true', 'aria-label': '选择应对方式' });
+        const draw = focus => {
+            const p = duelForecast(b, attacker, target, skill || null, choice, rules);
+            const picks = options.map(o => duelWay({ ...o, key: `react-${o.id}`, active: o.id === choice, disabled: !o.ok, onClick: () => { choice = o.id; draw(`react-${o.id}`); } }));
+            const middle = duelMiddle(app, () => draw('scene'), quiet ? '仅结算回合，不请 LLM 描写' : '');
+            const go = duelConfirm('确定', confirm), cancel = button('取消本次回合', () => settle(null));
+            add(clear(dialog),
+                h('b', `${attacker.name}即将${skill ? `使用【${skill.name}】攻击` : '攻击'}${cover ? `${cover.name}，由${target.name}援护承受` : target.name}`),
+                h('div.tsrpg-duel',
+                    duelPicture(attacker, 'left'), middle, duelPicture(target, 'right'),
+                    duelSide('', '攻击方式', [duelLife(attacker, p.actorAfter, p.counterFate, p.actorTemp, rules), duelStrike(p.hit, p.range, p.fate)], attackWay(attacker, skill)),
+                    duelSide('.right', '应对方式', [duelLife(target, p.foeAfter, p.fate, p.foeTemp, rules), p.countered ? duelStrike(p.counterHit, p.counterRange, p.counterFate) : duelNoStrike()], duelWays('应对方式', picks))),
+                p.notes,
+                p.responds && !p.countered ? h('div.tsrpg-warn', `${target.name}预计会先被击败，来不及还手。`) : null,
+                p.firstStrike && p.counterFate ? h('div.tsrpg-edge', '我方先攻可能击败对手，使其无法出手。') : null,
+                h('div.tsrpg-row.tsrpg-engagement-buttons', go, cancel));
+            const scene = middle.children[1];
+            stops = [scene, ...picks, go, cancel].filter(el => !el.disabled);
+            ({ scene, fight: go, ...Object.fromEntries(options.map((o, i) => [`react-${o.id}`, picks[i]])) })[focus]?.focus();
         };
-        const defend = guard ? button('防御', () => settle('defend'), { icon: 'fa-shield', cls: 'primary' }) : null;
-        const counter = responds ? button('反击', () => settle('counter'), { icon: 'fa-khanda' }) : null;
-        const endure = button('承受', () => settle('none'), { icon: 'fa-heart-crack', cls: braced ? '' : 'primary', title: braced && tough ? '不防御也不反击，承受全额伤害，保留韧性' : '' });
-        const defendNarrate = guard ? button('防御并生成描写', () => generate('defend'), { icon: 'fa-comment' }) : null;
-        const counterNarrate = responds ? button('反击并生成描写', () => generate('counter'), { icon: 'fa-comment' }) : null;
-        const endureNarrate = button('承受并生成描写', () => generate('none'), { icon: 'fa-comment' });
-        const cancel = button('取消本次回合', () => settle(null));
-        const choices = [counter, counterNarrate, defend, defendNarrate, endure, endureNarrate, cancel].filter(Boolean);
-        const option = (title, reaction, buttons) => h('div.tsrpg-option',
-            h('div.tsrpg-option-head', h('b', title), h('div.tsrpg-option-buttons', buttons)),
-            previewCard(b, attacker, target, app.data.rules, skill, reaction, true));
-        ui.busy = `等待${target.name}选择${!braced ? '承受' : [responds && '反击', guard && '防御', '承受'].filter(Boolean).join('、')}`;
         const overlay = h('div.tsrpg-overlay', { onkeydown: e => {
             if (e.key === 'Escape') { e.preventDefault(); settle(null); }
             if (e.key === 'Tab') {
                 e.preventDefault();
-                const index = choices.indexOf(document.activeElement);
-                choices[(index + (e.shiftKey ? -1 : 1) + choices.length) % choices.length].focus();
+                const index = stops.indexOf(document.activeElement);
+                stops[(index + (e.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
             }
-        } }, h('div.tsrpg-dialog', { role: 'dialog', 'aria-modal': 'true', 'aria-label': braced ? '选择反击、防御或承受' : '承受攻击' },
-            h('div.tsrpg-section-title', `${attacker.name}即将${skill ? `使用【${skill.name}】攻击` : '攻击'}${cover ? `${cover.name}，由${target.name}援护承受` : target.name}`),
-            versusBanner(target, attacker),
-            cover ? h('div.tsrpg-muted', `援护：${target.name}替${cover.name}挡下这次攻击，可以防御或承受，不能反击。`) : null,
-            !braced ? h('div.tsrpg-warn', `${target.name}韧性耗尽，无法防御或反击，只能承受全额伤害（己方阶段开始时回满）。`)
-                : !responds && !cover ? h('small.tsrpg-muted', E.hasStatus(target, 'seal_counter') ? `${target.name}的反击被封印，本次无法反击。` : skill?.noCounter ? '这个技能无法被反击。' : '本次无法反击（射程、眩晕、反击设置或MAP攻击限制）。') : null,
-            braced && !guard ? h('div.tsrpg-warn', `${target.name}的防御被封印，不能防御${responds ? '，可以反击或承受' : '，只能承受'}。`) : null,
-            // 每个选项一张卡片：标题旁就是按钮，下面是双方血条预览
-            responds ? option('选择反击时', 'counter', [counter, counterNarrate]) : null,
-            guard ? option('选择防御时', 'defend', [defend, defendNarrate]) : null,
-            option('选择承受时', 'none', [endure, endureNarrate]),
-            h('small.tsrpg-muted', `${guard ? '防御减伤并放弃反击；' : ''}${braced ? '反击需要受击后存活。' : ''}${braced && tough ? `${guard ? '防御或反击' : '反击'}消耗1点韧性（剩余 ${E.toughLeft(target)}/${E.toughMax(target)}），承受不消耗。` : ''}「…并生成描写」：回合结算后详细描写这次交战。`),
-            h('div.tsrpg-row.tsrpg-option-foot', cancel),
-        ));
+        } }, dialog);
+        ui.busy = `等待${target.name}选择应对方式`;
         ui.cancelReaction = () => settle(null);
         app.panel.classList.add('tsrpg-reaction-open');
-        app.render(); app.panel.append(overlay); (defend || endure).focus();
+        app.render(); app.panel.append(overlay); draw('fight');
     });
 }
 
@@ -1313,7 +1554,7 @@ function quietTurnButton(app, b) {
 function manualToggle(app) {
     return button(app.bs.cheat ? '退出手动修改' : '手动修改', () => {
         app.bs.cheat = !app.bs.cheat;
-        app.bs.engagement = null;
+        app.bs.engagement = null; app.bs.drawer = null;
         app.bs.mode = 'idle'; app.bs.sel = null;
         app.render();
     }, { icon: 'fa-wrench', cls: app.bs.cheat ? 'active' : '', disabled: !!app.bs.busy, title: app.bs.cheat ? '退出手动修改' : '手动修改：放置 / 撤除 / 移动单位、调整数值、改地形' });
@@ -1381,17 +1622,32 @@ async function endTurn(app, b, quiet = false) {
     if (left && !confirm(`还有 ${left} 个我方单位未行动，确定结束回合吗？`)) return;
     const s = app.settings;
     const ui = app.bs;
+    // 敌方行动前先问我方这一轮要不要描写
+    if (!quiet && asksNarration(app, b)) {
+        const choice = await askNarration(app, b, `第 ${b.turn} 回合 · 我方行动结束`, '跳过后，这些行动会和敌方的行动一起再问一次。');
+        if (app.bs !== ui || ST.getBattle() !== b || b.paused || choice === null) return;
+        if (choice === 'fill') return toast('info', '已填入输入框，发送后再点「结束回合」继续。');
+        if (choice === 'send') {
+            // 等这段写完再让敌方行动，免得描写里提前出现之后的战况
+            ui.busy = '等 LLM 写完我方行动，再轮到敌方……';
+            app.render();
+            await ST.waitGeneration();
+            if (app.bs !== ui) return;
+            ui.busy = null;
+            if (ST.getBattle() !== b || b.paused) return app.render();
+        }
+    }
     const before = structuredClone(b);
     let events;
     const narratedActors = new Set();
     ui.busy = '敌方回合结算中……';
-    ui.sel = null; ui.mode = 'idle'; ui.engagement = null; ui.bag = false; ui.itemId = null;
+    ui.sel = null; ui.mode = 'idle'; ui.engagement = null; ui.bag = false; ui.drawer = null; ui.itemId = null;
     app.render();
     try {
         events = await runAiPhases(app, b, {
             quiet,
             chooseReaction: async request => {
-                const choice = await askReaction(app, b, request);
+                const choice = await askReaction(app, b, request, quiet);
                 if (choice?.narrate) narratedActors.add(request.attacker.uid);
                 return choice?.reaction || choice;
             },
@@ -1418,7 +1674,19 @@ async function endTurn(app, b, quiet = false) {
     growth.notify();
     if (b.result) toast(b.result === 'victory' ? 'success' : 'error', b.result === 'victory' ? '战斗胜利！' : '战斗失败……');
     if (narratedActors.size) {
-        sendEngagementNarration(app, b, events.filter(e => narratedActors.has(e.actor?.uid) && ['attack', 'skill', 'move'].includes(e.type)));
+        // 上一段还没写完时先等一下，不丢掉这次描写
+        if (ST.isGenerating()) {
+            ui.busy = '等 LLM 写完上一段……'; app.render();
+            await ST.waitGeneration();
+            if (app.bs !== ui) return;
+            ui.busy = null; app.render();
+            if (ST.getBattle() !== b || b.paused) return;
+        }
+        const told = events.filter(e => narratedActors.has(e.actor?.uid) && ['attack', 'skill', 'move'].includes(e.type));
+        // 所有交战都单独描写了：由此得到的升级和掉落也一起写，不为它们再问一次
+        const rest = events.some(e => ['attack', 'skill'].includes(e.type) && !told.includes(e));
+        sendEngagementNarration(app, b, rest ? told : [...told, ...growth.ups]);
+        await narrateRest(app, b);
     } else if (!quiet) autoNarrate(app, b);
 }
 
@@ -1443,18 +1711,88 @@ function skipButton(app, b) {
     }, { icon: 'fa-forward', disabled: !b.pending.length || !!app.bs.busy, title: '不描写这些行动，只记入战斗记录；棋盘不变，可以撤销' });
 }
 
-/** 自动描写：按设置每回合发送，或只在关键时刻发送；平淡的回合继续累积 */
-function autoNarrate(app, b) {
+/** 待发送列表里的一条 */
+const eventLine = e => `${e.described ? '【已描写】' : ''}${formatEvent(e)}`;
+
+const extraNote = app => app.bs.note.trim() || (app.settings.send.includeInput && ST.readMainInput().trim());
+
+/** 「每次询问」时，回合结束要不要问 */
+const asksNarration = (app, b) => app.settings.send.timing === 'ask' && worthNarrating(app, b);
+
+/** 自动描写打开时，有没有值得描写的行动：已经描写过的不算，只有走位时按设置略过 */
+function worthNarrating(app, b) {
+    const { send } = app.settings;
+    if (!send.autoOnEndTurn || !fresh(b).some(e => !['phase', 'mission'].includes(e.type))) return false;
+    return send.skipMoves === false || !!extraNote(app) || !onlyMoves(fresh(b));
+}
+
+/**
+ * 回合结束时问要不要描写。返回 'send' 已发送、'fill' 已填入输入框、'skip' 跳过、null 关闭（什么都不做）
+ */
+function askNarration(app, b, title, tip) {
+    const ui = app.bs, fill = app.settings.send.mode === 'fill';
+    const pending = b.pending.filter(e => e.type !== 'phase'), told = pending.filter(e => e.described).length;
+    return new Promise(resolve => {
+        let done = false, draft = null;
+        const settle = value => {
+            if (done) return;
+            done = true; overlay.remove();
+            if (ui.cancelReaction === cancel) ui.cancelReaction = null;
+            resolve(value);
+        };
+        const cancel = () => settle(null);
+        const go = button(fill ? '填入输入框' : '生成描写', () => {
+            if (ST.getBattle() !== b || b.paused) return cancel();
+            if (deliver(app, b, draft ? draft.value : pendingText(app, b), fill ? 'fill' : 'send')) settle(fill ? 'fill' : 'send');
+        }, { icon: fill ? 'fa-keyboard' : 'fa-feather', cls: 'primary' });
+        const skip = button('跳过', () => settle('skip'), { icon: 'fa-forward' });
+        const note = h('textarea.text_pole', { rows: 2, value: ui.note, placeholder: '补充要求（可选）：例如“着重描写骑士的心理”', oninput: e => { ui.note = e.target.value; } });
+        const content = h('div.tsrpg-ask-body',
+            h('details', h('summary', `${pending.length} 条行动${told ? `，其中 ${told} 条已经描写过` : ''}`), h('div.tsrpg-events', pending.map(e => h(`div.tsrpg-event${e.described ? '.muted' : ''}`, eventLine(e))))),
+            note);
+        const edit = button('编辑内容', () => {
+            draft = h('textarea.text_pole.tsrpg-preview-text', { rows: 12, value: pendingText(app, b) });
+            clear(content).append(draft);
+            edit.remove(); draft.focus();
+        }, { icon: 'fa-pen', cls: 'ghost', title: '查看并修改要发给 LLM 的完整内容' });
+        const overlay = h('div.tsrpg-overlay', {
+            onclick: e => { if (e.target === overlay) cancel(); },
+            onkeydown: e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); } },
+        }, h('div.tsrpg-dialog.tsrpg-ask', { role: 'dialog', 'aria-modal': 'true', 'aria-label': '是否生成描写' },
+            h('div.tsrpg-section-title', title),
+            h('div', told ? '要让 LLM 描写其余的行动吗？已经描写过的交战会注明，不会重写。' : '要让 LLM 描写这些行动吗？'),
+            content,
+            tip ? h('small.tsrpg-muted', tip) : null,
+            h('div.tsrpg-row', edit, h('div.tsrpg-spacer'), skip, go)));
+        ui.cancelReaction = cancel;
+        app.panel.append(overlay);
+        go.focus();
+    });
+}
+
+/** 自动描写：按设置每次询问、每回合发送，或只在关键时刻发送；平淡的回合继续累积 */
+async function autoNarrate(app, b) {
     const { send } = app.settings;
     if (!send.autoOnEndTurn || !b.pending.length) return;
-    const asked = app.bs.note.trim() || (send.includeInput && ST.readMainInput().trim());
-    if (send.skipMoves !== false && !asked && onlyMoves(b.pending)) {
+    const asked = extraNote(app), left = fresh(b);
+    const told = left.length < b.pending.length;
+    // 都单独描写过了：不看补充要求（刚发出的文字可能还留在输入框里）
+    const nothing = told && left.every(e => ['phase', 'mission'].includes(e.type));
+    if (nothing || (send.skipMoves !== false && !asked && onlyMoves(left))) {
         // 开战信息留到第一次真正的描写
         skipPending(b, b.pending.filter(e => e.type === 'mission'));
         app.render();
-        return toast('info', '本回合只有走位，已跳过描写。');
+        return told ? undefined : toast('info', '本回合只有走位，已跳过描写。');
     }
-    if (send.timing === 'turn' || asked || isKeyMoment(b, b.pending, app.settings)) dispatch(app, b);
+    if (send.timing === 'ask') {
+        if (!asksNarration(app, b)) return;
+        const title = b.result ? (b.result === 'victory' ? '战斗胜利' : '战斗失败') : `第 ${Math.max(1, b.turn - 1)} 回合 · 敌方行动结束`;
+        const choice = await askNarration(app, b, title, '跳过的行动只记入战斗记录。');
+        if (choice !== 'skip' || ST.getBattle() !== b || b.paused) return;
+        skipPending(b, b.pending.filter(e => e.type === 'mission'));
+        return app.render();
+    }
+    if (send.timing === 'turn' || asked || isKeyMoment(b, left, app.settings)) dispatch(app, b);
     else toast('info', '本回合没有关键变化，已并入下一次描写（可随时手动发送）。');
 }
 
@@ -1608,20 +1946,26 @@ export function rewindTo(app, b, id) {
 
 // ---------------------------------------------------------------- 发送
 
-export function dispatch(app, b, forceMode) {
-    if (ST.getBattle() !== b || b.paused) return;
-    if (app.bs.busy) return toast('info', '请等行动过程结束，或点击「跳过过程」。');
+/** 待发送行动整理成的消息，带上补充要求 */
+function pendingText(app, b) {
     const s = app.settings;
-    if (!b.pending.length && !app.bs.note.trim()) {
-        toast('info', '没有需要发送的内容。');
-        return;
-    }
     let note = app.bs.note;
     if (s.send.includeInput) {
         const main = ST.readMainInput().trim();
         if (main) note = [note.trim(), main].filter(Boolean).join('\n');
     }
-    const text = composeMessage(b, b.pending, s, note);
+    return composeMessage(b, b.pending, s, note);
+}
+
+export function dispatch(app, b, forceMode) {
+    if (ST.getBattle() !== b || b.paused) return;
+    if (app.bs.busy) return toast('info', '请等行动过程结束，或点击「跳过过程」。');
+    const s = app.settings;
+    if (!fresh(b).length && !app.bs.note.trim()) {
+        toast('info', b.pending.length ? '这些交战都已经描写过了。' : '没有需要发送的内容。');
+        return;
+    }
+    const text = pendingText(app, b);
     const mode = forceMode || s.send.mode;
     if (mode === 'preview') return showPreview(app, b, text);
     deliver(app, b, text, mode);

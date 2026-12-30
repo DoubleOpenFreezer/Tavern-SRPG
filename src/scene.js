@@ -234,7 +234,7 @@ function duelists(e) {
 const duelKey = e => duelists(e)?.map(idOf).sort().join('|') || '';
 
 /** 是否造成了交锋（未命中也算） */
-const isClash = e => e.type === 'attack' || (e.type === 'skill' && e.results.some(r => r.damage != null || r.missed));
+export const isClash = e => e.type === 'attack' || (e.type === 'skill' && e.results.some(r => r.damage != null || r.missed));
 
 /** 交战的写法要求：没有要描写的交战时为空 */
 export function duelNote(b, events, n, opts = {}) {
@@ -397,7 +397,9 @@ export function sceneSections(b, events, settings, opts = {}) {
     const size = LENGTHS[n.length]?.[1];
     const ask = [];
     if (opening) ask.push('这是开战后的第一段，先用一两句交代战场与双方的对峙');
-    if (over) ask.push('战斗已经分出胜负，写出决定胜负的一刻和随后的余波');
+    // 决定胜负的那次交战已经单独写过时，只写余波
+    const told = over && opts.done?.length && !seen.some(isClash);
+    if (over) ask.push(told ? '战斗已经分出胜负，决定胜负的交战已经写过，承接它写随后的余波' : '战斗已经分出胜负，写出决定胜负的一刻和随后的余波');
     if (calm) ask.push(`这段时间没有大的变化，${size ? '用一小段' : ''}写出僵持与试探的气氛即可`);
     if (aside.length && !focus.size && !over) ask.push('主角没有直接交手，写其此刻的处境与反应即可');
     if (size) ask.push(`篇幅 ${calm ? LENGTHS.short[1] : size}`);
