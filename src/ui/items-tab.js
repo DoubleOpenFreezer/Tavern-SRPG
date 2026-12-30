@@ -2,6 +2,7 @@
 import { h, add, clear, button, select, field, numInput, textInput, textArea, checkbox, groupSections } from './dom.js';
 import { makeItem, defaultItems } from '../defaults.js';
 import { ITEM_EFFECTS, ITEM_WHEN, ITEM_TARGETS, ITEM_AFFECTS, DROP_FROM, itemLeft, itemSummary, normalizeItem } from '../items.js';
+import { BOOST_STATS } from '../growth.js';
 import { effectRow, gaugeRows, listItem, profileNote } from './editors.js';
 import { campPanel } from './camp.js';
 
@@ -59,7 +60,7 @@ function itemForm(app, i) {
         h('div.tsrpg-grid3',
             field('名称', textInput(i.name, set('name'))),
             field('图标', textInput(i.icon, set('icon')), '一个表情或字'),
-            field('使用场合', select(Object.entries(ITEM_WHEN), i.when, v => { i.when = v; i.refill = v === 'battle'; if (v === 'camp' && !i.xp) i.xp = 50; set('when')(v); }))),
+            field('使用场合', select(Object.entries(ITEM_WHEN), i.when, v => { i.when = v; i.refill = v === 'battle'; if (v === 'camp' && !i.xp && !i.stats) i.xp = 50; set('when')(v); }))),
         field('描述', textArea(i.desc, set('desc'), 2, '给 AI 描写用的外观与效果')),
         h('div.tsrpg-section-title', '数量'),
         camp ? null : checkbox('每场战斗开始时补满', i.refill, v => { i.left = i.uses; set('refill')(v); }, '关闭后用完为止，结束战斗时扣除'),
@@ -70,7 +71,10 @@ function itemForm(app, i) {
             i.refill || i.left >= i.uses ? null : field('补充', button('补满', () => set('left')(i.uses), { icon: 'fa-box-open' }))));
     if (camp) {
         add(el, h('div.tsrpg-section-title', '效果'),
-            field('增加经验', numInput(i.xp, set('xp'), { min: 0, step: 10 }), '会乘以角色的经验倍率；只对小队中开启成长的角色有效'),
+            field('增加经验', numInput(i.xp, set('xp'), { min: 0, step: 10 }), '会乘以角色的经验倍率；只对小队中开启成长的角色有效；不需要就填 0'),
+            h('div.tsrpg-label', '永久提高数值（秘药）'),
+            h('div.tsrpg-grid7', Object.entries(BOOST_STATS).map(([k, label]) => field(label, numInput(i.stats?.[k] || 0, v => set('stats')({ ...i.stats, [k]: v }))))),
+            h('small.tsrpg-muted', '使用后直接加到小队角色的数值上，与等级无关，没有开启成长的角色也能用。可以填负数作为代价。用错了可以在「单位」页撤回。'),
             dropEditor(app, i));
         return groupSections(el);
     }

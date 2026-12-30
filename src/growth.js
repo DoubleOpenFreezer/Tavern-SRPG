@@ -135,6 +135,58 @@ export function projectStats(def, toLevel, cfg = growthConfig(def.growth)) {
     return stats;
 }
 
+// ---------------------------------------------------------------- 秘药：战斗外道具直接提高数值，与等级无关
+// 实际改变了多少累计在 def.boosts，用于显示和撤回；没有时不保留字段。
+
+/** 道具可以永久改变的数值与下限 */
+export const BOOST_STATS = { ...GROWTH_STATS, mov: 'MOV', tough: '韧性', vision: '视野' };
+const BOOST_BASE = { tough: 2, vision: 4 };
+const boostMin = k => k === 'hp' ? 1 : 0;
+const boostBase = (def, k) => Number(def[k] ?? BOOST_BASE[k]) || 0;
+
+/** 只留下有效的非零整数；都没有时为 null */
+export function cleanBoosts(src) {
+    const out = {};
+    for (const k of Object.keys(BOOST_STATS)) {
+        const v = Math.trunc(num(src?.[k], 0, -99999, 99999));
+        if (v) out[k] = v;
+    }
+    return Object.keys(out).length ? out : null;
+}
+
+/** 「HP+100 MOV+1 DEF-5」 */
+export const boostText = src => Object.entries(BOOST_STATS).filter(([k]) => src?.[k]).map(([k, label]) => `${label}${src[k] > 0 ? '+' : ''}${src[k]}`).join(' ');
+
+function shiftStats(def, stats) {
+    const got = {};
+    for (const [k, v] of Object.entries(cleanBoosts(stats) || {})) {
+        const now = boostBase(def, k), next = Math.max(boostMin(k), now + v);
+        if (next !== now) { def[k] = next; got[k] = next - now; }
+    }
+    return cleanBoosts(got);
+}
+
+function setBoosts(def, boosts) {
+    const b = cleanBoosts(boosts);
+    if (b) def.boosts = b; else delete def.boosts;
+}
+
+const sumBoosts = (a, b, sign = 1) => Object.fromEntries(Object.keys(BOOST_STATS).map(k => [k, (a?.[k] || 0) + sign * (b?.[k] || 0)]));
+
+/** 永久改变小队角色的数值；返回实际的变化，已到下限而没有变化时为 null */
+export function giveStats(def, stats) {
+    if (!inSquad(def)) throw new Error('只能对小队里的角色使用');
+    const got = shiftStats(def, stats);
+    if (got) setBoosts(def, sumBoosts(def.boosts, got));
+    return got;
+}
+
+/** 撤回道具累计改变的数值 */
+export function removeBoosts(def) {
+    shiftStats(def, sumBoosts(null, def.boosts, -1));
+    delete def.boosts;
+}
+
 // ---------------------------------------------------------------- 关卡等级：不在小队里的角色按地图设定的等级提高属性
 // 地图 map.levels = { enemy, ally } 是默认值，放置的单位与增援波次可以用 level 单独指定；都没有时使用资料卡的数值。
 
@@ -345,10 +397,14 @@ export function resetGrowth(def) {
     def.growth = { ...cfg, level: 1, xp: 0, carry: statMap(), gained: statMap() };
 }
 
-/** 把单位恢复成较早的资料，但保留之后升级得到的等级与属性（撤销剧情成长时使用） */
+/** 把单位恢复成较早的资料，但保留之后升级和使用道具得到的等级与属性（撤销剧情成长时使用） */
 export function keepGrowth(old, current) {
     const out = structuredClone(old);
     if (current) out.squad = !!current.squad;
+    if (current?.boosts || old.boosts) {
+        shiftStats(out, sumBoosts(current?.boosts, old.boosts, -1));
+        setBoosts(out, current?.boosts);
+    }
     if (!current?.growth) return out;
     const now = growthConfig(current.growth), then = growthConfig(old.growth);
     for (const k of KEYS) {

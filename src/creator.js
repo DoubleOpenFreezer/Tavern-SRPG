@@ -4,7 +4,7 @@ import { STAT_SCALE, upgradeDesignStats } from './scale.js';
 import { makeProfile, defaultRules, defaultItems, makeItem, DEFAULT_TERRAINS } from './defaults.js';
 import { skillFrom, SCHEMA, designRules, existingContent, normalizeDesign, growthFrom, applyDesign, designItems, arr, str } from './designer.js';
 import { MAX_ACTIONS, actionsOf, GAUGE_EFFECTS, enterCost } from './engine.js';
-import { growthConfig, XP_TRIGGERS, GROWTH_FOCUS, GROWTH_STATS, canSetLevel } from './growth.js';
+import { BOOST_STATS, growthConfig, XP_TRIGGERS, GROWTH_FOCUS, GROWTH_STATS, canSetLevel } from './growth.js';
 import { ITEM_EFFECTS, ITEM_WHEN, ITEM_TARGETS, ITEM_AFFECTS, DROP_FROM, normalizeItem } from './items.js';
 import { BUFF_MODES, GAUGE_START, GAUGE_TRIGGERS, GAUGE_LEVELS, normalizeGauge, canUseGauge, SPECIAL_WHO, SPECIAL_AT } from './gauges.js';
 import { setReward } from './campaign.js';
@@ -19,7 +19,7 @@ const RULE_SCHEMA = { ...defaultRules(), ...RULE_ENUMS };
 const ITEM_SCHEMA = {
     name: '道具名', icon: '🎒', desc: '说明', when: Object.keys(ITEM_WHEN).join('|'), target: Object.keys(ITEM_TARGETS).join('|'),
     range: 4, radius: 1, affects: Object.keys(ITEM_AFFECTS).join('|'), damage: 0, damagePct: 0,
-    effects: [{ type: '效果 id', value: 30, turns: 2 }], xp: 0, uses: 1, refill: true,
+    effects: [{ type: '效果 id', value: 30, turns: 2 }], xp: 0, stats: Object.fromEntries(Object.keys(BOOST_STATS).map(k => [k, 0])), uses: 1, refill: true,
     drops: [{ from: '来源', chance: 15 }], gauges: [{ gauge: '变量名', value: 50 }],
 };
 
@@ -192,8 +192,10 @@ function buildItems(raw, errors, profile) {
         }).filter(Boolean);
         const gauges = changesFrom(r, profile.gauges, at, errors);
         const item = normalizeItem(makeItem({ ...structuredClone(r), gauges, drops, id: hashId('item', str(r.name)), effects, left: r.uses ?? 1 }));
+        if (r.stats && item.when !== 'camp') errors.push(`${at}.stats 只能用于战斗外道具（when: camp）`);
+        lintChanged(r.stats, { ...r.stats, ...Object.fromEntries(Object.keys(BOOST_STATS).filter(k => r.stats?.[k]).map(k => [k, item.stats?.[k] ?? 0])) }, `${at}.stats`, errors);
         lintChanged(r, item, at, errors, item.when === 'camp' ? ['refill'] : []);
-        if (item.when === 'camp' ? !item.xp : !item.damage && !item.damagePct && !effects.length && !gauges.length) errors.push(`${at} 没有任何效果（战斗外道具写 xp，战斗道具写 damage、damagePct、effects 或 gauges）`);
+        if (item.when === 'camp' ? !item.xp && !item.stats : !item.damage && !item.damagePct && !effects.length && !gauges.length) errors.push(`${at} 没有任何效果（战斗外道具写 xp 或 stats，战斗道具写 damage、damagePct、effects 或 gauges）`);
         return item;
     });
 }
@@ -476,7 +478,7 @@ export function designFromProfile(p) {
         ...(g.specials?.length ? { specials: g.specials.map(s => ({ who: s.who, at: s.at, ...(['gte', 'lte'].includes(s.at) ? { value: s.value } : {}), ...(s.after ? { after: s.after } : {}),
             ...(s.units.some(id => name(p.units, id)) ? { units: s.units.map(id => name(p.units, id)).filter(Boolean) } : {}), skill: { ...pickKeys(s.skill, S.units[0].skills[0]), effects: effectsOut(s.skill.effects), ...changesOut(s.skill) } })) } : {}),
     }));
-    const itemOut = i => { const r = pickKeys(i, ITEM_SCHEMA); return { ...r, effects: effectsOut(i.effects), ...changesOut(i), ...(i.drops?.length ? { drops: i.drops.map(d => ({ from: d.from === 'unit' ? name(p.units, d.id) : d.from === 'type' ? name(p.unitTypes || [], d.id) : d.from, chance: d.chance })).filter(d => d.from) } : {}) }; };
+    const itemOut = i => { const r = pickKeys(i, ITEM_SCHEMA); return { ...r, ...(i.stats ? { stats: { ...i.stats } } : {}), effects: effectsOut(i.effects), ...changesOut(i), ...(i.drops?.length ? { drops: i.drops.map(d => ({ from: d.from === 'unit' ? name(p.units, d.id) : d.from === 'type' ? name(p.unitTypes || [], d.id) : d.from, chance: d.chance })).filter(d => d.from) } : {}) }; };
     if (JSON.stringify((p.items || []).map(itemOut)) !== JSON.stringify(defaultItems().map(itemOut))) out.items = (p.items || []).map(itemOut);
     return out;
 }
@@ -511,7 +513,8 @@ export function formatGuide() {
         `  - 可选值：when = ${ITEM_SCHEMA.when}（战斗中 / 战斗外）；target = ${ITEM_SCHEMA.target}（我方角色 / 敌人 / 地块）；affects = ${ITEM_SCHEMA.affects}（选择地块时波及谁）。`,
         '  - `range`：目标离最近的友军几格以内，0 为不限；`radius` 只对地块有效。`damage` 是固定伤害，`damagePct` 是目标最大 HP 的百分比，都无视防御。',
         `  - \`effects\` 可用：${Object.keys(ITEM_EFFECTS).join('、')}。`,
-        '  - 战斗外道具只有 `xp`（给小队中开启成长的角色加经验），用完为止。战斗道具默认每场补满 `uses` 次，`refill: false` 则用完为止。',
+        `  - 战斗外道具可以写 \`stats\`（秘药：永久改变一名小队角色的数值，不需要开启成长），例如 \`{ "name": "力量秘药", "icon": "💪", "when": "camp", "stats": { "atk": 30 }, "uses": 1 }\`。可写 ${Object.keys(BOOST_STATS).join('、')}，负数为降低。`,
+        '  - 战斗外道具的 `xp` 给小队中开启成长的角色加经验，可以和 `stats` 一起写。战斗外道具都是用完为止。战斗道具默认每场补满 `uses` 次，`refill: false` 则用完为止。',
         `  - \`drops\` 掉落池：\`[{ "from": "all", "chance": 15 }]\`，击败敌人时按概率获得。from 可写 ${Object.entries(DROP_FROM).map(([k, v]) => `${k}（${v}）`).join('、')}，或敌方单位名、兵种名；符合多条时取最高概率。`,
         '- `gauges` 自定义变量（奥义条、MP 等），只能用于小队里的我方角色（side: player、squad: true），通常只给主角或少数角色。例如：',
         '  `{ "name": "奥义条", "icon": "🔥", "color": "#e8833a", "max": 100, "start": "zero", "gains": { "attack": 20, "attacked": 10, "kill": 20 }, "units": ["艾琳"] }`',

@@ -3,7 +3,7 @@
 import { makeItem, defaultItems } from './defaults.js';
 import { EFFECTS, alive, team, dist, tilesInRange, unitAt, visibleTo, visibleTiles, fogOn, applyEffects, applyDamage, applyGaugeChanges, reveal, ref, hiddenFromPlayer, terrainAt, effectLabel } from './engine.js';
 import { itemGaugeLabels, itemGaugeChanges } from './gauges.js';
-import { giveXp, gainText } from './growth.js';
+import { giveXp, giveStats, gainText, cleanBoosts, boostText, isGrowing, growthConfig, inSquad } from './growth.js';
 
 // 需要施法者的效果不能用在道具上
 const NEEDS_CASTER = new Set(['heal', 'recall', 'cover', 'cover_area']);
@@ -50,6 +50,9 @@ export function normalizeItem(item) {
     // 对自定义变量的影响 [{ gauge, value }]；没有时不保留字段，已有角色卡的指纹不变
     item.gauges = (Array.isArray(item.gauges) ? item.gauges : []).filter(c => c && typeof c.gauge === 'string').map(c => ({ gauge: c.gauge, value: int(c.value, 0, -9999, 9999) }));
     if (!item.gauges.length) delete item.gauges;
+    // 战斗外：永久改变的数值 { hp, atk, … }；同样只在有内容时保留
+    item.stats = cleanBoosts(item.stats);
+    if (!item.stats) delete item.stats;
     return item;
 }
 
@@ -61,7 +64,7 @@ export function itemLeft(item, b = null) {
 /** 一句话说明，例如「选择地块 · 4 格内 · 半径 1 的敌人 · 伤害 30% 最大HP」 */
 export function itemSummary(item, gauges = []) {
     const out = [];
-    if (item.when === 'camp') out.push('战斗外使用', `小队角色获得 ${item.xp} 经验`);
+    if (item.when === 'camp') out.push('战斗外使用', item.xp || !item.stats ? `小队角色获得 ${item.xp} 经验` : '小队角色', ...(item.stats ? [`永久 ${boostText(item.stats)}`] : []));
     else {
         out.push({ ally: '对我方角色使用', enemy: '对敌人使用', tile: '选择地块' }[item.target]);
         if (item.range) out.push(`离最近的友军 ${item.range} 格内`);
@@ -226,12 +229,24 @@ export function commitItems(items, b) {
 
 // ---------------------------------------------------------------- 战斗外
 
+const canGainXp = def => { const g = growthConfig(def.growth); return isGrowing(def) && g.level < g.maxLevel && g.xpRate > 0; };
+
+/** 能对谁使用：只加经验的道具需要开启成长，提高数值的道具只要在小队里 */
+export const campTargets = (item, units) => units.filter(item.stats ? inSquad : isGrowing);
+
 /** 战斗外对资料卡里的角色使用，返回结果文字；不能使用时抛出错误且不消耗次数 */
 export function useCampItem(item, def) {
     if (item.when !== 'camp') throw new Error('这个道具只能在战斗中使用');
     if (!itemLeft(item)) throw new Error(`${item.name}已经用完`);
-    const r = giveXp(def, item.xp);
+    const out = [];
+    const stats = item.stats ? giveStats(def, item.stats) : null;
+    if (stats) out.push(`永久 ${boostText(stats)}`);
+    // 同时提高数值时，没有开启成长或已满级的角色只是得不到经验
+    if (!item.stats || (item.xp && canGainXp(def))) {
+        const r = giveXp(def, item.xp), gain = gainText(r.gain);
+        out.push(`获得 ${r.got} 经验${r.to > r.from ? `，Lv.${r.from} → Lv.${r.to}${gain ? `（${gain}）` : ''}` : ''}`);
+    }
+    if (!out.length) throw new Error(`${def.name}的数值已经不能再降低`);
     if (item.left > 0) item.left -= 1; else item.extra -= 1;
-    const gain = gainText(r.gain);
-    return `${def.name}使用${item.name}，获得 ${r.got} 经验${r.to > r.from ? `，Lv.${r.from} → Lv.${r.to}${gain ? `（${gain}）` : ''}` : ''}`;
+    return `${def.name}使用${item.name}，${out.join('，')}`;
 }

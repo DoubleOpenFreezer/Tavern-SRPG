@@ -72,7 +72,8 @@
   - 可选值：when = battle|camp（战斗中 / 战斗外）；target = ally|enemy|tile（我方角色 / 敌人 / 地块）；affects = enemy|ally|all（选择地块时波及谁）。
   - `range`：目标离最近的友军几格以内，0 为不限；`radius` 只对地块有效。`damage` 是固定伤害，`damagePct` 是目标最大 HP 的百分比，都无视防御。
   - `effects` 可用：heal_pct、cleanse、refresh、atk_up、matk_up、def_up、mdef_up、agi_up、mov_up、vision_up、regen、temp_hp、taunt、atk_down、matk_down、def_down、mdef_down、agi_down、mov_down、vision_down、reveal、poison、stun、seal_defend、seal_counter。
-  - 战斗外道具只有 `xp`（给小队中开启成长的角色加经验），用完为止。战斗道具默认每场补满 `uses` 次，`refill: false` 则用完为止。
+  - 战斗外道具可以写 `stats`（秘药：永久改变一名小队角色的数值，不需要开启成长），例如 `{ "name": "力量秘药", "icon": "💪", "when": "camp", "stats": { "atk": 30 }, "uses": 1 }`。可写 hp、atk、matk、def、mdef、agi、mov、tough、vision，负数为降低。
+  - 战斗外道具的 `xp` 给小队中开启成长的角色加经验，可以和 `stats` 一起写。战斗外道具都是用完为止。战斗道具默认每场补满 `uses` 次，`refill: false` 则用完为止。
   - `drops` 掉落池：`[{ "from": "all", "chance": 15 }]`，击败敌人时按概率获得。from 可写 all（所有敌人）、magic（魔法攻击的敌人）、elite（强敌），或敌方单位名、兵种名；符合多条时取最高概率。
 - `gauges` 自定义变量（奥义条、MP 等），只能用于小队里的我方角色（side: player、squad: true），通常只给主角或少数角色。例如：
   `{ "name": "奥义条", "icon": "🔥", "color": "#e8833a", "max": 100, "start": "zero", "gains": { "attack": 20, "attacked": 10, "kill": 20 }, "units": ["艾琳"] }`

@@ -2,7 +2,7 @@
 import { h, clear, toast, button, select, field, numInput, textInput, textArea, checkbox, renderBoard, renderToken, paintTerrain, terrainAt, terrainSwatch, contrast, groupSections } from './dom.js';
 import { makeUnit, makeTrait, makeSkill, makeMap, makeWave, makeUnitType, unitTypePreset, uid } from '../defaults.js';
 import { actionsOf, MAX_ACTIONS, MISSION_NAMES, EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, traitSummary, normalizeSkill, matchup, matchupLabel, isNeutralMatchup, battleUnitTypes, blocksSight, DEFAULT_VISION } from '../engine.js';
-import { GROWTH_STATS, GROWTH_FOCUS, XP_TRIGGERS, growthConfig, canJoinSquad, inSquad, isGrowing, gainsPerLevel, projectStats, xpToNext, resetGrowth, gainText, canSetLevel, cleanLevel, levelConfig, levelBonus, mapLevel } from '../growth.js';
+import { GROWTH_STATS, GROWTH_FOCUS, XP_TRIGGERS, growthConfig, canJoinSquad, inSquad, isGrowing, gainsPerLevel, projectStats, xpToNext, resetGrowth, gainText, canSetLevel, boostText, removeBoosts, cleanLevel, levelConfig, levelBonus, mapLevel } from '../growth.js';
 import { TILES, TILE_REGIONS, addRegionTerrains } from '../tiles.js';
 import { gaugesFor } from '../gauges.js';
 import { portraitSection } from './portrait-editor.js';
@@ -138,6 +138,12 @@ function unitForm(app, u) {
                 ? checkbox('鲁莽使用MAP攻击', u.mapReckless !== false, set('mapReckless'), '开启：只要能打到敌人就发射，不顾误伤友军，可以引诱它轰击自己人；关闭：误伤友军的损失大于收益时不使用')
                 : null,
         ],
+        u.boosts ? h('div.tsrpg-row',
+            h('small.tsrpg-muted', `道具累计改变（已计入上面的数值）：${boostText(u.boosts)}`),
+            button('撤回', () => {
+                if (!confirm(`撤回「${u.name}」由道具改变的数值（${boostText(u.boosts)}）？用掉的道具不会退回。`)) return;
+                removeBoosts(u); app.save(); app.render();
+            }, { icon: 'fa-rotate-left' })) : null,
         growthEditor(app, u),
         h('div.tsrpg-section-title', h('i.fa-solid.fa-book'), ' ', '世界书绑定'),
         wbBinder(app, u),
