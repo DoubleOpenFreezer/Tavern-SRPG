@@ -220,16 +220,45 @@ export function heroView(b, events, n) {
     return units.length ? { units, has } : null;
 }
 
+/** 一对一的交战：[一方, 另一方]；其他事件为 null */
+function duelists(e) {
+    if (e.type === 'attack') return [e.actor, e.target];
+    return e.type === 'skill' && e.results.length === 1 && e.results[0].damage != null && e.results[0].target.uid !== e.actor.uid ? [e.actor, e.results[0].target] : null;
+}
+
+const duelKey = e => duelists(e)?.map(idOf).sort().join('|') || '';
+
+/** 是否造成了交锋（未命中也算） */
+const isClash = e => e.type === 'attack' || (e.type === 'skill' && e.results.some(r => r.damage != null || r.missed));
+
+/** 交战的写法要求：没有要描写的交战时为空 */
+export function duelNote(b, events, n, opts = {}) {
+    if (n.duel === false) return '';
+    const hero = heroView(b, events, n);
+    const shown = n.style === 'detail' ? events.filter(e => !e.fog && !opts.background?.(e) && (opts.force?.(e) || (shouldNarrate(e, n) && (!hero || hero.has(e)))))
+        : [...pickFocus(b, events.filter(e => !e.fog), n, opts)];
+    if (!shown.some(isClash)) return '';
+    return `${n.style === 'detail' ? '交战' : '「描写重点」里的交战'}要像回合制机战游戏（如高达、超级机器人大战）的战斗演出那样，写出双方一来一回的过程：逼近与起手 → 出招 → 对方闪避、格挡或硬接 → 反击 → 这一合的结果。双方都要有动作、神情或简短的台词。${hero ? '镜头留在主角参与的交战上，对手写主角看得见、听得见的部分。' : ''}先后顺序、命中、反击与结果以给出的内容为准，没有写到的反击不要补上。`;
+}
+
 /** 写进提示词的聚焦要求；均衡时为空 */
 export function focusNote(b, events, n) {
     if (n.focus === 'global') return '以整个战场为描写对象：兼顾双方阵势与各处战况，在不同角色之间切换，不要只跟着一个人写。';
     const hero = heroView(b, events, n);
     if (!hero) return '';
-    return `紧跟主角${hero.units.map(u => who(ref(u))).join('、')}，写其行动、所见与感受。尽量不描写其他角色，只在他们与主角直接交手、配合，或明显影响主角处境时一句带过；列为重点的内容照常写。`;
+    return `紧跟主角${hero.units.map(u => who(ref(u))).join('、')}，写其行动、所见与感受。尽量不描写其他角色，只在他们与主角直接交手、配合，或明显影响主角处境时一句带过；${n.duel !== false ? '正在与主角交手的对手除外，' : ''}列为重点的内容照常写。`;
 }
 
 /** 选出要着重描写的事件（保持发生顺序）：最重要的几件；全是琐事时为空 */
-export function pickFocus(b, events, n, { force, background } = {}) {
+export function pickFocus(b, events, n, opts = {}) {
+    const picked = pickEvents(b, events, n, opts);
+    if (n.duel === false || events.some(e => opts.force?.(e))) return picked;
+    // 攻防来回：把同一对单位的其他交锋也算进来，连成一段
+    const pairs = new Set([...picked].map(duelKey).filter(Boolean));
+    return new Set(events.filter(e => picked.has(e) || (!e.fog && !opts.background?.(e) && shouldNarrate(e, n) && pairs.has(duelKey(e)))));
+}
+
+function pickEvents(b, events, n, { force, background } = {}) {
     const forced = events.filter(e => force?.(e));
     if (forced.length) return new Set(forced);
     const hero = heroView(b, events, n);
@@ -312,6 +341,19 @@ function duelText(b, list) {
     return s;
 }
 
+/** 重点里同一对单位的多次交锋按先后连成一条：「A 对 B：① … ② …」 */
+function exchanges(b, events) {
+    const groups = new Map();
+    events.forEach((e, i) => {
+        const key = duelKey(e) || `#${i}`;
+        groups.set(key, [...(groups.get(key) || []), e]);
+    });
+    return [...groups.values()].map(list => {
+        const texts = list.map(e => sceneText(b, e)).filter(Boolean);
+        return texts.length < 2 ? texts[0] : `${duelists(list[0]).map(who).join(' 对 ')}，先后 ${texts.length} 次交锋：${texts.map((t, i) => `(${i + 1}) ${t}`).join('。')}`;
+    }).filter(Boolean);
+}
+
 /** 一两句当前局势：只包含我方看得见的单位 */
 function situation(b) {
     if (!b.units?.length || b.result) return [];
@@ -345,7 +387,8 @@ export function sceneSections(b, events, settings, opts = {}) {
     const elsewhere = hero && others.some(e => !hero.has(e) && eventWeight(b, e) > 0);
     if (!focus.size && !restLines.length && !notice.length && !opening && !elsewhere) return [];
 
-    const calm = !over && !opening && !aside.length && ![...focus].some(e => opts.force?.(e) || eventWeight(b, e) >= 2);
+    const clash = n.duel !== false && [...focus].some(isClash);
+    const calm = !over && !opening && !aside.length && !clash && ![...focus].some(e => opts.force?.(e) || eventWeight(b, e) >= 2);
     const size = LENGTHS[n.length]?.[1];
     const ask = [];
     if (opening) ask.push('这是开战后的第一段，先用一两句交代战场与双方的对峙');
@@ -357,7 +400,7 @@ export function sceneSections(b, events, settings, opts = {}) {
     const lines = [];
     const section = (title, list) => { if (list.length) lines.push('', title, ...list.map(s => `· ${s}`)); };
     section('【须知】', [...(opening ? [`任务 ${opening.text}`] : []), ...notice]);
-    section('【描写重点】', seen.filter(e => focus.has(e)).map(e => sceneText(b, e)).filter(Boolean));
+    section('【描写重点】', n.duel === false ? seen.filter(e => focus.has(e)).map(e => sceneText(b, e)).filter(Boolean) : exchanges(b, seen.filter(e => focus.has(e))));
     section('【其余经过（概括带过，不必逐条写）】', restLines);
     section('【主角之外（从主角的角度一句带过，或略去）】', asideLines);
     section('【此刻局势】', situation(b).filter(l => !(opening && l.startsWith('任务'))));

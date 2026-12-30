@@ -2,7 +2,7 @@
 import { gainText } from './growth.js';
 import { headerFor } from './defaults.js';
 import { gaugeNotes } from './gauges.js';
-import { sceneSections, heroView, focusNote } from './scene.js';
+import { sceneSections, heroView, focusNote, duelNote } from './scene.js';
 import { SIDE_NAMES, MISSION_NAMES, missionOf, guardTargets, enemyKeyTargets, nextWaveTurn, effectLabel, defendLossLimit, matchupLabel } from './engine.js';
 
 const pos = p => `(${p.x + 1},${p.y + 1})`;
@@ -270,6 +270,8 @@ export function composeMessage(battle, events, settings, note = '', { force, bac
     }
     const view = narrate.length || brief.length || body.length ? focusNote(battle, events, n) : '';
     if (view) lines.push('', '【叙述聚焦】', view);
+    const duel = duelNote(battle, events, n, { force, background });
+    if (duel) lines.push('', '【交战写法】', duel);
     const gauges = gaugeNotes(battle);
     if (gauges.length) lines.push('', '【角色状态（上述行动结束后的情况，已经发生的技能照常成立；描写须与此相符，不要写出数值）】', ...gauges.map(s => `· ${s}`));
     if (note && note.trim()) {

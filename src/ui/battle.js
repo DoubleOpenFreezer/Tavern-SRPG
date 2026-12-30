@@ -713,19 +713,67 @@ function actionPanel(app, b, u) {
         return h('div.tsrpg-actions.tsrpg-command',
             detail || h('div.tsrpg-command-main',
                 button('原地行动', () => { pushUndo(app, b); ui.mode = 'action'; ui.skillBack = null; u.moved = true; app.render(); }, { icon: 'fa-hand' }),
-                h('span.tsrpg-muted', '或点击蓝色格子移动')),
+                h('span.tsrpg-muted', '点击蓝色格子移动；再点一次角色也是原地行动')),
             actionGroups(groups.slice(2), card));
     }
-    if (!['action', 'attack', 'skill'].includes(ui.mode)) return null;
+    if (detail) return h('div.tsrpg-actions.tsrpg-command', detail);
+    if (ui.mode === 'attack') {
+        return h('div.tsrpg-actions.tsrpg-command', actionDetail('【攻击】点击高亮的敌人', attackBrief(u), () => { ui.mode = 'action'; app.render(); }));
+    }
+    if (ui.mode !== 'action') return null;
+    // 行动菜单显示在棋盘上、角色的旁边（见 boardMenu）
     const targets = E.attackTargets(b, u);
-    return h('div.tsrpg-actions.tsrpg-command',
-        detail || h('div.tsrpg-command-main',
-            button(`攻击${targets.length ? `(${targets.length})` : ''}`, () => { ui.mode = 'attack'; ui.skillId = null; ui.skillBack = null; app.render(); },
-                { icon: 'fa-khanda', disabled: !targets.length, cls: ui.mode === 'attack' ? 'active' : '', title: targets.length ? `${targets.length} 个目标` : '射程内没有敌人' }),
-            button('待机', () => act(app, b, () => E.doWait(b, u)), { icon: 'fa-hourglass' }),
-            h('div.tsrpg-spacer'),
-            button('撤销移动', () => undo(app), { icon: 'fa-rotate-left', cls: 'ghost', disabled: !ui.undo.length })),
-        actionGroups(groups, card));
+    const plainAct = (icon, title, onClick, hint = '') => h('button.menu_button.tsrpg-btn.tsrpg-menu-item', { type: 'button', onclick: onClick, title: hint }, h(`i.fa-solid.${icon}`), title);
+    return h('div.tsrpg-command.tsrpg-act-menu', { role: 'menu', 'aria-label': `${u.name}的行动`, 'data-scroll': 'actions' },
+        actionCard({ icon: 'fa-khanda', title: '攻击', note: attackBrief(u), tags: [`${targets.length} 个目标`], block: targets.length ? '' : '没有目标',
+            onClick: () => { ui.mode = 'attack'; ui.skillId = null; ui.skillBack = null; app.render(); }, hint: targets.length ? '也可以直接点击敌人' : '射程内没有敌人' }),
+        actionGroups(groups, card),
+        h('div.tsrpg-menu-foot',
+            plainAct('fa-hourglass', '待机', () => act(app, b, () => E.doWait(b, u))),
+            ui.undo.length ? plainAct('fa-rotate-left', '撤销移动', () => undo(app)) : null));
+}
+
+const attackBrief = u => `${u.weaponName ? `${u.weaponName} · ` : ''}${KIND[u.atkType] || '物理'} · 射程 ${u.rangeMin === u.rangeMax ? u.rangeMax : `${u.rangeMin}-${u.rangeMax}`}`;
+
+/**
+ * 棋盘和浮在上面的行动菜单：选好位置后，菜单出现在角色旁边；还没移动时只在角色脚下提示「原地」。
+ * panel 为 actionPanel 的结果；不是菜单时由调用方放在棋盘外面
+ */
+function boardStage(app, b, u, board, panel) {
+    const ui = app.bs;
+    const menu = panel?.classList?.contains('tsrpg-act-menu') ? panel : null;
+    const stage = h('div.tsrpg-board-stage', board, menu);
+    if (menu) {
+        // 先按格子估算位置，画面排好后再微调，避开敌人和边缘
+        const right = u.x < b.w / 2, down = u.y < b.h / 2;
+        Object.assign(menu.style, {
+            [right ? 'left' : 'right']: `${(right ? u.x + 1 : b.w - u.x) / b.w * 100}%`,
+            [down ? 'top' : 'bottom']: `${(down ? u.y : b.h - u.y - 1) / b.h * 100}%`,
+        });
+        globalThis.requestAnimationFrame?.(() => placeMenu(app, b, u, stage, board, menu));
+    } else if (panel && ui.mode === 'move') {
+        board.children[u.y * b.w + u.x]?.append(h('span.tsrpg-stay', '原地'));
+    }
+    return stage;
+}
+
+function placeMenu(app, b, u, stage, board, menu) {
+    if (!menu.isConnected) return;
+    const rectOf = v => board.children[v.y * b.w + v.x].getBoundingClientRect();
+    const origin = stage.getBoundingClientRect(), wrap = stage.parentElement.getBoundingClientRect(), body = app.body?.getBoundingClientRect?.() || wrap;
+    // 能看见的棋盘范围
+    const view = { l: Math.max(origin.left, wrap.left, body.left), t: Math.max(origin.top, wrap.top, body.top), r: Math.min(origin.right, wrap.right, body.right), b: Math.min(origin.bottom, wrap.bottom, body.bottom) };
+    menu.style.maxHeight = `${Math.max(120, view.b - view.t - 8)}px`;
+    const { width: w, height: hgt } = menu.getBoundingClientRect(), own = rectOf(u), gap = 6;
+    const targets = E.attackTargets(b, u);
+    const avoid = E.alive(b).filter(v => v !== u && v.side === 'enemy' && (!fogView(b, app.bs) || E.visibleTo(b, 'P', v))).map(v => [rectOf(v), targets.includes(v) ? 4 : 1]);
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, Math.max(lo, hi)));
+    const spots = [[own.right + gap, own.top], [own.left - gap - w, own.top], [own.left + own.width / 2 - w / 2, own.bottom + gap], [own.left + own.width / 2 - w / 2, own.top - gap - hgt]]
+        .map(([x, y]) => [clamp(x, view.l + 4, view.r - w - 4), clamp(y, view.t + 4, view.b - hgt - 4)]);
+    const over = (x, y, r) => x < r.right && x + w > r.left && y < r.bottom && y + hgt > r.top;
+    const cost = ([x, y]) => (over(x, y, own) ? 20 : 0) + avoid.reduce((n, [r, k]) => n + (over(x, y, r) ? k : 0), 0);
+    const [x, y] = spots.reduce((best, s) => cost(s) < cost(best) ? s : best);
+    Object.assign(menu.style, { left: `${x - origin.left}px`, top: `${y - origin.top}px`, right: 'auto', bottom: 'auto' });
 }
 
 /** 技能现在不能用的原因；可以使用时为空 */
@@ -768,7 +816,7 @@ function actionCard({ icon, emoji, title, note, tags = [], block = '', active = 
 function actionGroups(groups, card) {
     const shown = groups.filter(([, list]) => list.length);
     return shown.length ? h('div.tsrpg-act-groups', { 'data-scroll': 'actions' }, shown.map(([name, list, note]) => [
-        h('div.tsrpg-act-title', name, note ? h('small', ` ${note}`) : null),
+        h(`div.tsrpg-act-title${note ? '.noted' : ''}`, name, note ? h('small', ` ${note}`) : null),
         h('div.tsrpg-act-grid', list.map(card))])) : null;
 }
 
@@ -880,10 +928,19 @@ function renderActive(app, root, b) {
         selected: ui.sel,
         onCell: (x, y) => onCell(app, b, x, y),
         onHover: (x, y) => onHover(app, b, x, y, refs),
-        onContext: () => { if (ui.itemId) ui.itemId = null; else { ui.sel = null; ui.mode = 'idle'; } app.render(); },
+        onContext: () => {
+            if (ui.itemId) ui.itemId = null;
+            else if (ui.mode === 'attack' || ui.mode === 'skill') { ui.mode = ui.mode === 'skill' && ui.skillBack || 'action'; ui.skillId = null; ui.skillBack = null; }
+            else { ui.sel = null; ui.mode = 'idle'; }
+            app.render();
+        },
         onLeave: () => { ui.hover = null; ui.showUnit?.(null); },
     });
     ui.showUnit = null;
+    // 行动菜单浮在棋盘上，其余面板放在棋盘外
+    const acts = ui.busy || ui.cheat || ui.engagement ? null : bagPanel(app, b) || actionPanel(app, b, u);
+    const stage = boardStage(app, b, u, refs.board, acts);
+    const panel = acts?.classList.contains('tsrpg-act-menu') ? null : acts;
 
     const pending = b.pending.filter(e => e.type !== 'phase' || b.pending.length > 1);
     const focus = s.narration.style === 'detail' ? new Set() : pickFocus(b, pending, s.narration);
@@ -909,12 +966,12 @@ function renderActive(app, root, b) {
                     quietTurnButton(app, b)),
                 h('div.tsrpg-btn-group.tools', pauseButton(app, b))),
             roster(app, b, shown),
-            h('div.tsrpg-board-wrap', refs.board, cutIn(b, ui)),
+            h('div.tsrpg-board-wrap', stage, cutIn(b, ui)),
             h('div.tsrpg-item-line', h('div.tsrpg-terrain-line', refs.hoverInfo), bagButton(app, b)),
             processStatus(app),
             growthPanel(app, b),
             ui.engagement && !ui.busy ? null : refs.slot,
-            ui.busy ? null : ui.cheat ? manualPanel(app, b) : ui.engagement ? engagementPanel(app, b) : bagPanel(app, b) || actionPanel(app, b, u),
+            ui.busy ? null : ui.cheat ? manualPanel(app, b) : ui.engagement ? engagementPanel(app, b) : panel,
             refs.preview,
             h('div.tsrpg-row.tsrpg-send-row',
                 noteInput,
@@ -962,13 +1019,13 @@ function renderActive(app, root, b) {
             h('i.fa-solid.fa-bullseye'), ' ', b.result ? `${b.result === 'victory' ? '胜利' : '战败'}：${b.resultReason || ''}` : missionText(b),
             !b.result && upcomingWaves(b) ? h('div.tsrpg-muted', h('i.fa-solid.fa-people-group'), ` 增援：${upcomingWaves(b)}`) : null),
         h('div.tsrpg-battle',
-            h('div.tsrpg-board-wrap', refs.board, cutIn(b, ui)),
+            h('div.tsrpg-board-wrap', stage, cutIn(b, ui)),
             h('div.tsrpg-side',
                 processStatus(app),
                 growthPanel(app, b),
                 ui.busy ? null : proposalPanel(app, b),
                 u ? unitCard(b, u, false, app.data.rules) : h('div.tsrpg-side-hint', h('i.fa-solid.fa-hand-pointer'), ' 点击我方单位选择，右键取消。悬停查看地形与敌人。'),
-                ui.busy ? null : ui.cheat ? manualPanel(app, b) : ui.engagement ? engagementPanel(app, b) : bagPanel(app, b) || [actionPanel(app, b, u), h('div.tsrpg-row', bagButton(app, b))],
+                ui.busy ? null : ui.cheat ? manualPanel(app, b) : ui.engagement ? engagementPanel(app, b) : ui.bag && panel || [panel, h('div.tsrpg-row', bagButton(app, b))],
                 refs.preview,
                 refs.hoverInfo,
                 h('div.tsrpg-side-card',

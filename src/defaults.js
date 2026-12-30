@@ -340,6 +340,7 @@ export function defaultSettings() {
             style: 'scene', // scene: 挑重点写成场景 ; detail: 逐条列出全部行动
             length: 'free', // 场景描写的篇幅，默认不在提示词里要求字数，见 scene.js 的 LENGTHS
             focus: 'balanced', // 叙述聚焦：hero 主角 ; balanced 均衡 ; global 全局，见 scene.js
+            duel: true, // 交战按攻防来回写，像回合制机战游戏的战斗演出
             move: true, // 描写移动
             attack: true, // 描写普通攻击
             skill: true, // 描写技能

@@ -538,6 +538,17 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 .tsrpg-panel .tsrpg-btn.tsrpg-act[disabled] { opacity: 1; background: transparent; border-style: dashed; }
 .tsrpg-act[disabled] .tsrpg-act-icon, .tsrpg-act[disabled] b, .tsrpg-act[disabled] .tsrpg-act-note { opacity: 0.45; }
 .tsrpg-act-tag.block { background: none; padding: 0; color: var(--tsrpg-warn-color); }
+.tsrpg-board-stage { position: relative; width: max-content; margin: 0 auto; }
+.tsrpg-act-menu { position: absolute; display: flex; z-index: 4; width: 200px; box-sizing: border-box; padding: 6px; gap: 5px; overflow-y: auto; scrollbar-width: thin; border: 1px solid color-mix(in srgb, var(--tsrpg-accent) 55%, transparent); border-radius: var(--tsrpg-radius-sm); background: var(--tsrpg-bg); -webkit-backdrop-filter: blur(10px) brightness(0.8); backdrop-filter: blur(10px) brightness(0.8); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55); }
+.tsrpg-panel .tsrpg-act-menu .tsrpg-act-groups { max-height: none; overflow: visible; flex: none; }
+.tsrpg-act-menu .tsrpg-act-grid { grid-template-columns: 1fr; gap: 3px; }
+.tsrpg-panel .tsrpg-act-menu .tsrpg-btn.tsrpg-act { min-height: 38px; margin: 0; flex: none; align-self: stretch; width: 100%; max-width: none; box-sizing: border-box; }
+/* 菜单里图标已经区分伤害与辅助，组名只留一条分隔线 */
+.tsrpg-act-menu .tsrpg-act-title:not(.noted) { height: 1px; margin: 1px 0; font-size: 0; overflow: hidden; background: var(--tsrpg-line); }
+.tsrpg-panel .tsrpg-act-menu > .tsrpg-btn.tsrpg-act { width: 100% !important; }
+.tsrpg-menu-foot { display: flex; gap: 4px; flex: none; margin-top: 2px; }
+.tsrpg-panel .tsrpg-btn.tsrpg-menu-item { flex: 1; min-width: 0; margin: 0; padding: 4px 6px !important; gap: 5px; font-size: 12.5px; white-space: nowrap; }
+.tsrpg-stay { position: absolute; z-index: 3; left: 50%; bottom: -3px; transform: translateX(-50%); padding: 0 5px; border-radius: 7px; font-size: 10px; line-height: 14px; white-space: nowrap; color: #fff; background: rgba(0, 0, 0, 0.75); pointer-events: none; }
 .tsrpg-act-detail { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--tsrpg-radius-sm); background: var(--tsrpg-accent-soft); font-size: 12.5px; }
 .tsrpg-act-detail > div { flex: 1; min-width: 0; }
 .tsrpg-act-detail small { display: block; color: var(--tsrpg-muted); }

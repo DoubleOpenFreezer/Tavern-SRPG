@@ -33,6 +33,7 @@ test('场景描写：击败列为重点，走位只留最终位置，正文没�
 
 test('场景描写：最多三个重点，同一对单位的多次交锋合并', () => {
     const { b, knight, archer, gob } = setup();
+    const S = structuredClone(defaultSettings()); S.narration.duel = false;
     gob.maxHp = 100;
     const chip = [hit(archer, gob, 100, 97), hit(archer, gob, 97, 94), hit(archer, gob, 94, 94, { hit: false, damage: 0 })];
     const big = Array.from({ length: 5 }, () => hit(knight, gob, 90, 40));
@@ -142,7 +143,7 @@ test('聚焦全局：重点更多并分给不同角色；均衡时消息不变�
     gob.maxHp = 100;
     const big = u => hit(u, gob, 90, 40);
     const events = [big(archer), big(knight), big(knight), big(knight), big(knight), big(knight)];
-    const picked = pickFocus(b, events, withFocus('global').narration);
+    const picked = pickFocus(b, events, withFocus('global', { duel: false }).narration);
     assert.ok(picked.size === 5 && picked.has(events[0]));
     assert.match(composeMessage(b, events, withFocus('global')), /整个战场/);
     assert.doesNotMatch(composeMessage(b, events, S), /叙述聚焦/);
@@ -150,4 +151,22 @@ test('聚焦全局：重点更多并分给不同角色；均衡时消息不变�
     const detail = composeMessage(b, [big(archer), big(knight)], withFocus('hero', { style: 'detail' }));
     const [main, bg] = detail.split('【需要描写的行动】')[1].split('【背景信息');
     assert.ok(main.includes(`${archer.name}`) && !main.includes(`${knight.name} `) && bg.includes(knight.name));
+});
+
+test('攻防来回：同一对单位的交锋连成一段并附写法要求；聚焦主角时只写主角的交战；可以关闭', () => {
+    const { b, knight, archer, gob } = setup();
+    knight.aliases = '{{user}}';
+    const counter = { hit: true, damage: 4, hpBefore: 32, hpAfter: 28, killed: false };
+    const events = [hit(knight, gob, 18, 14, { counter }), hit(archer, gob, 14, 12), hit(gob, knight, 28, 24)];
+    const focus = msg => msg.split('【描写重点】')[1].split('\n\n')[0];
+    const msg = body(composeMessage(b, events, withFocus('hero')));
+    assert.match(focus(msg), /对.*先后 2 次交锋：\(1\).*反击.*。\(2\).*攻击骑士/);
+    assert.doesNotMatch(focus(msg), new RegExp(archer.name));
+    assert.match(msg, /【交战写法】[\s\S]*一来一回[\s\S]*镜头留在主角/);
+    assert.doesNotMatch(msg, /没有大的变化/);
+    assert.doesNotMatch(composeMessage(b, events, withFocus('hero', { duel: false })), /交战写法|先后/);
+    assert.doesNotMatch(composeMessage(b, [move(knight, 1, 1, '森林')], S), /交战写法/);
+    // 「生成描写」只写选中的交战
+    assert.deepEqual([...pickFocus(b, events, S.narration, { force: e => e === events[2] })], [events[2]]);
+    assert.match(composeMessage(b, events, withFocus('balanced', { style: 'detail' })), /【交战写法】\n交战要像/);
 });

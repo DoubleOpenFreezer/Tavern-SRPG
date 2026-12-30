@@ -925,3 +925,23 @@ test('只有走位的回合自动跳过描写，开战信息保留；有补充�
         t.mock?.restoreAll?.();
     }
 });
+
+for (const layout of ['float', 'compact']) {
+    test(`${layout}：行动菜单在棋盘上角色旁边，选目标时收起`, t => {
+        const { app, root, context, click } = setup(t);
+        app.settings.ui.layout = layout; app.render();
+        click('开始战斗');
+        const b = context.chatMetadata[META_KEY], u = b.units.find(x => x.side === 'player'), foe = b.units.find(x => x.side === 'enemy');
+        foe.x = u.x + 1; foe.y = u.y;
+        app.bs.sel = u.uid; app.bs.mode = 'move'; app.render();
+        const menu = () => find(root, n => n.classes.has('tsrpg-act-menu'));
+        assert.ok(!menu() && find(root, n => n.classes.has('tsrpg-stay')));
+        click('原地行动');
+        assert.ok(menu().parent.classes.has('tsrpg-board-stage'));
+        assert.match(menu().textContent, /攻击.*待机.*撤销移动/);
+        find(menu(), n => n.classes.has('tsrpg-act') && n.textContent.startsWith('攻击')).listeners.click();
+        assert.deepEqual([app.bs.mode, !!menu()], ['attack', false]);
+        click('返回');
+        assert.ok(app.bs.mode === 'action' && menu());
+    });
+}
