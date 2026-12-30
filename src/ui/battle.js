@@ -10,7 +10,7 @@ import { COMMANDS } from '../commands.js';
 import { applyManualChange } from '../manual.js';
 import { playBattleEvents } from './action-process.js';
 import { exchangePreview } from '../exchange.js';
-import { inSquad, syncGrowth, awardGrowth, growthOf, growthReport, reportLine, commitGrowth } from '../growth.js';
+import { inSquad, syncGrowth, awardGrowth, growthOf, growthReport, reportLine, commitGrowth, levelOf, mapLevel } from '../growth.js';
 import { itemLeft, itemTiles, itemArea, itemAffected, itemDamage, itemSummary, itemIntoFog, useItem, battleItems, rollDrops, settleItems, commitItems } from '../items.js';
 import { syncGauges, applyGauges, gainSummary, gaugeWord, itemGaugeLabels, itemGaugeChanges } from '../gauges.js';
 import { campPanel } from './camp.js';
@@ -86,13 +86,13 @@ function renderSetup(app, root) {
     const terr = id => app.data.terrains.find(t => t.id === id) || { name: id, color: '#999' };
     const unitDefs = new Map(app.data.units.map(u => [u.id, u]));
     const placed = map.placements.filter(p => unitDefs.has(p.unitId));
-    const all = placed.map(p => ({ ...unitDefs.get(p.unitId), x: p.x, y: p.y }));
+    const all = placed.map(p => ({ ...unitDefs.get(p.unitId), x: p.x, y: p.y, badge: mapLevel(map.levels, unitDefs.get(p.unitId), p.level) }));
     const counts = side => all.filter(u => u.side === side && u.kind !== 'object').length;
     const problems = E.validateMission(map, app.data.units);
     // 用一个临时战场生成任务说明与增援预告
     const preview = E.createBattle(map, app.data.units, app.data.terrains, app.data.unitTypes);
     // 战争迷雾：开战前只显示我方视野内的敌人
-    const units = preview.fog.enabled ? preview.units.filter(u => E.visibleTo(preview, 'P', u)) : all;
+    const units = preview.fog.enabled ? preview.units.filter(u => E.visibleTo(preview, 'P', u)).map(u => ({ ...u, badge: u.level })) : all;
     const marks = fogMarks(preview);
     for (const w of map.reinforcements || []) (marks.get(`${w.x},${w.y}`) || marks.set(`${w.x},${w.y}`, []).get(`${w.x},${w.y}`)).push('m-spawn');
 
@@ -546,7 +546,7 @@ function unitCard(b, u, compact = false, rules = null, mini = false) {
     return h(`div.tsrpg-card.side-${u.side}${mini ? '.mini' : ''}${portrait ? '.has-portrait' : ''}`, portrait, h('div.tsrpg-card-body',
         h('div.tsrpg-card-title', renderToken(u), h('b', u.name), h('span.tsrpg-tag', E.SIDE_NAMES[u.side]),
             u.squad ? h('span.tsrpg-tag', { title: '小队成员：属于玩家的角色，可以成长' }, '小队') : null,
-            growthOf(b, u) ? h('span.tsrpg-tag', `Lv.${growthOf(b, u).level}`) : null,
+            levelOf(b, u) ? h('span.tsrpg-tag', `Lv.${levelOf(b, u)}`) : null,
             E.unitTypeName(b, u) ? h('span.tsrpg-tag', { title: b.unitTypes[u.typeId].desc || '' }, E.unitTypeName(b, u)) : null,
             u.object ? h('span.tsrpg-tag', '建筑') : null,
             u.keyTarget ? h('span.tsrpg-tag.key', '★ 关键目标') : null,

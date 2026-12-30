@@ -2,7 +2,7 @@
 import { makeUnit, makeSkill, makeMap, makeWave, makeUnitType, makeTrait, uid } from './defaults.js';
 import { EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, terrainEffectSummary, MISSION_NAMES, normalizeSkill, enterCost, validateMission, DEFAULT_VISION } from './engine.js';
 import { TILES, findTile, tileCatalog, terrainFromTile } from './tiles.js';
-import { growthConfig, canJoinSquad, GROWTH_FOCUS, XP_TRIGGERS } from './growth.js';
+import { growthConfig, canJoinSquad, isGrowing, canSetLevel, cleanLevel, GROWTH_FOCUS, XP_TRIGGERS } from './growth.js';
 import { experienceLines } from './experience.js';
 
 export const DESIGN_TASKS = {
@@ -49,7 +49,7 @@ function unitLine(u, types) {
     const stats = u.kind === 'object' ? `HP${u.hp} DEF${u.def} MDEF${u.mdef}` : `HP${u.hp} ATK${u.atk} MATK${u.matk} DEF${u.def} MDEF${u.mdef} AGI${u.agi} MOV${u.mov} 射程${u.rangeMin}-${u.rangeMax}`;
     const skills = (u.skills || []).map(s => s.name).join('、');
     const air = [u.flying && '飞行', u.antiAir && '普通攻击可对空'].filter(Boolean).join('、');
-    return `- ${u.name}｜${{ player: '我方', enemy: '敌方', ally: '友军' }[u.side]}${u.kind === 'object' ? '｜建筑' : ''}${type ? `｜兵种：${type}` : ''}｜${stats}${air ? `｜${air}` : ''}${skills ? `｜技能：${skills}` : ''}`;
+    return `- ${u.name}｜${{ player: '我方', enemy: '敌方', ally: '友军' }[u.side]}${u.kind === 'object' ? '｜建筑' : ''}${type ? `｜兵种：${type}` : ''}${isGrowing(u) ? `｜小队 Lv.${growthConfig(u.growth).level}` : ''}｜${stats}${air ? `｜${air}` : ''}${skills ? `｜技能：${skills}` : ''}`;
 }
 
 /** 伤害、命中、效果预设、对空等规则说明（设计与成长共用） */
@@ -80,6 +80,7 @@ export function designRules(rules = {}) {
 export function growthRules() {
     return [
         '- squad=true 表示编入小队，是属于玩家的角色，只有小队成员能成长；主要伙伴才写，一次性登场的友军不写，敌人和建筑不能编入。',
+        '- 关卡等级：地图的 levels 设定本关敌人（enemy）与友军（ally）的等级，placements 与 reinforcements 里的 level 可以单独指定（例如头目高几级）；0 或省略＝使用单位本身的数值（视为 1 级）。每高一级大约 HP +2、攻击 +0.7、防御 +0.5。后期关卡想让已有的敌人或友军变强时用等级，不要另建一个同类单位；等级参考小队成员现在的等级。对小队成员和建筑无效。',
         `- growth 成长（需要 squad=true）：战斗中获得经验并升级，全部字段可省略。focus 侧重点：${Object.entries(GROWTH_FOCUS).filter(([k]) => k !== 'custom').map(([k, f]) => `${k}（${f.label}）`).join('、')}；rate 是每级提高属性的倍率 %，xpRate 是经验倍率 %；升到下一级需要 baseXp + stepXp ×（等级 − 1）；triggers 写经验值表示开启、写 false 表示关闭：${Object.entries(XP_TRIGGERS).map(([k, t]) => `${k}（${t.label}，默认${t.on ? ` ${t.xp}` : '关闭'}）`).join('、')}。按角色定位选侧重点和时机，例如治疗者开启 support，前排开启 guard。`,
     ];
 }
@@ -104,10 +105,11 @@ export const SCHEMA = `{
     "notes": "" }],
   "maps": [{ "name": "地图名", "desc": "战场概况", "w": 12, "h": 8,
     "legend": { "字符": "地形名" }, "rows": ["每行正好 w 个字符，共 h 行"],
-    "placements": [{ "unit": "单位名", "x": 1, "y": 1 }],
+    "placements": [{ "unit": "单位名", "x": 1, "y": 1, "level": 0 }],
+    "levels": { "enemy": 0, "ally": 0 },
     "mission": { "type": "annihilate|defend|assault", "turns": 0, "lossLimit": 1 },
     "fog": { "enabled": false, "ai": true },
-    "reinforcements": [{ "unit": "单位名", "x": 12, "y": 4, "count": 1, "startTurn": 2, "every": 0, "times": 0 }] }]
+    "reinforcements": [{ "unit": "单位名", "x": 12, "y": 4, "count": 1, "startTurn": 2, "every": 0, "times": 0, "level": 0 }] }]
 }`;
 
 const TASK_RULES = {
@@ -337,6 +339,7 @@ export function normalizeDesign(raw, profile, { entries = [] } = {}) {
         }
         if (r.growth && typeof r.growth === 'object') {
             if (u.squad) u.growth = growthFrom(r.growth);
+            else if (canSetLevel(u) && (u.side === 'enemy' || r.growth.enabled === false)) u.growth = { ...growthFrom(r.growth), enabled: false }; // 只用于关卡等级
             else if (bool(r.growth.enabled, true)) warnings.push(`单位「${name}」的 growth 需要同时设置 "squad": true 才会生效，已忽略`);
         }
         const wanted = str(r.wbEntry);
@@ -404,9 +407,18 @@ export function missionFrom(m = {}) {
     return { type: pick(m.type, Object.keys(MISSION_NAMES), 'annihilate'), turns: int(m.turns, 0, 0, 99), ...(m.type === 'defend' ? { lossLimit: int(m.lossLimit, 1, 1, 99) } : {}) };
 }
 
+/** 单独指定的关卡等级 */
+const levelFrom = (v, unit) => cleanLevel(v?.level) && canSetLevel(unit) ? { level: cleanLevel(v.level) } : {};
+
+/** 地图默认等级 { enemy, ally }；都没有时为 null */
+export function levelsFrom(v) {
+    const out = Object.fromEntries(['enemy', 'ally'].map(k => [k, cleanLevel(v?.[k])]).filter(([, n]) => n));
+    return Object.keys(out).length ? out : null;
+}
+
 export function waveFrom(v, unit, { w, h }) {
     return makeWave({ unitId: unit.id, x: int(v.x, w, 1, w) - 1, y: int(v.y, 1, 1, h) - 1,
-        count: int(v.count, 1, 1, 20), startTurn: int(v.startTurn, 2, 1, 99), every: int(v.every, 0, 0, 99), times: int(v.times, 0, 0, 99) });
+        count: int(v.count, 1, 1, 20), startTurn: int(v.startTurn, 2, 1, 99), every: int(v.every, 0, 0, 99), times: int(v.times, 0, 0, 99), ...levelFrom(v, unit) });
 }
 
 /** 在地图上放置单位：首选格子不能站时，在 2 格内找一个空位；返回 (p, unit) => 放置 | null */
@@ -431,7 +443,7 @@ export function placer({ w, h, tiles, placements = [] }, terrains, label, warnin
         if (!at) { warnings.push(`${label}中「${unit.name}」(${x + 1},${y + 1}) 附近没有可站立的空格，已跳过`); return null; }
         if (at[0] !== x || at[1] !== y) warnings.push(`${label}中「${unit.name}」的位置 (${x + 1},${y + 1}) 无法站立或已被占用，挪到了 (${at[0] + 1},${at[1] + 1})`);
         taken.add(`${at[0]},${at[1]}`);
-        return { unitId: unit.id, x: at[0], y: at[1] };
+        return { unitId: unit.id, x: at[0], y: at[1], ...levelFrom(p, unit) };
     };
 }
 
@@ -477,6 +489,7 @@ function mapFrom(r, profile, out, { terrainRef, unitRef, warnings }) {
         name, desc: str(r.desc), w, h, tiles, placements, reinforcements,
         mission: missionFrom(r.mission || {}),
         fog: { enabled: bool(r.fog?.enabled ?? r.fog), ai: bool(r.fog?.ai, true) },
+        ...(levelsFrom(r.levels) ? { levels: levelsFrom(r.levels) } : {}),
     });
     const problems = validateMission(map, [...(profile.units || []), ...out.units]);
     problems.forEach(p => warnings.push(`${label}：${p}`));

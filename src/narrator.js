@@ -302,7 +302,7 @@ export function upcomingWaves(battle) {
         const t = nextWaveTurn(battle, w);
         if (t == null) return '';
         const name = battle.unitDefs?.[w.unitId]?.name || '?';
-        return `第 ${t} 回合 ${SIDE_NAMES[w.side]}${name}×${Math.max(1, Number(w.count) || 1)} 于${pos(w)}`;
+        return `第 ${t} 回合 ${SIDE_NAMES[w.side]}${name}${w.level ? ` Lv.${w.level}` : ''}×${Math.max(1, Number(w.count) || 1)} 于${pos(w)}`;
     }).filter(Boolean).join('；');
 }
 

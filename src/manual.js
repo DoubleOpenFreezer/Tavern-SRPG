@@ -1,4 +1,5 @@
 // 用户手动调整战场：只改当前战斗，不改资料卡；所有参数先校验再写入。
+import { atLevel, mapLevel } from './growth.js';
 import { getUnit, unitAt, inBounds, enterCost, makeBattleUnit, commit, SIDE_NAMES, toughMax, toughLeft, initFog, stat } from './engine.js';
 
 const NUMERIC = new Set(['hp', 'maxHp', 'atk', 'matk', 'def', 'mdef', 'agi', 'mov', 'rangeMin', 'rangeMax', 'tough', 'toughMax', 'vision']);
@@ -20,7 +21,7 @@ export function applyManualChange(b, change, data) {
             position(b, x, y);
             if (!Number.isFinite(enterCost(b, def, x, y))) throw new Error('该单位无法进入此地形');
             b.nextUid = Number(b.nextUid) || 1;
-            const unit = makeBattleUnit(def, `manual_${b.nextUid++}`, def.name, x, y);
+            const unit = makeBattleUnit(atLevel(def, mapLevel(b.levels, def)), `manual_${b.nextUid++}`, def.name, x, y);
             b.units.push(unit);
             text = `放置${unit.name}于 (${x + 1},${y + 1})。`;
             break;

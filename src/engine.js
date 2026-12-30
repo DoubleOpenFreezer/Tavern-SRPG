@@ -3,6 +3,8 @@
 
 const IMPASSABLE = Infinity;
 
+import { atLevel, mapLevel } from './growth.js';
+
 export const SIDE_NAMES = { player: '我方', enemy: '敌方', ally: '友军' };
 
 export function team(u) {
@@ -1734,7 +1736,7 @@ export function processReinforcements(b) {
             const pos = freeTileNear(b, def, w.x, w.y);
             if (!pos) break;
             b.spawnCount[def.id] = (b.spawnCount[def.id] || 0) + 1;
-            const u = makeBattleUnit(def, `r${b.nextUid++}`, `${def.name}·增援${b.spawnCount[def.id]}`, pos[0], pos[1]);
+            const u = makeBattleUnit(atLevel(def, w.level), `r${b.nextUid++}`, `${def.name}·增援${b.spawnCount[def.id]}`, pos[0], pos[1]);
             u.acted = true; // 增援出现的回合不行动
             b.units.push(u);
             spawned.push(ref(u));
@@ -1972,6 +1974,7 @@ export function makeBattleUnit(d, uidStr, name, x, y) {
         traits: structuredClone(Array.isArray(d.traits) ? d.traits : []),
         statuses: [],
         phaseX: x, phaseY: y,
+        ...(d.level ? { level: d.level } : {}), // 关卡设定的等级，见 growth.js 的 atLevel
         wb: d.wb ? structuredClone(d.wb) : null,
         aliases: d.aliases || '',
         notes: d.notes || '',
@@ -1996,11 +1999,11 @@ export function createBattle(map, unitDefs, terrainDefs, unitTypes = []) {
         const d = defs.get(p.unitId);
         seen[d.id] = (seen[d.id] || 0) + 1;
         const suffix = count[d.id] > 1 ? (LETTERS[seen[d.id] - 1] || seen[d.id]) : '';
-        return makeBattleUnit(d, `u${i}`, d.name + suffix, p.x, p.y);
+        return makeBattleUnit(atLevel(d, mapLevel(map.levels, d, p.level)), `u${i}`, d.name + suffix, p.x, p.y);
     });
     const reinforcements = (map.reinforcements || [])
         .filter(w => defs.has(w.unitId))
-        .map(w => ({ ...structuredClone(w), side: defs.get(w.unitId).side }));
+        .map(w => { const d = defs.get(w.unitId); return { ...structuredClone(w), side: d.side, level: mapLevel(map.levels, d, w.level) }; });
     const unitDefs2 = {};
     // 立绘始终从资料卡读取，不随战场存档复制
     reinforcements.forEach(w => { const { portrait, avatar, face, pose, ...def } = defs.get(w.unitId); unitDefs2[w.unitId] = structuredClone(def); });
@@ -2018,6 +2021,7 @@ export function createBattle(map, unitDefs, terrainDefs, unitTypes = []) {
         unitTypes: battleUnitTypes(unitTypes),
         reinforcements,
         unitDefs: unitDefs2,
+        ...(map.levels ? { levels: { ...map.levels } } : {}),
         reinfFired: {},
         spawnCount: {},
         nextUid: 1,

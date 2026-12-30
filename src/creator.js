@@ -3,7 +3,7 @@
 import { makeProfile, defaultRules, defaultItems, makeItem, DEFAULT_TERRAINS } from './defaults.js';
 import { SCHEMA, designRules, existingContent, normalizeDesign, growthFrom, applyDesign, designItems, arr, str } from './designer.js';
 import { enterCost } from './engine.js';
-import { growthConfig, XP_TRIGGERS, GROWTH_FOCUS, GROWTH_STATS } from './growth.js';
+import { growthConfig, XP_TRIGGERS, GROWTH_FOCUS, GROWTH_STATS, canSetLevel } from './growth.js';
 import { ITEM_EFFECTS, ITEM_WHEN, ITEM_TARGETS, ITEM_AFFECTS, DROP_FROM, normalizeItem } from './items.js';
 import { GAUGE_START, GAUGE_TRIGGERS, GAUGE_LEVELS, normalizeGauge, canUseGauge } from './gauges.js';
 import { TILES, terrainFromTile } from './tiles.js';
@@ -94,6 +94,10 @@ function lintNames(raw, errors) {
     }
 }
 
+function lintLevel(v, path, errors) {
+    if (typeof v === 'number' && !(Number.isInteger(v) && v >= 0 && v <= 999)) errors.push(`${path} 的等级 ${v} 应为 0–999 的整数`);
+}
+
 function lintMaps(raw, errors) {
     for (const m of arr(raw.maps)) {
         const at = `maps[${str(m?.name)}]`;
@@ -115,8 +119,10 @@ function lintMaps(raw, errors) {
         }
         const missing = new Set(rows.flatMap(r => Array.from(String(r))).filter(c => !/\s/.test(c) && !Object.hasOwn(legend, c)));
         if (missing.size) errors.push(`${at}.rows 用到的字符「${[...missing].join('、')}」没有写在 legend 里`);
+        for (const [k, v] of Object.entries(m.levels && typeof m.levels === 'object' ? m.levels : {})) lintLevel(v, `${at}.levels.${k}`, errors);
         for (const [k, list] of [['placements', m.placements], ['reinforcements', m.reinforcements]]) arr(list).forEach((p, i) => {
             const { x, y } = p || {};
+            if (p?.level != null) lintLevel(p.level, `${at}.${k}[${str(p?.unit) || i + 1}].level`, errors);
             if (!Number.isInteger(x) || !Number.isInteger(y) || x < 1 || y < 1 || x > w || y > h) errors.push(`${at}.${k}[${str(p?.unit) || i + 1}] 的坐标 (${x},${y}) 不在地图内（x 1–${w}，y 1–${h}）`);
         });
     }
@@ -287,6 +293,7 @@ function adviceFor(p) {
         const at = `地图「${m.name}」`;
         const all = [...m.placements, ...m.reinforcements].map(q => ({ ...q, def: defs.get(q.unitId) }));
         all.forEach(q => used.add(q.unitId));
+        for (const q of all) if (q.level && !canSetLevel(q.def)) out.push(`${at}：「${q.def.name}」是小队成员或建筑，关卡等级对它无效`);
         const mine = all.filter(q => q.def.side === 'player' && q.def.kind !== 'object');
         // 我方能走到（或走到旁边）的格子；敌我都不当作障碍
         const reach = new Set();
@@ -334,7 +341,8 @@ export function previewMap(raw, name) {
     lines.push(`【${name}】${grid[0]?.length || 0}×${grid.length}`, ...grid.map((r, y) => `${String(y + 1).padStart(3)} ${r.join('')}`));
     lines.push(`    地形：${Object.entries(m.legend || {}).map(([k, v]) => `${k}=${v}`).join(' ')}`);
     lines.push(`    单位：${[...units].map(([n, u]) => `${u.mark}=${n}${u.at.join('')}`).join(' ') || '无'}`);
-    if (arr(m.reinforcements).length) lines.push(`    增援：${arr(m.reinforcements).map(r => `${r.unit}×${r.count ?? 1}(${r.x},${r.y}) 第 ${r.startTurn ?? 2} 回合起`).join('；')}`);
+    if (arr(m.reinforcements).length) lines.push(`    增援：${arr(m.reinforcements).map(r => `${r.unit}×${r.count ?? 1}(${r.x},${r.y}) 第 ${r.startTurn ?? 2} 回合起${r.level ? ` Lv.${r.level}` : ''}`).join('；')}`);
+    if (m.levels) lines.push(`    等级：${[['enemy', '敌人'], ['ally', '友军']].filter(([k]) => m.levels[k]).map(([k, n]) => `${n} Lv.${m.levels[k]}`).join('、') || '无'}`);
     return lines.join('\n');
 }
 
@@ -364,7 +372,10 @@ export function designFromProfile(p) {
         if (u.wb?.label) r.wbEntry = u.wb.label;
         if (u.traits?.length) r.traits = u.traits.map(t => ({ name: t.name, desc: t.desc || '', effects: effectsOut(t.effects) }));
         if (u.skills?.length) r.skills = u.skills.map(s => ({ ...pickKeys(s, S.units[0].skills[0]), effects: effectsOut(s.effects), ...(s.cost && name(p.gauges || [], s.cost.gauge) && p.gauges.find(g => g.id === s.cost.gauge).units.includes(u.id) ? { cost: { gauge: name(p.gauges, s.cost.gauge), amount: s.cost.amount } } : {}) }));
-        if (u.growth?.enabled) {
+        if (u.growth && canSetLevel(u)) {
+            const g = growthConfig(u.growth);
+            r.growth = { enabled: false, level: g.level, rate: g.rate, focus: g.focus, ...(g.focus === 'custom' ? { custom: { ...g.custom } } : {}) };
+        } else if (u.growth?.enabled) {
             const g = growthConfig(u.growth);
             r.growth = { ...pickKeys(g, S.units[0].growth), triggers: Object.fromEntries(Object.entries(g.triggers).map(([k, t]) => [k, t.on ? t.xp : false])) };
             if (g.focus === 'custom') r.growth.custom = Object.fromEntries(Object.keys(GROWTH_STATS).map(k => [k, g.custom[k]]));
@@ -373,7 +384,7 @@ export function designFromProfile(p) {
     });
     out.maps = (p.maps || []).map(m => {
         const ids = [...new Set(m.tiles)], char = new Map(ids.map((id, i) => [id, mapChars[i] || String.fromCodePoint(0x3400 + i)]));
-        const spot = q => ({ unit: name(p.units, q.unitId), x: q.x + 1, y: q.y + 1 });
+        const spot = q => ({ unit: name(p.units, q.unitId), x: q.x + 1, y: q.y + 1, ...(q.level ? { level: q.level } : {}) });
         const alive = q => name(p.units, q.unitId);
         return {
             name: m.name, desc: m.desc || '',
@@ -382,6 +393,7 @@ export function designFromProfile(p) {
             placements: m.placements.filter(alive).map(spot),
             mission: pickKeys(m.mission || {}, S.maps[0].mission),
             fog: { enabled: !!m.fog?.enabled, ai: m.fog?.ai !== false },
+            ...(m.levels ? { levels: { ...m.levels } } : {}),
             reinforcements: (m.reinforcements || []).filter(alive).map(q => ({ ...spot(q), count: q.count, startTurn: q.startTurn, every: q.every, times: q.times })),
         };
     });
@@ -417,6 +429,7 @@ export function formatGuide() {
         '',
         '- 单位的 `growth` 还可以写 `enabled` 和 `custom`，默认值：',
         `  \`${JSON.stringify(CREATOR_SCHEMA.units[0].growth).replace(/"triggers":.*$/, '"triggers":{…}}')}\``,
+        '  - 敌人也可以写 `growth`（只有 `level`、`focus`、`rate`、`custom` 有用），不在小队的友军要同时写 `"enabled": false`：决定关卡等级每级提高多少，`level` 是该单位数值对应的等级。省略时按攻击类型自动决定。',
         '  - `focus` 写 `custom` 时，每级提高的属性由 `custom` 决定。',
         `- \`items\` 道具（玩家共用，使用时不消耗角色行动）。**省略时自带${defaultItems().map(i => i.name).join('、')}**；写了就只有写的这些，\`[]\` 表示没有道具。例如：`,
         `  \`{ "name": "炸弹", "icon": "💣", "desc": "投掷后爆炸", "when": "battle", "target": "tile", "range": 4, "radius": 1, "affects": "enemy", "damagePct": 30, "uses": 2 }\``,

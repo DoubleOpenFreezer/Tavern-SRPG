@@ -4,6 +4,7 @@ import {
     EFFECTS, alive, getUnit, loseHp, grantTempHp, terrainAt, enterCost, unitAt, inBounds, effectLabel, makeBattleUnit, checkResult,
 } from './engine.js';
 import { unitLabels, unitAliases } from './context.js';
+import { atLevel, mapLevel } from './growth.js';
 
 /** 指令定义：名字（含中文别名）、语法说明、默认是否允许 */
 export const COMMANDS = {
@@ -172,7 +173,7 @@ export function applyCommand(b, c, opt) {
             b.spawnCount ||= {};
             b.spawnCount[def.id] = (b.spawnCount[def.id] || 0) + 1;
             b.nextUid = (b.nextUid || 1);
-            const u = makeBattleUnit(def, `r${b.nextUid++}`, `${def.name}·${b.spawnCount[def.id]}`, x, y);
+            const u = makeBattleUnit(atLevel(def, mapLevel(b.levels, def)), `r${b.nextUid++}`, `${def.name}·${b.spawnCount[def.id]}`, x, y);
             u.acted = true;
             b.units.push(u);
             return { ...ev, actor: ref(u), at: { x, y }, terrain: terrainAt(b, x, y).name, reason: reasonFrom(3) };

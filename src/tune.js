@@ -1,7 +1,7 @@
 // 调整玩法体验（纯逻辑）：让 AI 修改已有的战斗规则、单位和地图；提示词、校验、预览、应用与撤销
 import { defaultRules } from './defaults.js';
 import { validateMission, MISSION_NAMES, TOUGH_MODES, AIR_RULES } from './engine.js';
-import { SCHEMA, designRules, existingContent, placer, waveFrom, missionFrom, arr, str, bool, num } from './designer.js';
+import { SCHEMA, designRules, existingContent, placer, waveFrom, missionFrom, levelsFrom, arr, str, bool, num } from './designer.js';
 import { unitSheet, normalizeGrowth, applyGrowth, revertGrowth, GROWTH_SCHEMA } from './story.js';
 import { designFromProfile } from './creator.js';
 import { growthConfig } from './growth.js';
@@ -30,6 +30,7 @@ const TUNE_SCHEMA = `{
     "map": "要修改的已有地图名", "reason": "为什么这样改",
     "mission": { "type": "annihilate|defend|assault", "turns": 0, "lossLimit": 1 },
     "fog": { "enabled": false, "ai": true },
+    "levels": { "enemy": 0, "ally": 0 },
     "reinforcements": [ 完整的增援列表，会取代原来的；格式同下方 maps[].reinforcements；不改就省略 ],
     "addUnits": [{ "unit": "单位名", "x": 1, "y": 1 }],
     "removeUnits": [{ "unit": "单位名", "x": 1, "y": 1 }]
@@ -92,7 +93,7 @@ function rulesFrom(raw, current, warnings) {
     return out;
 }
 
-const waveKey = list => JSON.stringify((list || []).map(w => [w.unitId, w.x, w.y, w.count, w.startTurn, w.every, w.times].map(v => v || 0)));
+const waveKey = list => JSON.stringify((list || []).map(w => [w.unitId, w.x, w.y, w.count, w.startTurn, w.every, w.times, w.level].map(v => v || 0)));
 
 function mapUpdate(r, map, profile, design, warnings) {
     const label = `地图「${map.name}」`;
@@ -103,6 +104,10 @@ function mapUpdate(r, map, profile, design, warnings) {
     const at = p => `${nameOf(p.unitId)}(${p.x + 1},${p.y + 1})`;
     if (r.mission && typeof r.mission === 'object') after.mission = missionFrom({ ...map.mission, ...r.mission });
     if (r.fog != null) after.fog = { enabled: bool(r.fog?.enabled ?? (typeof r.fog === 'object' ? map.fog?.enabled : r.fog), !!map.fog?.enabled), ai: bool(r.fog?.ai, map.fog?.ai !== false) };
+    if (r.levels && typeof r.levels === 'object') {
+        const next = levelsFrom({ ...map.levels, ...r.levels });
+        if (next) after.levels = next; else delete after.levels;
+    }
     for (const p of arr(r.removeUnits)) {
         const u = unitRef(p);
         if (!u) continue;
@@ -127,6 +132,8 @@ function mapUpdate(r, map, profile, design, warnings) {
     else after.mission = structuredClone(map.mission);
     if (!!after.fog?.enabled !== !!map.fog?.enabled) lines.push(`战争迷雾：${after.fog.enabled ? '开启' : '关闭'}`);
     if ((after.fog?.ai !== false) !== (map.fog?.ai !== false)) lines.push(`敌方 AI ${after.fog.ai ? '受迷雾限制' : '知道所有我方单位的位置'}`);
+    const lv = (m, k) => m.levels?.[k] ? `Lv.${m.levels[k]}` : '资料卡数值';
+    for (const [k, label] of [['enemy', '敌人'], ['ally', '友军']]) if (lv(map, k) !== lv(after, k)) lines.push(`${label}等级：${lv(map, k)} → ${lv(after, k)}`);
     if (!lines.length) return null;
     const old = new Set(validateMission(map, units));
     const broken = validateMission(after, units).filter(p => !old.has(p));
@@ -196,9 +203,10 @@ export function applyTune(profile, t, chosen) {
     Object.assign(undo, { units: res.before, newIds: res.newIds });
     for (const m of maps) {
         const now = profile.maps.find(x => x.id === m.mapId);
-        const { mission, fog, placements, reinforcements } = now;
-        undo.maps.push({ id: now.id, old: structuredClone({ mission, fog, placements, reinforcements }) });
-        for (const k of ['mission', 'fog', 'placements', 'reinforcements']) now[k] = structuredClone(m.after[k]);
+        const { mission, fog, placements, reinforcements, levels } = now;
+        undo.maps.push({ id: now.id, old: structuredClone({ mission, fog, placements, reinforcements, levels }) });
+        for (const k of ['mission', 'fog', 'placements', 'reinforcements', 'levels']) now[k] = structuredClone(m.after[k]);
+        if (!now.levels) delete now.levels;
         lines.push(`${m.name}：${m.lines.join('、')}`);
     }
     return { lines, ids: [...take], undo };
@@ -207,7 +215,7 @@ export function applyTune(profile, t, chosen) {
 /** 撤销一次调整；角色之后获得的等级和经验保留 */
 export function revertTune(profile, undo) {
     Object.assign(profile.rules, undo.rules);
-    for (const { id, old } of undo.maps) { const m = profile.maps.find(x => x.id === id); if (m) Object.assign(m, structuredClone(old)); }
+    for (const { id, old } of undo.maps) { const m = profile.maps.find(x => x.id === id); if (m) { Object.assign(m, structuredClone(old)); if (!m.levels) delete m.levels; } }
     revertGrowth(profile, undo.units, undo.newIds);
     for (const old of undo.units) {
         const u = profile.units.find(x => x.id === old.id);

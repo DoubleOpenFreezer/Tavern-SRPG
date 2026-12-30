@@ -27,10 +27,11 @@
     "notes": "" }],
   "maps": [{ "name": "地图名", "desc": "战场概况", "w": 12, "h": 8,
     "legend": { "字符": "地形名" }, "rows": ["每行正好 w 个字符，共 h 行"],
-    "placements": [{ "unit": "单位名", "x": 1, "y": 1 }],
+    "placements": [{ "unit": "单位名", "x": 1, "y": 1, "level": 0 }],
+    "levels": { "enemy": 0, "ally": 0 },
     "mission": { "type": "annihilate|defend|assault", "turns": 0, "lossLimit": 1 },
     "fog": { "enabled": false, "ai": true },
-    "reinforcements": [{ "unit": "单位名", "x": 12, "y": 4, "count": 1, "startTurn": 2, "every": 0, "times": 0 }] }]
+    "reinforcements": [{ "unit": "单位名", "x": 12, "y": 4, "count": 1, "startTurn": 2, "every": 0, "times": 0, "level": 0 }] }]
 }
 ```
 
@@ -53,6 +54,7 @@
 - 单位放在能站立的格子上，不要两个单位放在同一格；我方通常在一侧，敌方在另一侧，留出接敌的空间。
 - 玩家本人的单位 aliases 写 {{user}}，角色卡主角的单位写 {{char}}（可以再加其他称呼）：聊天 AI 靠它把棋子和人物对上，头像也会自动使用。
 - squad=true 表示编入小队，是属于玩家的角色，只有小队成员能成长；主要伙伴才写，一次性登场的友军不写，敌人和建筑不能编入。
+- 关卡等级：地图的 levels 设定本关敌人（enemy）与友军（ally）的等级，placements 与 reinforcements 里的 level 可以单独指定（例如头目高几级）；0 或省略＝使用单位本身的数值（视为 1 级）。每高一级大约 HP +2、攻击 +0.7、防御 +0.5。后期关卡想让已有的敌人或友军变强时用等级，不要另建一个同类单位；等级参考小队成员现在的等级。对小队成员和建筑无效。
 - growth 成长（需要 squad=true）：战斗中获得经验并升级，全部字段可省略。focus 侧重点：balanced（均衡）、power（力量（物理攻击））、magic（魔力（魔法攻击））、guard（坚守（生命与防御））、speed（敏捷（命中与闪避））；rate 是每级提高属性的倍率 %，xpRate 是经验倍率 %；升到下一级需要 baseXp + stepXp ×（等级 − 1）；triggers 写经验值表示开启、写 false 表示关闭：kill（击败敌人，默认 30）、hit（攻击命中，默认关闭）、support（使用辅助技能，默认关闭）、guard（承受攻击并存活，默认关闭）、turn（每经过一回合，默认关闭）、victory（战斗胜利，默认 50）、defeat（战斗失败，默认关闭）。按角色定位选侧重点和时机，例如治疗者开启 support，前排开启 guard。
 - wbEntry：如果单位对应世界书里的某个角色或种族条目，写上条目名（与下方世界书标题一致），插件会自动绑定。
 
@@ -60,6 +62,7 @@
 
 - 单位的 `growth` 还可以写 `enabled` 和 `custom`，默认值：
   `{"enabled":true,"level":1,"maxLevel":20,"baseXp":100,"stepXp":20,"xpRate":100,"rate":100,"focus":"balanced|power|magic|guard|speed|custom","custom":{"hp":2,"atk":0.7,"matk":0.7,"def":0.5,"mdef":0.5,"agi":0.3},"triggers":{…}}`
+  - 敌人也可以写 `growth`（只有 `level`、`focus`、`rate`、`custom` 有用），不在小队的友军要同时写 `"enabled": false`：决定关卡等级每级提高多少，`level` 是该单位数值对应的等级。省略时按攻击类型自动决定。
   - `focus` 写 `custom` 时，每级提高的属性由 `custom` 决定。
 - `items` 道具（玩家共用，使用时不消耗角色行动）。**省略时自带生命药水、战斗手册、炸弹、战旗**；写了就只有写的这些，`[]` 表示没有道具。例如：
   `{ "name": "炸弹", "icon": "💣", "desc": "投掷后爆炸", "when": "battle", "target": "tile", "range": 4, "radius": 1, "affects": "enemy", "damagePct": 30, "uses": 2 }`

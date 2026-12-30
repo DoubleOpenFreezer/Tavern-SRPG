@@ -121,9 +121,8 @@ function addInto(target, gain) {
     return target;
 }
 
-/** 预计升到某级时的属性（编辑器预览） */
-export function projectStats(def, toLevel) {
-    const cfg = growthConfig(def.growth);
+/** 预计升到某级时的属性 */
+export function projectStats(def, toLevel, cfg = growthConfig(def.growth)) {
     const stats = addInto({}, def);
     let carry = cfg.carry;
     for (let lv = cfg.level; lv < toLevel; lv++) {
@@ -132,6 +131,38 @@ export function projectStats(def, toLevel) {
     }
     return stats;
 }
+
+// ---------------------------------------------------------------- 关卡等级：不在小队里的角色按地图设定的等级提高属性
+// 地图 map.levels = { enemy, ally } 是默认值，放置的单位与增援波次可以用 level 单独指定；都没有时使用资料卡的数值。
+
+/** 能否用关卡设定等级：小队成员的等级来自成长，建筑没有等级 */
+export const canSetLevel = def => !!def && def.kind !== 'object' && !inSquad(def);
+
+export const cleanLevel = v => int(v, 0, 0, 999);
+
+/** 每级提高多少：没有设置过时按攻击类型决定侧重点。cfg.level 是资料卡数值对应的等级 */
+export const levelConfig = def => growthConfig(def.growth || { focus: def.atkType === 'magical' ? 'magic' : 'balanced' });
+
+/** 某个单位在关卡中的等级；0＝没有设定。own 为放置处或增援波次单独指定的等级 */
+export function mapLevel(levels, def, own = 0) {
+    const n = canSetLevel(def) ? cleanLevel(own) || cleanLevel(levels?.[def.side]) : 0;
+    return n && Math.max(n, levelConfig(def).level);
+}
+
+/** 该等级比资料卡数值多出的属性 */
+export function levelBonus(def, level) {
+    if (!level || !canSetLevel(def)) return addInto({}, {});
+    const to = projectStats(def, level, levelConfig(def));
+    return Object.fromEntries(KEYS.map(k => [k, to[k] - (Number(def[k]) || 0)]));
+}
+
+/** 按关卡等级提高属性后的单位资料；没有设定等级时原样返回 */
+export function atLevel(def, level) {
+    return level ? { ...def, ...addInto(levelBonus(def, level), def), level } : def;
+}
+
+/** 棋子的等级：小队成员看成长，其他单位看关卡设定；没有时为 0 */
+export const levelOf = (b, u) => growthOf(b, u)?.level || u?.level || 0;
 
 /** 「HP+2 ATK+1」 */
 export function gainText(gain) {

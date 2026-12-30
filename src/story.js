@@ -3,7 +3,7 @@ import { uid } from './defaults.js';
 import { normalizeSkill, SIDE_NAMES } from './engine.js';
 import { SCHEMA, designRules, existingContent, normalizeDesign, applyDesign, growthFrom, AIS, AI_NAMES, skillFrom, traitFrom, int, str, bool, pick, arr } from './designer.js';
 import { skillSummary } from './narrator.js';
-import { battleGain, isGrowing, inSquad, canJoinSquad, growthConfig, keepGrowth, GROWTH_FOCUS, XP_TRIGGERS } from './growth.js';
+import { battleGain, levelBonus, isGrowing, inSquad, canJoinSquad, growthConfig, keepGrowth, GROWTH_FOCUS, XP_TRIGGERS } from './growth.js';
 
 export const STORY_KINDS = { grow: '角色成长', battle: '剧情关卡' };
 export const SYNC_TRIGGERS = { interval: '每隔几轮对话自动同步', manual: '只在我点击时同步' };
@@ -353,8 +353,9 @@ export function applyGrowth(profile, growth, chosen, battle = null) {
         // 本场战斗中升级提高的属性还没有写进资料卡，同步到棋子时要加上
         const leveled = battleGain(battle, u.id);
         for (const bu of battle?.units?.filter(x => x.defId === u.id && !x.object) || []) {
+            const extra = levelBonus(u, bu.level); // 关卡设定的等级
             for (const [k, base] of Object.entries(upd.patch)) {
-                const v = leveled[k] ? base + leveled[k] : base;
+                const more = (leveled[k] || 0) + (extra[k] || 0), v = more ? base + more : base;
                 if (k === 'hp') { const d = v - bu.maxHp; bu.maxHp = v; if (bu.hp > 0) bu.hp = Math.max(1, Math.min(v, bu.hp + Math.max(0, d))); }
                 else if (k === 'tough') { bu.toughMax = v; bu.tough = Math.min(v, bu.tough ?? v); }
                 else bu[k] = v;

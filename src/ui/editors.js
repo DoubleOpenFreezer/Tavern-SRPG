@@ -2,7 +2,7 @@
 import { h, clear, toast, button, select, field, numInput, textInput, textArea, checkbox, renderBoard, renderToken, paintTerrain, terrainAt, terrainSwatch, contrast, groupSections } from './dom.js';
 import { makeUnit, makeTrait, makeSkill, makeMap, makeWave, makeUnitType, unitTypePreset, uid } from '../defaults.js';
 import { MISSION_NAMES, EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, traitSummary, normalizeSkill, matchup, matchupLabel, isNeutralMatchup, battleUnitTypes, blocksSight, DEFAULT_VISION } from '../engine.js';
-import { GROWTH_STATS, GROWTH_FOCUS, XP_TRIGGERS, growthConfig, canJoinSquad, inSquad, isGrowing, gainsPerLevel, projectStats, xpToNext, resetGrowth, gainText } from '../growth.js';
+import { GROWTH_STATS, GROWTH_FOCUS, XP_TRIGGERS, growthConfig, canJoinSquad, inSquad, isGrowing, gainsPerLevel, projectStats, xpToNext, resetGrowth, gainText, canSetLevel, cleanLevel, levelConfig, levelBonus, mapLevel } from '../growth.js';
 import { TILES, TILE_REGIONS, addRegionTerrains } from '../tiles.js';
 import { gaugesFor } from '../gauges.js';
 import { portraitSection } from './portrait-editor.js';
@@ -144,21 +144,48 @@ function unitForm(app, u) {
     ));
 }
 
+/** 侧重点、倍率与自定义每级提高的属性（小队成长与关卡等级共用） */
+function gainsEditor(g, save) {
+    const per = gainsPerLevel(g);
+    return [
+        h('div.tsrpg-grid2',
+            field('侧重点', select(Object.entries(GROWTH_FOCUS).map(([id, f]) => [id, f.label]), g.focus,
+                // 切到自定义时，以原来的侧重点为起点
+                focus => save({ focus, custom: focus === 'custom' ? { ...(GROWTH_FOCUS[g.focus].gains || g.custom) } : g.custom }))),
+            field('成长倍率 %', numInput(g.rate, rate => save({ rate }), { min: 0, step: 10 }), '每级提高的属性乘以此倍率')),
+        g.focus === 'custom' ? [h('div.tsrpg-label', '每级提高（可以填小数）'),
+            h('div.tsrpg-grid7', Object.entries(GROWTH_STATS).map(([k, label]) =>
+                field(label, numInput(g.custom[k], v => save({ custom: { ...g.custom, [k]: v } }), { min: 0, step: 0.1 }))))] : null,
+        h('div.tsrpg-muted', `每级：${Object.keys(GROWTH_STATS).filter(k => per[k]).map(k => `${GROWTH_STATS[k]} +${per[k]}`).join('　') || '没有提高'}（小数会累积，满 1 才提高）`)];
+}
+
+/** 不在小队的角色：地图设定等级时怎样变强 */
+function levelEditor(app, u) {
+    if (!canSetLevel(u)) return null;
+    const g = levelConfig(u);
+    const save = patch => { u.growth = growthConfig({ ...g, ...patch }); app.save(); app.render(); };
+    return h('div.tsrpg-growth',
+        h('div.tsrpg-section-title', h('i.fa-solid.fa-layer-group'), ' 关卡等级'),
+        h('small.tsrpg-muted', '在「地图」页可以给这个单位设定等级，同一个单位在后期关卡里会更强，不用另建一个。这里决定每级提高多少；不改就按攻击类型自动决定。'),
+        h('div.tsrpg-grid2', field('上面的数值是几级', numInput(g.level, level => save({ level }), { min: 1, max: 999 }), '地图设定的等级比它高多少级，就提高多少级')),
+        gainsEditor(g, save),
+        h('div.tsrpg-row', h('small.tsrpg-muted', `Lv.${g.level + 10}：${gainText(levelBonus(u, g.level + 10)) || '没有提高'}`),
+            u.growth ? button('恢复默认', () => { u.growth = null; app.save(); app.render(); }, { icon: 'fa-rotate-left' }) : null));
+}
+
 /** 数值成长：开关、等级经验、获得经验的时机、倍率与侧重点 */
 function growthEditor(app, u) {
-    if (!canJoinSquad(u)) return null;
+    if (!canJoinSquad(u)) return levelEditor(app, u);
     const g = growthConfig(u.growth);
     const save = patch => { u.growth = growthConfig({ ...g, ...patch }); app.save(); app.render(); };
     const num = (k, label, opts, hint) => field(label, numInput(g[k], v => save({ [k]: v }), { min: 0, ...opts }), hint);
     const title = h('div.tsrpg-section-title', h('i.fa-solid.fa-arrow-trend-up'), ' ', '数值成长');
-    if (!inSquad(u)) return h('div.tsrpg-growth', title, h('div.tsrpg-row',
+    if (!inSquad(u)) return [h('div.tsrpg-growth', title, h('div.tsrpg-row',
         button('编入小队', () => { u.squad = true; app.save(); app.render(); }, { icon: 'fa-user-plus' }),
-        h('small.tsrpg-muted', `只有小队成员可以成长。${g.enabled ? '这个角色已有的等级和成长设置会保留，编入小队后继续生效。' : ''}`)));
+        h('small.tsrpg-muted', `只有小队成员可以成长。${g.enabled ? '这个角色已有的等级和成长设置会保留，编入小队后继续生效。' : ''}`))), levelEditor(app, u)];
     const toggle = h('div.tsrpg-row', checkbox('允许这个角色成长', g.enabled, enabled => save({ enabled })),
         h('small.tsrpg-muted', '在战斗中获得经验并升级，提高属性；结束战斗时写入资料卡。'));
     if (!g.enabled) return h('div.tsrpg-growth', title, toggle);
-    const per = gainsPerLevel(g);
-    const perText = Object.keys(GROWTH_STATS).filter(k => per[k]).map(k => `${GROWTH_STATS[k]} +${per[k]}`).join('　') || '没有提高';
     const goal = Math.min(g.maxLevel, g.level + 10);
     const at = projectStats(u, goal);
     return h('div.tsrpg-growth', title, toggle,
@@ -174,15 +201,7 @@ function growthEditor(app, u) {
                 t.on ? h('label.tsrpg-inline', numInput(t.xp, xp => set({ xp }), { min: 0, step: 5 }), h('small', '经验')) : null,
                 h('small.tsrpg-muted', d.help));
         })),
-        h('div.tsrpg-grid2',
-            field('侧重点', select(Object.entries(GROWTH_FOCUS).map(([id, f]) => [id, f.label]), g.focus,
-                // 切到自定义时，以原来的侧重点为起点
-                focus => save({ focus, custom: focus === 'custom' ? { ...(GROWTH_FOCUS[g.focus].gains || g.custom) } : g.custom }))),
-            num('rate', '成长倍率 %', { step: 10 }, '每级提高的属性乘以此倍率')),
-        g.focus === 'custom' ? [h('div.tsrpg-label', '每级提高（可以填小数）'),
-            h('div.tsrpg-grid7', Object.entries(GROWTH_STATS).map(([k, label]) =>
-                field(label, numInput(g.custom[k], v => save({ custom: { ...g.custom, [k]: v } }), { min: 0, step: 0.1 }))))] : null,
-        h('div.tsrpg-muted', `每级：${perText}（小数会累积，满 1 才提高）`),
+        gainsEditor(g, save),
         goal > g.level ? h('div.tsrpg-muted', `预计 Lv.${goal}：${Object.entries(GROWTH_STATS).map(([k, label]) => `${label} ${at[k]}`).join('　')}`) : null,
         h('div.tsrpg-row',
             button('重置成长', () => {
@@ -667,6 +686,41 @@ function fogEditor(app, m) {
             : '开启后，只能看到己方视野内的敌人，侦察、埋伏和照明会变得重要。')];
 }
 
+/** 等级输入框：0 显示为空，表示不单独设定 */
+function levelInput(value, placeholder, onchange) {
+    const el = numInput(value || '', v => onchange(cleanLevel(v)), { min: 0, max: 999 });
+    el.placeholder = placeholder;
+    return el;
+}
+
+const setLevel = (o, k, v) => { if (v) o[k] = v; else delete o[k]; };
+
+/** 敌人与友军的等级：整张地图的默认值，以及单独设定 */
+function levelsEditor(app, m) {
+    const defs = new Map(app.data.units.map(u => [u.id, u]));
+    const placed = m.placements.map(p => ({ p, d: defs.get(p.unitId) })).filter(x => canSetLevel(x.d));
+    const save = () => { app.save(); app.render(); };
+    const side = (k, label) => field(label, levelInput(m.levels?.[k], '资料卡数值', v => {
+        m.levels = { ...m.levels };
+        setLevel(m.levels, k, v);
+        if (!Object.keys(m.levels).length) delete m.levels;
+        save();
+    }), '留空＝使用资料卡的数值');
+    const squad = app.data.units.filter(isGrowing).map(u => growthConfig(u.growth).level);
+    return [
+        h('div.tsrpg-section-title', h('i.fa-solid.fa-layer-group'), ' 敌人与友军的等级'),
+        h('div.tsrpg-grid2', side('enemy', '敌人等级'), side('ally', '友军等级')),
+        h('small.tsrpg-muted', `同一个单位可以在不同地图里有不同等级，增援也使用这里的等级。小队成员按自己的成长，建筑不受影响。${squad.length ? `小队现在是 Lv.${[...new Set([Math.min(...squad), Math.max(...squad)])].join('–')}。` : ''}每级提高多少在「单位」页的「关卡等级」里设置。`),
+        placed.length ? h('details.tsrpg-details', { open: placed.some(x => x.p.level) || !!app.ed.levelsOpen, ontoggle: e => { app.ed.levelsOpen = e.target.open; } },
+            h('summary', '单独设定某个单位的等级'),
+            h('div.tsrpg-levels', placed.map(({ p, d }) => {
+                const lv = mapLevel(m.levels, d, p.level), gain = gainText(levelBonus(d, lv));
+                return h('label.tsrpg-level-row', renderToken({ ...d, maxHp: 0 }),
+                    h('span', `${d.name} (${p.x + 1},${p.y + 1})`, h('br'), h('small.tsrpg-muted', lv ? `Lv.${lv}${gain ? ` ${gain}` : ''}` : '资料卡数值')),
+                    levelInput(p.level, cleanLevel(m.levels?.[d.side]) ? String(cleanLevel(m.levels[d.side])) : '—', v => { setLevel(p, 'level', v); save(); }));
+            }))) : null];
+}
+
 function missionEditor(app, m) {
     const s = app.settings;
     const ms = m.mission;
@@ -682,6 +736,7 @@ function missionEditor(app, m) {
                 `1＝任意一个被摧毁即失败；大于等于关键目标数量时，全部被摧毁才失败。当前地图有 ${guardCount(app, m)} 个我方/友军关键目标`) : null,
         ),
         h('div.tsrpg-muted', MISSION_HELP[ms.type]),
+        levelsEditor(app, m),
         fogEditor(app, m),
         h('div.tsrpg-section-title', h('i.fa-solid.fa-people-group'), ' 增援', h('div.tsrpg-spacer'),
             button('添加增援', () => {
@@ -699,6 +754,7 @@ function missionEditor(app, m) {
                 field('首次出现回合', num(w, 'startTurn', 1), '该回合的敌方/友军阶段结束时出现'),
                 field('间隔回合', num(w, 'every', 0), '0＝只出现一次'),
                 field('最多次数', num(w, 'times', 0), '0＝无限（间隔 > 0 时）'),
+                canSetLevel(app.data.units.find(u => u.id === w.unitId)) ? field('等级', levelInput(w.level, '同上', v => { setLevel(w, 'level', v); app.save(); app.render(); }), '留空＝地图的默认等级') : null,
                 h('div.tsrpg-row', button('删除', () => { m.reinforcements.splice(m.reinforcements.indexOf(w), 1); app.save(); app.render(); }, { icon: 'fa-trash', cls: 'danger' })),
             ),
         )) : h('div.tsrpg-muted', '没有增援。可以点「添加增援」，或用上方的「增援点」工具直接在地图上点选位置。'),
@@ -747,7 +803,7 @@ function mapForm(app, m) {
 
     const board = renderBoard({
         w: m.w, h: m.h, tiles: m.tiles, terrain: terr, cell: app.cellFor(m.w, 192), marks,
-        units: m.placements.filter(p => unitDefs.has(p.unitId)).map(p => ({ ...unitDefs.get(p.unitId), x: p.x, y: p.y, maxHp: 0 })),
+        units: m.placements.filter(p => unitDefs.has(p.unitId)).map(p => ({ ...unitDefs.get(p.unitId), x: p.x, y: p.y, maxHp: 0, badge: mapLevel(m.levels, unitDefs.get(p.unitId), p.level) })),
         onCell: (x, y, e) => {
             painting = ed.tool === 'paint';
             lastPaint = [x, y];

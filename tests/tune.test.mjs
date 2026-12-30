@@ -31,8 +31,8 @@ test('设计结果支持小队与成长；敌人不能成长；预设地形不�
     const [cleric, boss] = d.units;
     assert.ok(cleric.squad && cleric.growth.enabled);
     assert.deepEqual([cleric.growth.focus, cleric.growth.triggers.support, cleric.growth.triggers.kill.on, cleric.growth.triggers.victory.on], ['magic', { on: true, xp: 12 }, false, true]);
-    assert.equal(boss.squad, false); assert.equal(boss.growth, null);
-    assert.equal(d.warnings.length, 2);
+    assert.equal(boss.squad, false); assert.deepEqual([boss.growth.enabled, boss.growth.focus], [false, 'power'], '只决定关卡等级每级提高多少');
+    assert.equal(d.warnings.length, 1);
     assert.equal(d.terrains[0].name, '沙滩');
     assert.ok(d.maps[0].tiles.every(t => t === d.terrains[0].id));
 });
