@@ -33,7 +33,12 @@
       "fallback": { "type": "annihilate|defend|assault|escape|escort|capture|chase", "turns": 0, "lossLimit": 1, "need": 1, "hold": 2, "noReward": false } },
     "zone": [{ "x": 12, "y": 3, "w": 1, "h": 3 }],
     "fog": { "enabled": false, "ai": true },
-    "reinforcements": [{ "unit": "单位名", "x": 12, "y": 4, "count": 1, "startTurn": 2, "every": 0, "times": 0, "level": 0 }] }]
+    "reinforcements": [{ "unit": "单位名", "x": 12, "y": 4, "count": 1, "startTurn": 2, "every": 0, "times": 0, "level": 0 }],
+    "script": [{ "name": "剧情名",
+      "when": { "type": "start|turn|down|hp|reach|meet|shift|victory|defeat", "who": "单位名或阵营", "with": "单位名或阵营", "turn": 2, "count": 1, "pct": 50, "zone": [{ "x": 6, "y": 3, "w": 1, "h": 3 }], "show": false },
+      "do": [{ "type": "talk|note|spawn|leave|side|hp|status|terrain|mission|end", "who": "单位名或阵营", "text": "台词", "unit": "单位名", "x": 12, "y": 4, "count": 1, "level": 0,
+        "side": "player|ally|enemy", "amount": -30, "effect": "状态 id", "value": 30, "turns": 2, "terrain": "地形名", "zone": [{ "x": 6, "y": 3, "w": 1, "h": 1 }],
+        "mission": { "type": "annihilate|defend|assault|escape|escort|capture|chase", "turns": 0, "lossLimit": 1, "need": 1, "hold": 2 }, "result": "victory|defeat" }] }] }]
 }
 ```
 
@@ -47,6 +52,10 @@
 - 任务 mission.type：annihilate 歼灭（turns 为回合限制，0 不限）；defend 守城（需要我方关键目标，turns 为坚守回合）；assault 进攻（需要敌方关键目标）；escape 突围（need 名我方角色抵达 zone 即胜利，0＝全员）；escort 护送（我方/友军的关键角色抵达 zone，友军会自己走过去）；capture 占领（每回合结束时控制 zone 的全部据点，累计 hold 回合）；chase 追击（敌方的关键角色会逃向 zone，要在逃脱前击败）；stealth 潜入（need 名我方角色不被发现地抵达 zone，0＝全员）。lossLimit：守城、护送、追击中损失或逃脱几个算失败，默认 1。
 - 目标区域 zone：只有 escape、escort、capture、chase、stealth 需要（主要任务或 fallback 用到都要写，两者共用），用矩形列表表示，x、y 是左上角（从 1 开始），w、h 是宽高；相连的格子算一处，占领战用分开的矩形做 1–3 处据点。要画在能走到的格子上，不能包含相关角色的起始位置，并与起点隔开足够的距离：突围、护送约 2–4 回合路程；追击时逃跑者离 zone 约 3–5 回合路程，我方要有机会追上或截住。其他任务省略 zone。
 - 次要目标 mission.fallback（可省略）：主要任务失败、但我方还有人时，不判负而是转入它，完成了仍算胜利。字段与 mission 相同，turns 从转入时算起；类型要与主要任务不同，且不能是 stealth。适合苛刻的任务，例如潜入被发现后转 annihilate 或 escape，追击让目标逃脱后转 annihilate，守城失守后转 escape。noReward=true 时靠次要目标获胜不发通过奖励。没有合理的后备就省略，不要每关都加。
+- 关卡剧情 script（可省略）：when 满足时，do 里的效果依次发生，每个剧情一场只触发一次。只写该类型用到的字段。who 写单位名，或用 player、ally、enemy 代表阵营。
+  - when.type：start 战斗开始；turn 第 turn 回合开始；down：who 倒下累计 count 名；hp：who 的 HP 降到 pct% 以下；reach：who 停在 zone 的任一格（show=true 时在战场上标出，埋伏就不要标）；meet：who 与 with 相邻；shift 转入次要目标；victory 胜利；defeat 失败（后两种只能用 talk 和 note）。
+  - do.type：talk 台词（who 是说话的单位，省略＝旁白；text 每条一两句）；note 只告诉叙述 AI 的提示；spawn 让 unit 在 x、y 登场 count 名；leave 让 who 离场（不算倒下）；side 让 who 改投 side；hp 按最大 HP 的 amount% 增减（负数为受伤，不会致死）；status 给 who 附加 effect（value、turns），可选 atk_up 攻击力上升、matk_up 魔攻上升、def_up 防御力上升、mdef_up 魔防上升、agi_up 敏捷上升、mov_up 移动力上升、vision_up 视野上升、regen 持续恢复、temp_hp 临时HP、taunt 嘲讽、cover_area 范围援护、atk_down 攻击力下降、matk_down 魔攻下降、def_down 防御力下降、mdef_down 魔防下降、agi_down 敏捷下降、mov_down 移动力下降、vision_down 视野下降、reveal 暴露行踪、poison 中毒、stun 眩晕、seal_defend 封印防御、seal_counter 封印反击；terrain 把 zone 变成 terrain；mission 改变任务（turns 从这一回合算起）；end 直接以 result 结束，text 写原因。
+  - 剧情先于胜负判定：最后的敌人倒下时触发的援军会让战斗继续。剧情里登场的单位也要写在 units 里，不必放进 placements。每张地图 2–5 个就够，让开场、转折和结局各有一段，不要打断太多次。
 - 潜入战：被发现之前，敌人不会攻击，只看得见面前 3 格宽、深度等于 vision 的矩形，不看背后和两侧；墙挡住视线，conceal 地形只在近处被看见。placements 里的敌人用 look 写初始朝向，patrol 写行动规律：still 不动，turn 每回合顺时针转 90 度，walk 每回合沿朝向走最多 2 格，走到 leg 格（0＝遇到障碍为止）或被挡住时用一回合掉头。我方行动结束时站在警戒范围里、或攻击敌人却没有击倒就会被发现。设计时用墙和树丛留出能躲的地方，让守卫的范围有空档，起始位置不能在警戒范围内，守卫 vision 3–4 为宜；一般都要写 fallback。look、patrol、leg 只在潜入战里有效，其他任务省略。
 - AI 行为 ai：aggressive 主动出击、defensive 原地迎击、stationary 固守不动、ranged 远程游击、flee 逃跑。
 - 技能 kind=support 为辅助，target 决定作用对象（tile＝传送到空地）；伤害技能的 power 为威力百分比。cooldown 为冷却回合。

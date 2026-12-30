@@ -8,6 +8,7 @@ import { BOOST_STATS, growthConfig, XP_TRIGGERS, GROWTH_FOCUS, GROWTH_STATS, can
 import { ITEM_EFFECTS, ITEM_WHEN, ITEM_TARGETS, ITEM_AFFECTS, DROP_FROM, normalizeItem } from './items.js';
 import { BUFF_MODES, GAUGE_START, GAUGE_TRIGGERS, GAUGE_LEVELS, normalizeGauge, canUseGauge, SPECIAL_WHO, SPECIAL_AT } from './gauges.js';
 import { zoneRects } from './zone.js';
+import { WHEN, DO, cleanWhen, cleanDo, scriptOut, scriptRefs } from './script.js';
 import { setReward } from './campaign.js';
 import { TILES, terrainFromTile } from './tiles.js';
 import { isImageUrl, isLocalImage, faceOf, cleanFrame, DEFAULT_FACE } from './portraits.js';
@@ -104,6 +105,28 @@ function lintLevel(v, path, errors) {
     if (typeof v === 'number' && !(Number.isInteger(v) && v >= 0 && v <= 999)) errors.push(`${path} 的等级 ${v} 应为 0–999 的整数`);
 }
 
+/** 剧情：类型用不到的字段、超出范围的坐标与数值 */
+function lintScript(m, at, w, h, errors) {
+    arr(m.script).forEach((e, i) => {
+        const where = `${at}.script[${str(e?.name) || i + 1}]`;
+        const check = (o, defs, clean, path) => {
+            const d = Object.hasOwn(defs, o?.type) && defs[o.type];
+            if (!d) { if (!o?.type) errors.push(`${path} 缺少 type`); return; } // 写错的 type 由格式检查报告
+            for (const k of Object.keys(o)) if (k !== 'type' && !d.fields.includes(k)) errors.push(`${path}.${k} 对 type「${o.type}」没有作用（可用：${d.fields.join('、') || '无'}）`);
+            for (const [k, max] of [['x', w], ['y', h]]) if (d.fields.includes(k) && !(Number.isInteger(o[k]) && o[k] >= 1 && o[k] <= max)) errors.push(`${path}.${k} 应为 1–${max} 的整数`);
+            if (d.fields.includes('zone')) arr(o.zone).forEach(z => {
+                const { x, y, w: zw = 1, h: zh = 1 } = z || {};
+                if (![x, y, zw, zh].every(Number.isInteger) || x < 1 || y < 1 || zw < 1 || zh < 1 || x + zw - 1 > w || y + zh - 1 > h) errors.push(`${path}.zone 超出地图（x、y 是左上角，从 1 开始；地图为 ${w}×${h}）`);
+            });
+            const { x, y, zone, show, ...rest } = o;
+            lintChanged(rest, clean(rest, { w, h }), path, errors);
+            if (o.level) lintLevel(o.level, `${path}.level`, errors);
+        };
+        check(e?.when, WHEN, cleanWhen, `${where}.when`);
+        arr(e?.do).forEach((a, j) => check(a, DO, cleanDo, `${where}.do[${j + 1}]`));
+    });
+}
+
 function lintMaps(raw, errors) {
     for (const m of arr(raw.maps)) {
         const at = `maps[${str(m?.name)}]`;
@@ -130,6 +153,7 @@ function lintMaps(raw, errors) {
             const { x, y, w: zw = 1, h: zh = 1 } = z || {};
             if (![x, y, zw, zh].every(Number.isInteger) || x < 1 || y < 1 || zw < 1 || zh < 1 || x + zw - 1 > w || y + zh - 1 > h) errors.push(`${at}.zone[${i + 1}] 超出地图（x、y 是左上角，从 1 开始；地图为 ${w}×${h}）`);
         });
+        lintScript(m, at, w, h, errors);
         const f = m.mission?.fallback;
         for (const [path, g] of [['mission', m.mission], ['mission.fallback', f]]) for (const [k, min] of [['need', 0], ['hold', 1], ['lossLimit', 1]]) {
             const v = g?.[k];
@@ -295,7 +319,7 @@ function stableIds(profile) {
         u.traits.forEach((t, i) => name(t, 'trait', `${u.name}/${i}/${t.name}`));
         u.skills.forEach((s, i) => name(s, 'sk', `${u.name}/${i}/${s.name}`));
     });
-    profile.maps.forEach(m => { name(m, 'map', m.name); m.reinforcements.forEach((w, i) => name(w, 'wave', `${m.name}/${i}`)); });
+    profile.maps.forEach(m => { name(m, 'map', m.name); m.reinforcements.forEach((w, i) => name(w, 'wave', `${m.name}/${i}`)); m.script?.forEach((e, i) => name(e, 'ev', `${m.name}/${i}`)); });
     return JSON.parse(JSON.stringify(profile).replace(/"([a-z]+_[a-z0-9]+)"/g, (all, id) => ids.has(id) ? `"${ids.get(id)}"` : all));
 }
 
@@ -376,6 +400,7 @@ function adviceFor(p) {
         const at = `地图「${m.name}」`;
         const all = [...m.placements, ...m.reinforcements].map(q => ({ ...q, def: defs.get(q.unitId) }));
         all.forEach(q => used.add(q.unitId));
+        scriptRefs(m.script).units.forEach(id => used.add(id));
         for (const q of all) if (q.level && !canSetLevel(q.def)) out.push(`${at}：「${q.def.name}」是小队成员或建筑，关卡等级对它无效`);
         const mine = all.filter(q => q.def.side === 'player' && q.def.kind !== 'object');
         // 我方能走到（或走到旁边）的格子；敌我都不当作障碍
@@ -478,6 +503,7 @@ export function designFromProfile(p) {
             placements: m.placements.filter(alive).map(q => ({ ...spot(q), ...guardSettings(q) })),
             mission: { ...pickKeys(rest, S.maps[0].mission), ...(fallback ? { fallback: pickKeys(fallback, S.maps[0].mission.fallback) } : {}) },
             ...(m.zone && usesZone(m.mission) ? { zone: zoneRects(m.zone) } : {}),
+            ...(m.script ? { script: scriptOut(m, id => name(p.units, id), id => name(p.terrains, id)) } : {}),
             fog: { enabled: !!m.fog?.enabled, ai: m.fog?.ai !== false },
             ...(m.levels ? { levels: { ...m.levels } } : {}),
             ...(m.free ? { free: true } : {}),

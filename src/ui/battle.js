@@ -15,6 +15,7 @@ import { itemLeft, itemTiles, itemArea, itemAffected, itemDamage, itemSummary, i
 import { gaugeBuffText, buffSummary, syncGauges, applyGauges, gainSummary, gaugeWord, gaugeNotice, shownSkills, specialWhen, itemGaugeLabels, itemGaugeChanges } from '../gauges.js';
 import { campPanel } from './camp.js';
 import { stageLabel, lockedBy, nextMap, clearOf, clearedCount, rewardFor, rewardLines, rewardNote, clearReport, commitClear } from '../campaign.js';
+import { shownPlaces } from '../script.js';
 import { recordCheckpoint, rewindBattle, checkpointTitle, onLine } from '../history.js';
 
 /** 战场上的地形；旧版本开始的战斗没有地块图，从资料卡里的同一地形借用 */
@@ -153,12 +154,15 @@ export function startBattle(app, map) {
     if (rewardNote(app.data, map)) b.rewardNote = rewardNote(app.data, map);
     b.pending.push({ type: 'mission', turn: 1, text: missionText(b) });
     b.pending.push({ type: 'phase', turn: 1, phase: 'player' });
+    const before = structuredClone(b), opening = E.openBattle(b);
+    b.pending.push(...opening);
     recordCheckpoint(b, { chat: ST.chatLength(), kind: 'start' });
     app.bs = newBattleUi();
     ST.setBattle(b);
     app.updateInjection();
     toast('success', `战斗开始：${map.name}`);
     app.render();
+    if (opening.length) return playBattleEvents(app, b, before, opening);
 }
 
 // ---------------------------------------------------------------- 战斗中
@@ -219,6 +223,7 @@ function visibleFoeIds(b) {
 
 /** 目标区域与潜入战的警戒范围；占领战用颜色区分据点现在由谁控制（迷雾中的敌人不透露） */
 function zoneMarks(b, add) {
+    for (const p of shownPlaces(b)) add(p.x, p.y, 'm-story');
     for (const [x, y, cls] of E.watchMarks(b, u => E.visibleTo(b, 'P', u))) add(x, y, cls);
     if (!b.zone || !E.ZONE_MISSIONS.has(E.missionOf(b).type)) return;
     if (E.missionOf(b).type !== 'capture') { for (const p of b.zone) add(p.x, p.y, 'm-zone'); return; }
@@ -372,7 +377,7 @@ function afterAction(app, b, events, before) {
     };
     app.render();
     const completed = [...events, ...results, ...growth.ups].filter(Boolean);
-    if (app.settings.ui.animate !== false) return playBattleEvents(app, b, before, completed).then(() => { notify(); return completed; });
+    if (app.settings.ui.animate !== false || completed.some(e => e.type === 'story')) return playBattleEvents(app, b, before, completed).then(() => { notify(); return completed; });
     notify();
     return completed;
 }
@@ -470,8 +475,8 @@ function onCell(app, b, x, y) {
             ST.saveBattle();
             app.updateInjection();
             app.render();
-            if (app.settings.ui.animate !== false) return playBattleEvents(app, b, snapshot, [ev, ...results, ...growth.ups].filter(Boolean));
-            return;
+            notifyShift(results);
+            return playBattleEvents(app, b, snapshot, [ev, ...results, ...growth.ups].filter(Boolean));
         }
     }
     if ((ui.mode === 'action' || ui.mode === 'attack') && u && at && E.isFoe(at, u)) {
@@ -1627,7 +1632,9 @@ function manualChange(app, b, change) {
         const events = applyManualChange(b, change, app.data);
         b.pending.push(...events);
         settleGrowth(app, b, events).notify();
+        notifyShift(events);
         ST.saveBattle(); app.updateInjection(); app.render();
+        playBattleEvents(app, b, structuredClone(b), events.filter(e => e.type === 'story'));
     } catch (err) {
         app.bs.undo.pop();
         toast('warning', err.message || String(err));
@@ -1712,7 +1719,7 @@ async function endTurn(app, b, quiet = false) {
                 return choice?.reaction || choice;
             },
             processEvents: async (snapshot, batch) => {
-                if (s.ui.animate !== false) await playBattleEvents(app, b, snapshot, batch);
+                await playBattleEvents(app, b, snapshot, batch);
             },
         });
     } catch (err) {

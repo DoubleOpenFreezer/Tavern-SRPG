@@ -1,6 +1,7 @@
 import { getBattle } from '../st.js';
 import { MISSION_NAMES } from '../engine.js';
 import { portraitImg } from './dom.js';
+import { storyDialog } from './story-dialog.js';
 
 /** 结算事件的可视化回放；只修改显示副本，不重新掷骰或写回战斗。 */
 export function* actionFrames(before, after, events, { cutin } = {}) {
@@ -72,6 +73,7 @@ export function* actionFrames(before, after, events, { cutin } = {}) {
         const actor = unit(e.actor?.uid);
         if (e.type === 'statusEnd' && e.tempLost) setTemp(actor, 0);
         if (e.fog) {
+            if (e.type === 'plot' && actor) { if (e.cmd === 'side') actor.side = e.to; if (e.cmd === 'retreat') actor.retreated = true; if (e.hpAfter != null) actor.hp = e.hpAfter; }
             if (e.type === 'look' && actor) actor.look = e.look;
             if (e.type === 'escape' && actor) actor.retreated = true;
             if (e.type === 'move' && actor) { actor.x = e.to.x; actor.y = e.to.y; actor.moved = true; if (e.terrainDamage) { actor.hp = e.terrainDamage.hpAfter; setTemp(actor, e.terrainDamage.tempAfter); } landFx(actor, e.terrainEffect); }
@@ -175,10 +177,29 @@ export function* actionFrames(before, after, events, { cutin } = {}) {
                 actor.look = e.look;
                 yield frame(`${actor.name} 转身`, [effect(actor, 'm-acting')], [], 0.8);
                 break;
+            case 'story':
+                yield { ...frame('剧情'), story: e };
+                break;
+            case 'plot':
+                if (e.cmd === 'terrain') {
+                    for (const p of e.tiles) state.tiles[p.y * state.w + p.x] = e.terrain;
+                    yield frame(`${e.from}变成了${e.to}`, [], e.tiles.map(p => [p.x, p.y]), 2);
+                    break;
+                }
+                if (!actor) break;
+                if (e.cmd === 'side') { actor.side = e.to; delete actor.look; yield frame(`${actor.name} 改变立场`, [effect(actor, 'm-acting', '倒戈')], [], 2); }
+                else if (e.cmd === 'retreat') { yield frame(`${actor.name} 离开战场`, [effect(actor, 'm-acting', '离场', { ko: true })], [], 2); actor.retreated = true; }
+                else if (e.cmd === 'status') yield frame(`${actor.name}：${e.label}`, [effect(actor, 'm-acting', e.label)], [], 2);
+                else {
+                    const from = actor.hp;
+                    actor.hp = e.hpAfter; setTemp(actor, e.tempAfter);
+                    yield frame(`${actor.name} ${e.cmd === 'heal' ? '恢复' : '受伤'}`, [effect(actor, e.cmd === 'heal' ? 'm-acting' : 'm-impact', hpText(e), hpFx(actor, from))], [], 2);
+                }
+                break;
             case 'shift':
                 state.mission = structuredClone(after.mission); state.primary = structuredClone(after.primary);
                 for (const u of state.units) delete u.look;
-                yield frame(`${MISSION_NAMES[e.from]}失败！转为${MISSION_NAMES[e.to]}`, [], [], 3);
+                yield frame(e.story ? `任务改变：${MISSION_NAMES[e.to]}` : `${MISSION_NAMES[e.from]}失败！转为${MISSION_NAMES[e.to]}`, [], [], 3);
                 break;
             case 'hold':
                 state.hold = e.count;
@@ -194,15 +215,20 @@ export function* actionFrames(before, after, events, { cutin } = {}) {
 
 export async function playBattleEvents(app, battle, before, events) {
     const ui = app.bs;
-    if (app.settings.ui.animate === false || !events.length) return;
+    events = events.filter(Boolean);
+    // 台词总是要播放；关闭动画时只播放台词
+    if (app.settings.ui.animate === false) events = events.filter(e => e.type === 'story');
+    if (!events.length) return;
     ui.skipPlayback = false;
     try {
         const cutin = uid => app.settings.ui.cutin !== false && !!portraitImg(battle.units.find(u => u.uid === uid) || {});
         for (const frame of actionFrames(before, battle, events, { cutin })) {
-            if (getBattle() !== battle || app.bs !== ui || ui.skipPlayback || app.settings.ui.animate === false || app.isOpen === false) break;
+            if (getBattle() !== battle || app.bs !== ui || app.isOpen === false) break;
+            if (ui.skipPlayback && !frame.story) continue;
             ui.busy = frame.label;
             ui.playback = { ...frame, source: battle };
             app.render();
+            if (frame.story) { await storyDialog(app, battle, frame.story); continue; }
             const delay = Math.max(80, Math.min(1000, Number(app.settings.ui.actionDelay) || 260));
             await new Promise(resolve => setTimeout(resolve, delay * frame.duration));
         }

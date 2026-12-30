@@ -361,6 +361,30 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 .tsrpg-look.right { transform: rotate(90deg); }
 .tsrpg-look.down { transform: rotate(180deg); }
 .tsrpg-look.left { transform: rotate(-90deg); }
+/* 地图页的剧情编辑 */
+.tsrpg-story-card { display: flex; flex-direction: column; gap: 8px; }
+.tsrpg-story-card > .tsrpg-row:first-child, .tsrpg-story-act > .tsrpg-row:first-child { flex-wrap: nowrap; }
+.tsrpg-story-card > .tsrpg-row:first-child > .tsrpg-btn, .tsrpg-story-act > .tsrpg-row:first-child > .tsrpg-btn { flex: none; padding-inline: 8px; min-width: 32px; }
+.tsrpg-story-card > .tsrpg-row > input.text_pole { flex: 1 1 0; width: auto; min-width: 0; margin: 0; font-weight: 600; }
+.tsrpg-story-card .tsrpg-row > select.text_pole { flex: 0 1 180px; width: auto; min-width: 0; margin: 0; }
+.tsrpg-story-when { padding-left: 10px; border-left: 3px solid #b388ff; }
+.tsrpg-story-act { padding-left: 10px; border-left: 3px solid rgba(144, 164, 174, 0.6); }
+.tsrpg-cell.m-story-on { box-shadow: inset 0 0 0 100px rgba(179, 136, 255, 0.45); outline: 2px solid #b388ff; outline-offset: -2px; }
+.tsrpg-cell.m-story { outline: 2px dotted #b388ff; outline-offset: -3px; }
+.tsrpg-cell.m-story::before { content: '!'; position: absolute; top: 0; left: 3px; z-index: 2; font-size: 12px; font-weight: 700; color: #d1b3ff; text-shadow: 0 0 2px #000, 0 0 2px #000; }
+/* 剧情对话框：立绘在左，台词在下，点击任意处继续 */
+.tsrpg-overlay.tsrpg-story { align-items: flex-end; background: linear-gradient(180deg, rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.6)); backdrop-filter: none; cursor: pointer; }
+.tsrpg-story-box { position: relative; width: min(760px, 100%); margin: 0 auto; }
+.tsrpg-story-art { position: absolute; left: 12px; bottom: 100%; width: min(210px, 46%); height: min(280px, 42vh); pointer-events: none; }
+.tsrpg-story-art > .tsrpg-portrait { position: absolute; inset: 0; -webkit-mask-image: linear-gradient(180deg, #000 82%, transparent); mask-image: linear-gradient(180deg, #000 82%, transparent); }
+.tsrpg-story-text { position: relative; box-sizing: border-box; min-height: 118px; padding: 16px 18px 40px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.3); border-left: 5px solid #90a4ae; background: rgba(14, 17, 24, 0.94); color: #f3f3f3; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55); }
+.tsrpg-story-text.side-player { border-left-color: #4a8df0; }
+.tsrpg-story-text.side-ally { border-left-color: #43b463; }
+.tsrpg-story-text.side-enemy { border-left-color: #e5534f; }
+.tsrpg-story-text > b { display: block; margin-bottom: 6px; font-size: 15px; }
+.tsrpg-story-text > p { margin: 0; max-height: 32vh; overflow: auto; font-size: 15px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tsrpg-story-text.narrate > p { font-style: italic; color: #d8dbe2; }
+.tsrpg-story-foot { position: absolute; right: 10px; bottom: 6px; left: 18px; display: flex; align-items: center; gap: 8px; font-size: 12px; color: #aab0bd; }
 .tsrpg-cell.m-reach::after { background: rgba(59, 130, 246, 0.42); box-shadow: inset 0 0 0 1px rgba(147, 197, 253, 0.75); }
 .tsrpg-cell.m-reach-foe::after { background: rgba(255, 152, 0, 0.3); }
 .tsrpg-cell.m-threat::after { background: rgba(229, 57, 53, 0.3); }

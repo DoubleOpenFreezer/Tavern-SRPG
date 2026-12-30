@@ -20,6 +20,7 @@ export function playOnce(profile, map, seed = 1) {
     const rng = seeded(seed), rules = profile.rules;
     const b = E.createBattle(map, profile.units, profile.terrains, profile.unitTypes);
     syncGauges(b, profile);
+    E.openBattle(b);
     while (!b.result && b.turn <= MAX_ROUNDS) {
         const group = E.alive(b).filter(u => u.side === 'player' && !u.object), queue = [...group];
         while (queue.length && !b.result) {

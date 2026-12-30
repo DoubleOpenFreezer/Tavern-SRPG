@@ -3,6 +3,7 @@ import { uid } from './defaults.js';
 import { normalizeSkill, SIDE_NAMES } from './engine.js';
 import { SCHEMA, designRules, existingContent, normalizeDesign, applyDesign, growthFrom, AIS, AI_NAMES, skillFrom, traitFrom, int, str, bool, pick, arr } from './designer.js';
 import { skillSummary } from './narrator.js';
+import { scriptRefs } from './script.js';
 import { battleGain, levelBonus, isGrowing, inSquad, canJoinSquad, growthConfig, keepGrowth, GROWTH_FOCUS, XP_TRIGGERS } from './growth.js';
 
 export const STORY_KINDS = { grow: '角色成长', battle: '剧情关卡' };
@@ -377,7 +378,7 @@ export function applyGrowth(profile, growth, chosen, battle = null) {
 /** 撤销成长：把单位恢复成修改前的资料，移除新加入且没有被地图使用的单位（进行中的战斗不回退） */
 export function revertGrowth(profile, before, newIds = []) {
     let n = 0;
-    const used = new Set((profile.maps || []).flatMap(m => [...(m.placements || []), ...(m.reinforcements || [])].map(p => p.unitId)));
+    const used = new Set((profile.maps || []).flatMap(m => [...(m.placements || []), ...(m.reinforcements || [])].map(p => p.unitId).concat(scriptRefs(m.script).units)));
     profile.units = profile.units.filter(u => !newIds.includes(u.id) || used.has(u.id));
     for (const old of before || []) {
         const i = profile.units.findIndex(u => u.id === old.id);

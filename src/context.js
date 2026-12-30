@@ -1,4 +1,5 @@
 // 给 LLM 读取的战场信息：地图网格、单位详情、地形图例、任务、最近战况
+import { shownPlaces } from './script.js';
 import { zoneText } from './zone.js';
 import { gaugeBuffText, gaugeWord } from './gauges.js';
 import { missionOf, ZONE_MISSIONS, LOOK_NAMES,
@@ -104,6 +105,8 @@ function mapSection(b, labels) {
     lines.push(`网格中 P＝我方、A＝友军、E＝敌方单位，其余字符为地形（见图例）。`);
     const spawns = (b.reinforcements || []).map(w => `(${w.x + 1},${w.y + 1})`);
     if (b.zone && ZONE_MISSIONS.has(missionOf(b).type)) lines.push(`目标区域：${zoneText(b.zone)}`);
+    const places = shownPlaces(b);
+    if (places.length) lines.push(`标出的特殊地点：${zoneText(places)}`);
     if (spawns.length) lines.push(`增援出现点：${[...new Set(spawns)].join('、')}`);
     return lines;
 }

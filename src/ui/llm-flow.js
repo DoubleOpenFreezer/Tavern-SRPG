@@ -6,6 +6,7 @@ import { toast } from './dom.js';
 import { formatEvent } from '../narrator.js';
 import { awardGrowth } from '../growth.js';
 import { rollDrops, battleItems } from '../items.js';
+import { playBattleEvents } from './action-process.js';
 import { applyCommand, previewCommands, settle } from '../commands.js';
 import { designerGenerate } from '../ai-api.js';
 import { buildCommanderPrompt, parseCommanderReply } from '../commander.js';
@@ -51,7 +52,9 @@ export function applyCommands(app, b, cmds, mesId) {
             errors.push(`${c.raw}：${err.message || err}`);
         }
     }
-    events.push(...settle(b));
+    const extra = settle(b).filter(Boolean);
+    events.push(...extra);
+    b.pending.push(...extra.filter(e => e.type !== 'result')); // 由此触发的剧情还没有写进故事
     events.push(...awardGrowth(b, events, app.data.units), ...rollDrops(b, battleItems(app.settings, b, app.data)));
     b.log.push(...events.map(formatEvent).filter(Boolean));
     const st = llmState(b);
@@ -60,6 +63,7 @@ export function applyCommands(app, b, cmds, mesId) {
     ST.saveBattle();
     app.updateInjection();
     app.render();
+    playBattleEvents(app, b, structuredClone(b), extra.filter(e => e.type === 'story'));
     if (events.length) toast('success', `已应用 ${events.length} 项战场变化`);
     if (errors.length) toast('warning', `${errors.length} 条指令无效：\n${errors.join('\n')}`);
     if (b.result) toast(b.result === 'victory' ? 'success' : 'error', `战斗结束：${b.resultReason || ''}`);
@@ -178,7 +182,7 @@ export async function runAiPhases(app, b, { quiet = false, chooseReaction, proce
         while (queue.length) {
             const u = queue.shift();
             if (b.result) break;
-            if (u.hp <= 0 || u.retreated) continue;
+            if (u.hp <= 0 || u.retreated || u.side !== side) continue;
             check();
             const pick = done.has(u) ? null : picks.get(u.uid);
             done.add(u);

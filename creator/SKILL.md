@@ -60,4 +60,5 @@ description: 为 SillyTavern 角色卡编写 Tavern-SRPG 战棋内容（单位�
 - 突围（escape）、护送（escort）、占领（capture）、追击（chase）、潜入（stealth）要写 `zone` 目标区域；护送需要我方或友军的 `keyTarget` 角色，追击需要敌方的 `keyTarget` 角色。一段战役里混用几种任务，比每关都歼灭更有变化。
 - 苛刻的任务可以写 `mission.fallback` 次要目标：失败后不判负，而是转入它。潜入战一般都要写，例如被发现后转 `annihilate`。
 - 潜入战的敌人在 `placements` 里写 `look`（朝向）和 `patrol`（still / turn / walk），被发现前只看得见面前 3 格宽的矩形。开战位置不能在警戒范围内，并要留出能躲的空档。
+- `script` 写关卡剧情：开场对话、走到某处时的伏兵、首领残血时的台词、胜利后的收尾。每张图 2–5 个，台词每条一两句。剧情里登场的单位只需写在 `units` 里。
 - 地图的 `name` 和 `desc` 写清地点与起因，第一张图最好能接上开场白。

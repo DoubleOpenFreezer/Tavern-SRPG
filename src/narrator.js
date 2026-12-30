@@ -53,7 +53,7 @@ export function eventCategory(e) {
 
 /** 是否按设置需要描写该事件 */
 export function shouldNarrate(e, n) {
-    if (e.type === 'result' || e.type === 'mission' || e.type === 'rewind' || e.type === 'escape' || e.type === 'shift') return true;
+    if (e.type === 'result' || e.type === 'mission' || e.type === 'rewind' || e.type === 'escape' || ['shift', 'story', 'plot'].includes(e.type)) return true;
     const side = e.actor?.side;
     if (e.type !== 'reinforce' && side === 'enemy' && !n.enemy) return false;
     if (e.type !== 'reinforce' && side === 'ally' && !n.ally) return false;
@@ -62,6 +62,9 @@ export function shouldNarrate(e, n) {
     const cat = eventCategory(e);
     return n[cat] !== false;
 }
+
+/** 剧情的台词、旁白与提示，逐条列出 */
+export const storyLines = e => e.parts.map(p => p.note ? `（剧情提示：${p.text}）` : p.who ? `${p.who.name}：“${p.text}”` : `旁白：${p.text}`);
 
 export function formatEvent(e) {
     const text = formatEventBody(e);
@@ -82,7 +85,8 @@ function formatLlm(e) {
         case 'move': return `【剧情】${a} 从 ${pos(e.from)} 移动到 ${pos(e.to)}${e.terrain}${why}`;
         case 'retreat': return `【剧情】${a} 撤离了战场${why}`;
         case 'spawn': return `【剧情】${a} 出现在 ${pos(e.at)}${e.terrain}${why}`;
-        case 'terrain': return `【剧情】${pos(e.at)} 的${e.from}变成了${e.to}${why}`;
+        case 'side': return `【剧情】${a} 改变立场，从${SIDE_NAMES[e.from]}变为${SIDE_NAMES[e.to]}${why}`;
+        case 'terrain': return `【剧情】${pos(e.at)}${e.tiles?.length > 1 ? `等 ${e.tiles.length} 格` : ''} 的${e.from}变成了${e.to}${why}`;
         case 'end': return `【剧情】战斗结束：${e.result === 'victory' ? '我方胜利' : '我方战败'}${why}`;
         default: return `【剧情】${e.raw || ''}`;
     }
@@ -214,7 +218,12 @@ function formatEventBody(e) {
             return `我方控制着${e.points > 1 ? `全部 ${e.points} 处` : ''}据点（累计 ${e.count}/${e.need} 回合）。`;
         case 'look':
             return `${who(e.actor)} 转身面向${LOOK_NAMES[e.look]}。`;
+        case 'plot':
+            return `${formatLlm(e)}。`;
+        case 'story':
+            return `【剧情】${e.title ? `${e.title}：` : ''}${storyLines(e).join(' ')}`;
         case 'shift':
+            if (e.story) return `！任务改变：${missionBrief({ type: e.to, turns: e.turns })}！`;
             return `！${MISSION_NAMES[e.from]}失败：${e.reason}。战斗还没有结束，转入次要目标：${missionBrief({ type: e.to, turns: e.turns })}！`;
         case 'mission':
             return `任务：${e.text}`;
@@ -248,7 +257,8 @@ function briefEvent(e) {
 export function composeMessage(battle, events, settings, note = '', { force, background } = {}) {
     const n = settings.narration;
     const all = events, done = events.filter(e => e.described && !e.fog);
-    events = events.filter(e => !e.described);
+    const story = events.filter(e => e.type === 'story' && !e.described);
+    events = events.filter(e => !e.described && e.type !== 'story');
     const scene = n.style !== 'detail';
     const hero = scene ? null : heroView(battle, events, n);
     const OTHER = ['attack', 'skill', 'item', 'move', 'wait', 'levelup', 'terrainDamage', 'terrainEffect', 'terrainHeal', 'dot', 'stunned', 'statusEnd'];
@@ -278,7 +288,11 @@ export function composeMessage(battle, events, settings, note = '', { force, bac
     }
     const body = scene ? sceneSections(battle, events, settings, { force, background, done }) : [];
     lines.push(...body);
-    if (!narrate.length && !brief.length && !body.length) {
+    if (story.length) {
+        lines.push('', '【剧情（作者写好的台词与旁白，已经发生；按顺序自然地写进正文，保留原意与说话人，语气和神态可以补充；剧情提示只用来把握写法，不要照抄）】');
+        for (const e of story) { if (e.title) lines.push(`〈${e.title}〉`); lines.push(...storyLines(e).map(s => `· ${s}`)); }
+    }
+    if (!narrate.length && !brief.length && !body.length && !story.length) {
         lines.push('', '（本次战场变化无需描写，请继续推进剧情。）');
     }
     const written = done.filter(isClash).map(e => scene ? sceneText(battle, e) : briefEvent(e)).filter(Boolean);

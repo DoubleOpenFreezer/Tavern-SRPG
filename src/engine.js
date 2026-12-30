@@ -3,6 +3,7 @@
 
 const IMPASSABLE = Infinity;
 
+import { runScript, spawnsLater, scriptRefs } from './script.js';
 import { cleanZone, inZone, zoneParts } from './zone.js';
 import { STAT_SCALE } from './scale.js';
 import { atLevel, mapLevel } from './growth.js';
@@ -186,7 +187,7 @@ export function visibleUnitAt(b, teamKey, x, y) {
     return u && visibleTo(b, teamKey, u) ? u : null;
 }
 
-function fogTag(b, u, ev) {
+export function fogTag(b, u, ev) {
     if (ev && u && hiddenFromPlayer(b, u)) ev.fog = true;
     return ev;
 }
@@ -1317,7 +1318,8 @@ export const runners = b => enemyKeyTargets(b).filter(u => !u.object);
 export const escapedRunners = b => runners(b).filter(u => u.hp > 0 && u.retreated);
 
 /** 已经停在目标区域里。我方角色移动后还没结束行动时不算，这样仍可以撤销移动 */
-const arrived = (b, u) => u.hp > 0 && !u.retreated && inZone(b.zone, u) && !(u.side === 'player' && b.phase === 'player' && u.moved && !u.acted);
+export const settled = (b, u) => !(u.side === 'player' && b.phase === 'player' && u.moved && !u.acted);
+const arrived = (b, u) => u.hp > 0 && !u.retreated && inZone(b.zone, u) && settled(b, u);
 
 /** 突围战：已抵达、需要的人数，以及必须抵达的关键角色 */
 export function escapeState(b) {
@@ -1333,7 +1335,7 @@ function spotted(b) {
     for (const g of alive(b)) {
         if (team(g) !== 'E' || isStunned(g)) continue;
         const eye = { x: g.x, y: g.y, r: visionRange(b, g), look: g.look };
-        const u = alive(b).find(t => team(t) === 'P' && !t.object && !(t.side === 'player' && b.phase === 'player' && t.moved && !t.acted) && spotsAt(b, eye, t.x, t.y, t.flying));
+        const u = alive(b).find(t => team(t) === 'P' && !t.object && settled(b, t) && spotsAt(b, eye, t.x, t.y, t.flying));
         if (u) return `「${u.name}」被${hiddenFromPlayer(b, g) ? '敌人' : `「${g.name}」`}发现了`;
     }
     return null;
@@ -1439,7 +1441,7 @@ export function nextWaveTurn(b, w) {
 }
 
 export function wavesRemaining(b, side = 'enemy') {
-    return (b.reinforcements || []).some(w => w.side === side && nextWaveTurn(b, w) != null);
+    return (b.reinforcements || []).some(w => w.side === side && nextWaveTurn(b, w) != null) || spawnsLater(b, side);
 }
 
 /** @returns {{result:'victory'|'defeat', reason:string}|null} */
@@ -1481,8 +1483,8 @@ export function checkResult(b) {
     }
     if (m.type === 'assault') {
         const keys = enemyKeyTargets(b);
-        if (keys.length && keys.every(u => u.hp <= 0)) {
-            return { result: 'victory', reason: `敌方关键目标${keys.map(k => `「${k.name}」`).join('')}已全部被摧毁` };
+        if (keys.length && keys.every(u => u.hp <= 0 || u.retreated)) {
+            return { result: 'victory', reason: `敌方关键目标${keys.map(k => `「${k.name}」`).join('')}已全部${keys.some(u => u.hp > 0) ? '被摧毁或离场' : '被摧毁'}` };
         }
     } else if (!units.some(u => u.side === 'enemy' && !u.object) && !wavesRemaining(b)) {
         return { result: 'victory', reason: '所有敌人都被击败' };
@@ -1515,6 +1517,31 @@ function shiftMission(b, reason, events) {
     return true;
 }
 
+/** 剧情改变任务：不算失败，通过奖励照常；原来的次要目标保留 */
+export function changeMission(b, mission, events) {
+    const from = missionOf(b).type, fallback = b.mission?.fallback, turns = Math.max(0, Number(mission.turns) || 0);
+    b.mission = { ...mission, turns: turns ? b.turn - 1 + turns : 0, ...(fallback && fallback.type !== mission.type ? { fallback } : {}) }; // 从这一回合算起
+    b.hold = 0;
+    for (const u of b.units) for (const k of ['look', 'patrol', 'leg', 'post', 'alarmed']) delete u[k];
+    events.push({ type: 'shift', story: true, turn: b.turn, from, to: mission.type, turns });
+}
+
+/** 剧情先于胜负：触发剧情 → 判定胜负，直到不再有变化（分出胜负后还会触发胜利 / 失败的剧情） */
+export function judge(b, events) {
+    for (let i = 0; i < 30; i++) {
+        const n = runScript(b, events), size = events.length;
+        setResult(b, checkResult(b), events);
+        if (!n && events.length === size) return;
+    }
+}
+
+/** 开战：触发「战斗开始」的剧情 */
+export function openBattle(b) {
+    const events = [];
+    if (b.script) judge(b, events);
+    return events;
+}
+
 export function setResult(b, r, events) {
     if (!r || b.result) return;
     if (r.result === 'defeat' && shiftMission(b, r.reason, events)) return setResult(b, checkResult(b), events);
@@ -1525,7 +1552,7 @@ export function setResult(b, r, events) {
 
 function finish(b, events) {
     events.push(...runnersEscape(b));
-    setResult(b, checkResult(b), events);
+    judge(b, events);
     updateIntel(b);
     return b.result;
 }
@@ -2127,26 +2154,35 @@ export function processReinforcements(b) {
         const next = nextWaveTurn(b, w);
         if (next == null || next > b.turn) continue;
         b.reinfFired[w.id] = (b.reinfFired[w.id] || 0) + 1;
-        const def = b.unitDefs?.[w.unitId];
-        if (!def) continue;
-        const spawned = [];
-        for (let i = 0; i < Math.max(1, Number(w.count) || 1); i++) {
-            const pos = freeTileNear(b, def, w.x, w.y);
-            if (!pos) break;
-            b.spawnCount[def.id] = (b.spawnCount[def.id] || 0) + 1;
-            const u = makeBattleUnit(atLevel(def, w.level), `r${b.nextUid++}`, `${def.name}·增援${b.spawnCount[def.id]}`, pos[0], pos[1]);
-            if (sneaking(b) && team(u) === 'E') Object.assign(u, guardFields(u, b.w));
-            u.acted = true; // 增援出现的回合不行动
-            b.units.push(u);
-            spawned.push(ref(u));
-        }
-        events.push({
-            type: 'reinforce', turn: b.turn, side: w.side, at: { x: w.x, y: w.y },
-            terrain: terrainAt(b, w.x, w.y).name, units: spawned, wanted: Math.max(1, Number(w.count) || 1),
-            actor: { side: w.side, name: def.name },
-        });
+        const ev = spawnWave(b, w);
+        if (ev) events.push(ev);
     }
     return events;
+}
+
+/** 让一批单位登场，返回增援事件；story：剧情登场（只有一人时不加编号，我方可以立即行动） */
+export function spawnWave(b, w, story = false) {
+    const def = b.unitDefs?.[w.unitId];
+    if (!def) return null;
+    b.spawnCount ||= {};
+    b.nextUid ||= 1;
+    const side = w.side || def.side, level = story ? mapLevel(b.levels, def, w.level) : w.level;
+    const spawned = [];
+    for (let i = 0; i < Math.max(1, Number(w.count) || 1); i++) {
+        const pos = freeTileNear(b, def, w.x, w.y);
+        if (!pos) break;
+        b.spawnCount[def.id] = (b.spawnCount[def.id] || 0) + 1;
+        const u = makeBattleUnit(atLevel(def, level), `r${b.nextUid++}`, story && !(Number(w.count) > 1) && !b.units.some(x => x.name === def.name) ? def.name : `${def.name}·增援${b.spawnCount[def.id]}`, pos[0], pos[1]);
+        if (sneaking(b) && team(u) === 'E') Object.assign(u, guardFields(u, b.w));
+        u.acted = !(story && side === 'player' && b.phase === 'player'); // 增援出现的回合不行动
+        b.units.push(u);
+        spawned.push(ref(u));
+    }
+    return {
+        type: 'reinforce', turn: b.turn, side, at: { x: w.x, y: w.y },
+        terrain: terrainAt(b, w.x, w.y).name, units: spawned, wanted: Math.max(1, Number(w.count) || 1),
+        actor: { side, name: def.name },
+    };
 }
 
 export const AI_SIDES = ['enemy', 'ally'];
@@ -2179,8 +2215,9 @@ export function finishRound(b) {
     const events = [];
     if (b.result) return events;
     events.push(...processReinforcements(b), ...tallyHold(b));
-    setResult(b, checkResult(b), events);
+    judge(b, events);
     setResult(b, checkTurnLimit(b), events);
+    judge(b, events);
     if (b.result) return events;
     b.turn += 1;
     b.phase = 'player';
@@ -2202,7 +2239,7 @@ export function endPlayerPhase(b, rules, rng = Math.random, onAct = null) {
         const queue = [...group];
         while (queue.length) {
             const u = queue.shift();
-            if (u.hp <= 0 || u.retreated) continue;
+            if (u.hp <= 0 || u.retreated || u.side !== side) continue;
             const acts = aiAct(b, u, rules, rng);
             events.push(...acts);
             onAct?.(acts);
@@ -2421,9 +2458,9 @@ export function createBattle(map, unitDefs, terrainDefs, unitTypes = []) {
     const reinforcements = (map.reinforcements || [])
         .filter(w => defs.has(w.unitId))
         .map(w => { const d = defs.get(w.unitId); return { ...structuredClone(w), side: d.side, level: mapLevel(map.levels, d, w.level) }; });
-    const unitDefs2 = {};
+    const unitDefs2 = {}, cast = scriptRefs(map.script).units.filter(id => defs.has(id));
     // 立绘始终从资料卡读取，不随战场存档复制
-    reinforcements.forEach(w => { const { portrait, avatar, face, pose, ...def } = defs.get(w.unitId); unitDefs2[w.unitId] = structuredClone(def); });
+    [...reinforcements.map(w => w.unitId), ...cast].forEach(id => { const { portrait, avatar, face, pose, ...def } = defs.get(id); unitDefs2[id] = structuredClone(def); });
     const b = {
         active: true,
         statScale: STAT_SCALE,
@@ -2441,6 +2478,7 @@ export function createBattle(map, unitDefs, terrainDefs, unitTypes = []) {
         unitDefs: unitDefs2,
         ...(map.levels ? { levels: { ...map.levels } } : {}),
         ...(usesZone(map.mission) && cleanZone(map.zone, map.w, map.h) ? { zone: cleanZone(map.zone, map.w, map.h) } : {}),
+        ...(map.script?.length ? { script: structuredClone(map.script) } : {}),
         reinfFired: {},
         spawnCount: {},
         nextUid: 1,
@@ -2463,7 +2501,7 @@ export function validateMission(map, unitDefs, terrains = null) {
     const problems = [];
     if (!placed.some(d => d.side === 'player' && d.kind !== 'object')) problems.push('至少需要一个我方角色');
     const enemyWaves = (map.reinforcements || []).filter(w => defs.get(w.unitId)?.side === 'enemy');
-    if (!placed.some(d => d.side === 'enemy') && !enemyWaves.length) problems.push('至少需要一个敌方单位或敌方增援');
+    if (!placed.some(d => d.side === 'enemy') && !enemyWaves.length && !(map.script || []).some(e => ['start', 'turn'].includes(e.when.type) && e.do.some(a => a.type === 'spawn' && defs.get(a.unit)?.side === 'enemy'))) problems.push('至少需要一个敌方单位或敌方增援');
     if (type === 'defend' && !placed.some(d => d.side !== 'enemy' && d.keyTarget)) problems.push('守城战需要放置一个我方/友军的「关键目标」（如城门）');
     if (type === 'assault' && !placed.some(d => d.side === 'enemy' && d.keyTarget)) problems.push('进攻战需要放置至少一个敌方「关键目标」');
     if (type === 'annihilate' && enemyWaves.some(w => (Number(w.every) || 0) > 0 && !(Number(w.times) || 0)) && !(Number(map.mission?.turns) || 0)) {

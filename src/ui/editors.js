@@ -8,6 +8,8 @@ import { gaugesFor } from '../gauges.js';
 import { portraitSection } from './portrait-editor.js';
 import { stageLabel, stageNo, lockedBy, clearOf, clearedCount, markCleared, resetCleared, setReward, rewardLines } from '../campaign.js';
 import { zoneParts, setZone } from '../zone.js';
+import { scriptEditor, storyTarget } from './script-editor.js';
+import { cleanDo, setScript } from '../script.js';
 import * as ST from '../st.js';
 
 const SIDES = [['player', '我方'], ['ally', '友军'], ['enemy', '敌方']];
@@ -74,11 +76,12 @@ function unitForm(app, u) {
                 app.data.units.push(c); app.ed.unitId = c.id; app.save(); app.render();
             }, { icon: 'fa-copy' }),
             button('删除', () => {
-                if (!confirm(`删除单位「${u.name}」？地图上它的放置和增援也会被移除。`)) return;
+                if (!confirm(`删除单位「${u.name}」？地图上它的放置、增援和剧情里登场的援军也会被移除。`)) return;
                 app.data.units.splice(app.data.units.indexOf(u), 1);
                 app.data.maps.forEach(m => {
                     m.placements = m.placements.filter(p => p.unitId !== u.id);
                     m.reinforcements = (m.reinforcements || []).filter(w => w.unitId !== u.id);
+                    for (const e of m.script || []) e.do = e.do.filter(a => a.unit !== u.id);
                 });
                 app.save(); app.render();
             }, { icon: 'fa-trash', cls: 'danger' }),
@@ -683,6 +686,7 @@ function resizeMap(m, w, h2, fill) {
     m.placements = m.placements.filter(p => p.x < w && p.y < h2);
     m.reinforcements = (m.reinforcements || []).filter(r => r.x < w && r.y < h2);
     if (m.zone) setZone(m, m.zone);
+    if (m.script) setScript(m, m.script); // 超出的地点裁掉，援军挪到边缘
 }
 
 const TURNS_LABEL = {
@@ -907,7 +911,8 @@ function mapForm(app, m) {
     m.reinforcements ||= [];
     if (!app.data.terrains.some(t => t.id === ed.brush)) ed.brush = app.data.terrains[0]?.id;
     const zoned = usesZone(m.mission);
-    if (ed.tool === 'zone' && !zoned) ed.tool = 'paint';
+    const story = ed.tool === 'story' ? storyTarget(m, ed.story) : null; // 正在为哪个剧情点选地点
+    if ((ed.tool === 'zone' && !zoned) || (ed.tool === 'story' && !story)) ed.tool = 'paint';
     let zoneAdd = true; // 目标区域工具：这次拖动是画上还是擦掉
     if (!app.data.units.some(u => u.id === ed.placeUnit)) ed.placeUnit = app.data.units[0]?.id || null;
     const terrains = new Map(app.data.terrains.map(t => [t.id, t]));
@@ -938,6 +943,14 @@ function mapForm(app, m) {
             app.save();
             return false;
         }
+        if (story) {
+            if (!story.part.zone) { Object.assign(story.part, { x, y }); app.save(); return true; }
+            story.part.zone = cleanDo({ type: 'terrain', zone: zoneAdd ? [...story.part.zone, { x, y }] : story.part.zone.filter(p => p.x !== x || p.y !== y) }, m).zone;
+            afterPaint = () => app.render();
+            cell?.classList[zoneAdd ? 'add' : 'remove']('m-story-on');
+            app.save();
+            return false;
+        }
         if (ed.tool === 'spawn') {
             if (ed.placeUnit) m.reinforcements.push(makeWave({ unitId: ed.placeUnit, x, y }));
             app.save();
@@ -949,18 +962,23 @@ function mapForm(app, m) {
         return true;
     };
     const { marks, looks } = previewMarks(m, app.data.units, app.data.terrains);
+    for (const e of m.script || []) for (const part of [e.when, ...e.do]) {
+        const cls = part === story?.part ? 'm-story-on' : 'm-story';
+        for (const p of part.type === 'spawn' ? [part] : part.type === 'reach' || part === story?.part ? part.zone : []) marks.set(`${p.x},${p.y}`, [...(marks.get(`${p.x},${p.y}`) || []), cls]);
+    }
+    const drags = ['paint', 'zone'].includes(ed.tool) || !!story?.part.zone;
 
     const board = renderBoard({
         w: m.w, h: m.h, tiles: m.tiles, terrain: terr, cell: Math.min(48, app.cellFor(m.w, 192)), marks,
         units: m.placements.filter(p => unitDefs.has(p.unitId)).map((p, i) => ({ ...unitDefs.get(p.unitId), x: p.x, y: p.y, maxHp: 0, look: looks[i], badge: mapLevel(m.levels, unitDefs.get(p.unitId), p.level) })),
         onCell: (x, y, e) => {
-            painting = ed.tool === 'paint' || ed.tool === 'zone';
-            zoneAdd = !(m.zone || []).some(p => p.x === x && p.y === y);
+            painting = drags;
+            zoneAdd = !((story ? story.part.zone : m.zone) || []).some(p => p.x === x && p.y === y);
             lastPaint = [x, y];
             if (apply(x, y, e.target.closest('.tsrpg-cell'))) app.render();
         },
         onHover: (x, y, e) => {
-            if (!painting || !['paint', 'zone'].includes(ed.tool)) return;
+            if (!painting || !drags) return;
             // 鼠标移动过快时补齐中间跳过的格子
             const [lx, ly] = lastPaint || [x, y];
             const steps = Math.max(Math.abs(x - lx), Math.abs(y - ly));
@@ -971,6 +989,7 @@ function mapForm(app, m) {
             lastPaint = [x, y];
         },
         onContext: (x, y) => {
+            if (story) return;
             const key = ed.tool === 'spawn' ? 'reinforcements' : 'placements';
             const before = m[key].length;
             m[key] = m[key].filter(p => p.x !== x || p.y !== y);
@@ -1007,6 +1026,7 @@ function mapForm(app, m) {
             toolBtn('erase', '移除单位', 'fa-eraser'),
             toolBtn('spawn', '增援点', 'fa-flag'),
             zoned ? toolBtn('zone', '目标区域', 'fa-location-crosshairs') : null,
+            story ? toolBtn('story', '剧情地点', 'fa-masks-theater') : null,
             ed.tool === 'paint' ? button('全图填充', () => {
                 if (!confirm(`用「${terr(ed.brush).name}」填满整张地图？`)) return;
                 m.tiles.fill(ed.brush); app.save(); app.render();
@@ -1018,10 +1038,13 @@ function mapForm(app, m) {
         ['place', 'spawn'].includes(ed.tool) ? h('div.tsrpg-palette', app.data.units.map(u =>
             h(`div.tsrpg-palette-item${u.id === ed.placeUnit ? '.active' : ''}`, { onclick: () => { ed.placeUnit = u.id; app.render(); } },
                 renderToken({ ...u, maxHp: 0 }), u.name))) : null,
-        h('div.tsrpg-muted', ed.tool === 'zone' ? '点击或拖动画出目标区域，从已画的格子开始则是擦除。金色格子就是目标区域。' : ed.tool === 'spawn'
+        story ? h('div.tsrpg-row', h('span.tsrpg-muted', `${story.part.zone ? '点击或拖动画出格子，从已画的格子开始则是擦除' : '点击地图选择登场位置，被占用时会站到附近'}。正在设置剧情「${story.event.name || `第 ${m.script.indexOf(story.event) + 1} 个`}」。`),
+            button('完成', () => { ed.tool = 'paint'; app.render(); app.panel.querySelectorAll('.tsrpg-story-card')[m.script.indexOf(story.event)]?.scrollIntoView({ block: 'center' }); }, { icon: 'fa-check', cls: 'primary' })) : null,
+        story ? null : h('div.tsrpg-muted', ed.tool === 'zone' ? '点击或拖动画出目标区域，从已画的格子开始则是擦除。金色格子就是目标区域。' : ed.tool === 'spawn'
             ? '点击地图添加一个增援点（使用上面选中的单位），右键删除该格的增援点。红色虚线 ⚑ 为增援出现点，详细设置在地图下方。'
             : '提示：按住鼠标拖动可连续绘制地形；右键格子可移除单位。同一单位可放置多次（自动编号 A、B、C…）。'),
         h('div.tsrpg-board-wrap', board),
         missionEditor(app, m),
+        scriptEditor(app, m),
     ));
 }

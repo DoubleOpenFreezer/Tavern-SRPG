@@ -1,6 +1,7 @@
 // 调整玩法体验（纯逻辑）：让 AI 修改已有的战斗规则、单位和地图；提示词、校验、预览、应用与撤销
 import { defaultRules } from './defaults.js';
 import { setZone, zoneFromRects, zoneText } from './zone.js';
+import { setScript, scriptFrom, scriptOut, scriptRefs, scriptProblems } from './script.js';
 import { validateMission, MISSION_NAMES, usesZone, TOUGH_MODES, AIR_RULES } from './engine.js';
 import { SCHEMA, designRules, existingContent, placer, waveFrom, missionFrom, levelsFrom, arr, str, bool, num } from './designer.js';
 import { unitSheet, normalizeGrowth, applyGrowth, revertGrowth, GROWTH_SCHEMA } from './story.js';
@@ -34,6 +35,7 @@ const TUNE_SCHEMA = `{
     "fog": { "enabled": false, "ai": true },
     "levels": { "enemy": 0, "ally": 0 },
     "reinforcements": [ 完整的增援列表，会取代原来的；格式同下方 maps[].reinforcements；不改就省略 ],
+    "script": [ 完整的剧情列表，会取代原来的；格式同下方 maps[].script；不改就省略 ],
     "addUnits": [{ "unit": "单位名", "x": 1, "y": 1 }],
     "removeUnits": [{ "unit": "单位名", "x": 1, "y": 1 }]
   }]
@@ -133,6 +135,16 @@ function mapUpdate(r, map, profile, design, warnings) {
         if (waveKey(after.reinforcements) === waveKey(map.reinforcements)) after.reinforcements = structuredClone(map.reinforcements || []);
         else lines.push(`增援：${after.reinforcements.map(w => `第 ${w.startTurn} 回合 ${nameOf(w.unitId)}×${w.count}${w.every ? `，每 ${w.every} 回合${w.times ? `，共 ${w.times} 次` : ''}` : ''}`).join('；') || '取消'}`);
     }
+    if (Array.isArray(r.script)) {
+        const terrainRef = n => (profile.terrains || []).find(t => t.name === n);
+        setScript(after, scriptFrom(r.script, { w: map.w, h: map.h, unitRef: n => unitRef({ unit: n }), terrainRef, warn: s => warnings.push(`${label}的${s}`) }));
+        const key = m => JSON.stringify(scriptOut(m, nameOf, id => (profile.terrains || []).find(t => t.id === id)?.name));
+        if (key(after) === key(map)) { if (map.script) after.script = structuredClone(map.script); }
+        else {
+            lines.push(`剧情：${(after.script || []).map((e, i) => e.name || `第 ${i + 1} 个`).join('、') || '取消'}`);
+            scriptProblems(after, units, profile.terrains || []).forEach(p => warnings.push(`${label}：${p}`));
+        }
+    }
     const goal = m => `${MISSION_NAMES[m?.type] || MISSION_NAMES.annihilate}${Number(m?.turns) ? ` ${m.turns} 回合` : ''}${['defend', 'escort', 'chase'].includes(m?.type) && Number(m.lossLimit) > 1 ? `，${{ defend: '失守', escort: '倒下', chase: '逃脱' }[m.type]} ${m.lossLimit} 个算失败` : ''}${['escape', 'stealth'].includes(m?.type) ? `，${(m.need ?? 1) ? `${m.need ?? 1} 人` : '全员'}抵达` : ''}${m?.type === 'capture' ? `，控制 ${m.hold ?? 2} 回合` : ''}`;
     const mission = m => `${goal(m)}${m?.fallback ? `；失败后转入${goal(m.fallback)}${m.fallback.noReward ? '（不发奖励）' : ''}` : ''}`;
     if (mission(after.mission) !== mission(map.mission)) lines.unshift(`任务：${mission(map.mission)} → ${mission(after.mission)}`);
@@ -195,7 +207,7 @@ export function applyTune(profile, t, chosen) {
     for (const m of maps) {
         const now = profile.maps.find(x => x.id === m.mapId);
         if (!now || JSON.stringify(now) !== m.before) throw new Error(`地图「${m.name}」在生成之后被修改过，请点「重新解析」后再应用`);
-        for (const p of [...m.after.placements, ...m.after.reinforcements]) if (t.growth.design.units.some(u => u.id === p.unitId)) take.add(p.unitId);
+        for (const p of [...m.after.placements, ...m.after.reinforcements, ...scriptRefs(m.after.script).units.map(unitId => ({ unitId }))]) if (t.growth.design.units.some(u => u.id === p.unitId)) take.add(p.unitId);
     }
     // 之前已经加入过的新单位不重复加入
     for (const u of t.growth.design.units) if (profile.units.some(x => x.id === u.id)) take.delete(u.id);
@@ -210,11 +222,12 @@ export function applyTune(profile, t, chosen) {
     Object.assign(undo, { units: res.before, newIds: res.newIds });
     for (const m of maps) {
         const now = profile.maps.find(x => x.id === m.mapId);
-        const { mission, fog, placements, reinforcements, levels, zone } = now;
-        undo.maps.push({ id: now.id, old: structuredClone({ mission, fog, placements, reinforcements, levels, zone }) });
-        for (const k of ['mission', 'fog', 'placements', 'reinforcements', 'levels', 'zone']) now[k] = structuredClone(m.after[k]);
+        const { mission, fog, placements, reinforcements, levels, zone, script } = now;
+        undo.maps.push({ id: now.id, old: structuredClone({ mission, fog, placements, reinforcements, levels, zone, script }) });
+        for (const k of ['mission', 'fog', 'placements', 'reinforcements', 'levels', 'zone', 'script']) now[k] = structuredClone(m.after[k]);
         if (!now.levels) delete now.levels;
         if (!now.zone) delete now.zone;
+        if (!now.script) delete now.script;
         lines.push(`${m.name}：${m.lines.join('、')}`);
     }
     return { lines, ids: [...take], undo };
@@ -223,7 +236,7 @@ export function applyTune(profile, t, chosen) {
 /** 撤销一次调整；角色之后获得的等级和经验保留 */
 export function revertTune(profile, undo) {
     Object.assign(profile.rules, undo.rules);
-    for (const { id, old } of undo.maps) { const m = profile.maps.find(x => x.id === id); if (m) { Object.assign(m, structuredClone(old)); if (!m.levels) delete m.levels; if (!m.zone) delete m.zone; } }
+    for (const { id, old } of undo.maps) { const m = profile.maps.find(x => x.id === id); if (m) { Object.assign(m, structuredClone(old)); if (!m.levels) delete m.levels; if (!m.zone) delete m.zone; if (!m.script) delete m.script; } }
     revertGrowth(profile, undo.units, undo.newIds);
     for (const old of undo.units) {
         const u = profile.units.find(x => x.id === old.id);

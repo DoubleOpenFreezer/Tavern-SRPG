@@ -249,7 +249,20 @@ function sampleData() {
             { unitId: goblin.id, x: 9, y: 2 },
             { unitId: archer.id, x: 11, y: 3 },
         ],
-        reinforcements: [makeWave({ id: 'wave_sample_esc', unitId: goblin.id, x: 0, y: 3, count: 1, startTurn: 2, every: 2, times: 3 })] });
+        reinforcements: [makeWave({ id: 'wave_sample_esc', unitId: goblin.id, x: 0, y: 3, count: 1, startTurn: 2, every: 2, times: 3 })],
+        // 关卡剧情示例：开场对话、走到半路遇到伏兵、脱身后的收尾
+        script: [
+            { id: 'ev_sample_open', name: '前有堵截', when: { type: 'start' }, do: [
+                { type: 'talk', who: '', text: '碎石从崖顶滚落，西边的谷道里传来杂乱的脚步声。' },
+                { type: 'talk', who: scout.id, text: '追兵不止一拨！东边的谷口还开着，走这边！' },
+                { type: 'talk', who: knight.id, text: '别恋战。跟紧我，冲出去！' }] },
+            { id: 'ev_sample_ambush', name: '谷口伏兵', when: { type: 'reach', who: 'player', zone: [1, 2, 3, 4, 5].flatMap(y => [9, 10, 11].map(x => ({ x, y }))) }, do: [
+                { type: 'talk', who: goblin.id, text: '嘎哈哈！等的就是你们！' },
+                { type: 'spawn', unit: goblin.id, x: 12, y: 2, count: 2 }] },
+            { id: 'ev_sample_out', name: '脱身', when: { type: 'victory' }, do: [
+                { type: 'talk', who: mage.id, text: '呼……暂时甩掉他们了。' },
+                { type: 'note', text: '小队虽然脱身，但追兵的数量多得反常，像是早就知道他们会走这条路。' }] },
+        ] });
 
     // 潜入战示例：避开巡逻的守卫摸进营地；被发现就转为歼灭战
     const sw = 13, sh = 8;
