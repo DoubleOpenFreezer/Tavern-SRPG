@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { defaultSettings, makeProfile, SAMPLE_PROFILE_ID } from '../src/defaults.js';
+import { MODULE_NAME, defaultSettings, makeProfile, SAMPLE_PROFILE_ID } from '../src/defaults.js';
 import { profilePayload, allPayload, profilesFromPayload, addProfiles, profileFor, boundOwners, removeProfile } from '../src/profiles.js';
-import { migrateToProfiles, normalizeProfile } from '../src/st.js';
+import { getSettings, migrateToProfiles, normalizeProfile } from '../src/st.js';
 
 test('旧版设置自动打包成资料卡，并补上示例', () => {
     const old = { version: 3, units: [{ id: 'u1', name: '旧单位', skills: [{ name: '治愈', kind: 'heal', power: 100 }] }], terrains: [{ id: 'plain', name: '平原' }], maps: [], rules: { formula: 'ratio' }, narration: { move: false } };
@@ -63,4 +63,17 @@ test('显式绑定才启用，一张资料卡可绑定多个角色；删除时�
     assert.deepEqual(s.bindings, {});
     assert.equal(s.activeProfile, SAMPLE_PROFILE_ID);
     assert.throws(() => removeProfile(s, SAMPLE_PROFILE_ID), /至少保留一张/);
+});
+
+test('旧默认篇幅改为不要求字数；主动选过的篇幅与升级后的选择保留', () => {
+    const had = globalThis.SillyTavern;
+    const load = (version, length) => {
+        const s = { ...defaultSettings(), version };
+        s.narration.length = length;
+        globalThis.SillyTavern = { getContext: () => ({ extensionSettings: { [MODULE_NAME]: s } }) };
+        return getSettings().narration.length;
+    };
+    try {
+        assert.deepEqual([load(7, 'medium'), load(7, 'long'), load(8, 'medium')], ['free', 'long', 'medium']);
+    } finally { globalThis.SillyTavern = had; }
 });

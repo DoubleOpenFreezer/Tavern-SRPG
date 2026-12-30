@@ -39,10 +39,13 @@ test('场景描写：最多三个重点，同一对单位的多次交锋合并',
     assert.equal(pickFocus(b, [...chip, ...big], S.narration).size, 3);
     const calm = body(composeMessage(b, chip, S));
     assert.equal(pickFocus(b, chip, S.narration).size, 1, '没有看点时只取一件');
-    assert.match(calm, /没有大的变化[\s\S]*150–250 字/);
+    assert.match(calm, /没有大的变化/);
+    const sized = structuredClone(S); sized.narration.length = 'medium';
+    assert.match(body(composeMessage(b, chip, sized)), /用一小段[\s\S]*150–250 字/);
     const msg = body(composeMessage(b, [...chip, ...big], S));
     assert.match(msg, /接连攻击哥布林A，哥布林A只受了点擦伤/);
-    assert.match(msg, /300–500 字/);
+    assert.match(body(composeMessage(b, [...chip, ...big], sized)), /300–500 字/);
+    for (const text of [calm, msg]) assert.doesNotMatch(text, /篇幅|\d 字|用一小段/, '默认不要求字数，由预设决定');
 });
 
 test('伤势描述与实际结果一致：护盾、濒危、未命中', () => {

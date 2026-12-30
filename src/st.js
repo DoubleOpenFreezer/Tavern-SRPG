@@ -34,7 +34,9 @@ export function getSettings() {
         if (previousVersion < 6 && Number(st.ui?.cell) === 40) st.ui.cell = 48;
         // v0.26：剧情联动改为插件 LLM 读取聊天，聊天 AI 不再写标记 / 指令块
         if (previousVersion < 7) { delete st.designer?.story?.hideTag; delete st.llm?.hideBlock; }
-        st.version = 7;
+        // v0.43：字数一般由玩家的预设决定，旧默认「适中」改为不要求
+        if (previousVersion < 8 && st.narration?.length === 'medium') st.narration.length = 'free';
+        st.version = 8;
         Object.defineProperty(st, '_merged', { value: true, enumerable: false });
     }
     return all[MODULE_NAME];

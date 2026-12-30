@@ -330,7 +330,7 @@ export const PROFILE_KEYS = ['terrains', 'unitTypes', 'units', 'maps', 'items', 
 
 export function defaultSettings() {
     return {
-        version: 7,
+        version: 8,
         profiles: [sampleProfile()],
         activeProfile: SAMPLE_PROFILE_ID,
         defaultProfile: SAMPLE_PROFILE_ID, // 兼容旧设置，仅作编辑器回退；不启用未绑定聊天
@@ -338,7 +338,7 @@ export function defaultSettings() {
         embeds: {}, // 角色卡附带资料卡已处理的版本：'char:<头像文件名>' -> 内容指纹
         narration: {
             style: 'scene', // scene: 挑重点写成场景 ; detail: 逐条列出全部行动
-            length: 'medium', // 场景描写的篇幅，见 scene.js 的 LENGTHS
+            length: 'free', // 场景描写的篇幅，默认不在提示词里要求字数，见 scene.js 的 LENGTHS
             move: true, // 描写移动
             attack: true, // 描写普通攻击
             skill: true, // 描写技能

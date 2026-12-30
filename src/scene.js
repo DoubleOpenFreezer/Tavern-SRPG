@@ -3,10 +3,10 @@ import { missionOf, enemyKeyTargets, guardTargets, alive, visibleTo, fogOn, SIDE
 import { formatEvent, missionText, shouldNarrate, who } from './narrator.js';
 
 export const LENGTHS = {
+    free: ['不要求（由预设决定，推荐）', ''],
     short: ['简短（约 150–250 字）', '150–250 字'],
     medium: ['适中（约 300–500 字）', '300–500 字'],
     long: ['细致（约 600–900 字）', '600–900 字'],
-    free: ['不限（由预设决定）', ''],
 };
 
 const MAX_FOCUS = 3;
@@ -288,11 +288,11 @@ export function sceneSections(b, events, settings, opts = {}) {
     if (!focus.size && !restLines.length && !notice.length && !opening) return [];
 
     const calm = !over && !opening && ![...focus].some(e => opts.force?.(e) || eventWeight(b, e) >= 2);
-    const size = LENGTHS[n.length || 'medium']?.[1];
+    const size = LENGTHS[n.length]?.[1];
     const ask = [];
     if (opening) ask.push('这是开战后的第一段，先用一两句交代战场与双方的对峙');
     if (over) ask.push('战斗已经分出胜负，写出决定胜负的一刻和随后的余波');
-    if (calm) ask.push('这段时间没有大的变化，用一小段写出僵持与试探的气氛即可');
+    if (calm) ask.push(`这段时间没有大的变化，${size ? '用一小段' : ''}写出僵持与试探的气氛即可`);
     if (size) ask.push(`篇幅 ${calm ? LENGTHS.short[1] : size}`);
 
     const lines = [];

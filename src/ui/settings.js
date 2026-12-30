@@ -51,7 +51,7 @@ export function renderSettingsTab(app, root) {
         h('div.tsrpg-grid2',
             field('描写方式', select([['scene', '场景描写：挑重点，其余合并带过（推荐）'], ['detail', '逐条描写：列出全部行动与数值']], s.narration.style, on(s.narration, 'style', () => app.render())),
                 '场景描写每次最多挑 3 个重点（击败、重伤、技能、重击、援护、伏击、增援、胜负），走位和普通交锋合并成概况，坐标与 HP 换成伤势描述'),
-            s.narration.style !== 'detail' ? field('每段篇幅', select(Object.entries(LENGTHS).map(([k, [label]]) => [k, label]), s.narration.length, on(s.narration, 'length')), '平淡的回合固定使用「简短」') : h('div')),
+            s.narration.style !== 'detail' ? field('每段篇幅', select(Object.entries(LENGTHS).map(([k, [label]]) => [k, label]), s.narration.length, on(s.narration, 'length', () => app.render())), s.narration.length === 'free' ? '提示词里不写字数，避免和预设冲突' : '会在提示词里要求字数；平淡的回合固定使用「简短」') : h('div')),
         h('div.tsrpg-muted', '勾选可以详细描写的战场变化。取消的项目不会成为重点，也不会触发自动描写。'),
         h('div.tsrpg-checks',
             checkbox('描写移动 / 待机', s.narration.move, on(s.narration, 'move')),
