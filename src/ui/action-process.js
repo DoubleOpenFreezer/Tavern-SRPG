@@ -45,6 +45,26 @@ export function* actionFrames(before, after, events, { cutin } = {}) {
         setTemp(target, result.tempAfter);
         yield frame(label, [effect(target, result.reaction === 'defend' ? 'm-guard' : 'm-impact', result.hit === false || result.missed ? 'MISS' : hpText(result) || '−0', hpFx(target, from))]);
     }
+    // 技能 / 道具对各目标的结果：更新显示副本，返回要播放的效果
+    function land(results) {
+        const effects = [];
+        for (const r of results) {
+            const target = unit(r.target.uid);
+            if (!target) continue;
+            for (const ef of r.effects || []) {
+                if (ef.type === 'recall' && ef.to) { target.x = ef.to.x; target.y = ef.to.y; }
+                if (ef.type === 'refresh' && !ef.failed) { target.acted = false; target.moved = false; }
+            }
+            const from = target.hp;
+            target.hp = r.hpAfter;
+            setTemp(target, r.tempAfter);
+            const gained = (r.effects || []).find(ef => ef.type === 'temp_hp' && ef.temp);
+            if (gained) setTemp(target, gained.temp);
+            const text = r.missed ? 'MISS' : hpText(r) || (gained ? `+${gained.temp} 临时` : r.damage != null ? '−0' : '效果');
+            effects.push(effect(target, r.reaction === 'defend' ? 'm-guard' : 'm-impact', text, hpFx(target, from)));
+        }
+        return effects;
+    }
     // 战争迷雾：攻击暴露双方位置（与引擎一致），我方看不到的行动只更新状态、不播放
     const reveal = (...us) => { if (state.fog?.enabled) us.forEach(u => { if (u) u.revealed = true; }); };
     for (const e of events.filter(Boolean)) {
@@ -96,22 +116,7 @@ export function* actionFrames(before, after, events, { cutin } = {}) {
                     actor.x = e.teleport.to.x; actor.y = e.teleport.to.y;
                     yield frame(`${e.actor.name} 传送`, [effect(actor, 'm-acting')]);
                 }
-                const effects = [];
-                for (const r of e.results) {
-                    const target = unit(r.target.uid);
-                    if (!target) continue;
-                    for (const ef of r.effects || []) {
-                        if (ef.type === 'recall' && ef.to) { target.x = ef.to.x; target.y = ef.to.y; }
-                        if (ef.type === 'refresh' && !ef.failed) { target.acted = false; target.moved = false; }
-                    }
-                    const from = target.hp;
-                    target.hp = r.hpAfter;
-                    setTemp(target, r.tempAfter);
-                    const gained = (r.effects || []).find(ef => ef.type === 'temp_hp' && ef.temp);
-                    if (gained) setTemp(target, gained.temp);
-                    const text = r.missed ? 'MISS' : hpText(r) || (gained ? `+${gained.temp} 临时` : r.damage != null ? '−0' : '效果');
-                    effects.push(effect(target, r.reaction === 'defend' ? 'm-guard' : 'm-impact', text, hpFx(target, from)));
-                }
+                const effects = land(e.results);
                 if (actor && !e.skill.quick) { actor.moved = true; actor.acted = true; }
                 yield frame(`${e.skill.name} 命中${e.results.length}个目标`, effects, e.area || []);
                 for (const r of e.results) {
@@ -119,6 +124,11 @@ export function* actionFrames(before, after, events, { cutin } = {}) {
                 }
                 break;
             }
+            case 'item':
+                yield frame(`使用 ${e.item.name}`, [], e.area || [], 2);
+                reveal(...e.results.filter(r => r.target.side === 'enemy').map(r => unit(r.target.uid)));
+                yield frame(`使用 ${e.item.name}`, land(e.results), e.area || [], 2);
+                break;
             case 'phase':
                 state.phase = e.phase; state.turn = e.turn;
                 for (const u of state.units) {

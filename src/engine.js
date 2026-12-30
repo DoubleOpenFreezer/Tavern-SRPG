@@ -175,7 +175,7 @@ function fogTag(b, u, ev) {
 }
 
 /** 攻击会暴露双方位置，直到各自阵营的下一个阶段开始 */
-function reveal(b, ...units) {
+export function reveal(b, ...units) {
     if (b.fog?.enabled) for (const u of units) if (u) u.revealed = true;
 }
 
@@ -604,13 +604,13 @@ function tempFields(r) {
     return r.absorbed > 0 || r.tempBefore > 0 ? { absorbed: r.absorbed, tempBefore: r.tempBefore, tempAfter: r.tempAfter } : {};
 }
 
-function applyDamage(u, dmg) {
+export function applyDamage(u, dmg) {
     const before = u.hp;
     const temp = loseHp(u, dmg);
     return { hpBefore: before, hpAfter: u.hp, killed: before > 0 && u.hp === 0, ...tempFields(temp) };
 }
 
-function ref(u) {
+export function ref(u) {
     const alias = String(u.aliases || '').split(/[,，、]/).map(x => x.trim()).find(Boolean) || '';
     return { uid: u.uid, name: u.name, side: u.side, alias, wbKey: u.wb?.keys?.[0] || '', object: !!u.object, keyTarget: !!u.keyTarget };
 }
@@ -955,7 +955,7 @@ function recallTile(b, caster, t) {
     return null;
 }
 
-function applyEffects(b, caster, t, effects, rules, rng) {
+export function applyEffects(b, caster, t, effects, rules, rng) {
     const out = [];
     t.statuses ||= [];
     for (const e of effects || []) {

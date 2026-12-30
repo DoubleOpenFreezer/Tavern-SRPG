@@ -11,6 +11,8 @@ import { applyManualChange } from '../manual.js';
 import { playBattleEvents } from './action-process.js';
 import { exchangePreview } from '../exchange.js';
 import { inSquad, syncGrowth, awardGrowth, growthOf, growthReport, reportLine, commitGrowth } from '../growth.js';
+import { itemLeft, itemTiles, itemArea, itemAffected, itemDamage, itemSummary, itemIntoFog, useItem, spentItems, commitItems } from '../items.js';
+import { campPanel } from './camp.js';
 import { recordCheckpoint, rewindBattle, checkpointTitle } from '../history.js';
 
 /** 战场上的地形；旧版本开始的战斗没有地块图，从资料卡里的同一地形借用 */
@@ -26,7 +28,7 @@ const KIND = { physical: '物理', magical: '魔法', support: '辅助' };
 
 /** 战场交互状态（不持久化） */
 export function newBattleUi() {
-    return { sel: null, mode: 'idle', skillId: null, hover: null, undo: [], note: '', setupMap: null, showLog: false, busy: null, keep: null, engagement: null, cancelReaction: null, cheat: false, cheatTool: 'edit', cheatDef: null, cheatTerrain: null };
+    return { sel: null, mode: 'idle', skillId: null, bag: false, itemId: null, hover: null, undo: [], note: '', setupMap: null, showLog: false, busy: null, keep: null, engagement: null, cancelReaction: null, cheat: false, cheatTool: 'edit', cheatDef: null, cheatTerrain: null };
 }
 
 export function renderBattleTab(app, root) {
@@ -100,6 +102,7 @@ function renderSetup(app, root) {
                 button('开始战斗', () => startBattle(app, map), { icon: 'fa-flag', cls: 'primary', disabled: problems.length > 0 })),
             problems.map(p => h('div.tsrpg-warn', p)),
             h('div.tsrpg-board-wrap', renderBoard({ w: map.w, h: map.h, tiles: map.tiles, terrain: terr, units, marks, cell: app.cellFor(map.w) })),
+            campPanel(app),
         );
         return;
     }
@@ -117,6 +120,7 @@ function renderSetup(app, root) {
         upcomingWaves(preview) ? h('div.tsrpg-muted', h('i.fa-solid.fa-people-group'), ` 增援：${upcomingWaves(preview)}`) : null,
         map.desc ? h('div.tsrpg-desc', map.desc) : null,
         h('div.tsrpg-row.tsrpg-muted', `我方 ${counts('player')} · 友军 ${counts('ally')} · 敌方 ${preview.fog.enabled ? '?' : counts('enemy')}`),
+        campPanel(app),
         problems.map(p => h('div.tsrpg-warn', h('i.fa-solid.fa-triangle-exclamation'), ` ${p}`)),
         h('div.tsrpg-board-wrap', renderBoard({ w: map.w, h: map.h, tiles: map.tiles, terrain: terr, units, marks, cell: Math.min(app.cellFor(map.w), 32) })),
     );
@@ -184,11 +188,21 @@ function ghostTokens(b, ui, shown) {
     }));
 }
 
+/** 战场所属资料卡里的道具 */
+function itemsOf(app, b) {
+    return (app.settings.profiles.find(p => p.id === b.profileId) || app.data).items || [];
+}
+
+/** 正在选择目标的道具 */
+function activeItem(app, b) {
+    return app.bs.itemId && b.phase === 'player' && !b.result ? itemsOf(app, b).find(i => i.id === app.bs.itemId) || null : null;
+}
+
 function visibleFoeIds(b) {
     return new Set(E.alive(b).filter(u => E.team(u) === 'E' && E.visibleTo(b, 'P', u)).map(u => u.uid));
 }
 
-function computeMarks(b, ui) {
+function computeMarks(b, ui, item = null) {
     const marks = fogMarks(b, ui);
     const add = (x, y, cls) => {
         const k = `${x},${y}`;
@@ -199,6 +213,10 @@ function computeMarks(b, ui) {
     for (const w of b.reinforcements || []) {
         const t = E.nextWaveTurn(b, w);
         if (t != null) add(w.x, w.y, t === b.turn ? 'm-spawn-soon' : 'm-spawn');
+    }
+    if (item) {
+        for (const [x, y] of itemTiles(b, item)) add(x, y, item.target === 'enemy' || (item.target === 'tile' && item.affects !== 'ally') ? 'm-skill' : 'm-heal');
+        return marks;
     }
     const u = selUnit(b, ui);
     if (!u || u.hp <= 0) return marks;
@@ -255,7 +273,7 @@ function undo(app) {
     if (!snap.history && ST.getBattle()?.history) snap.history = ST.getBattle().history;
     ST.setBattle(snap);
     app.bs.sel = null; app.bs.mode = 'idle';
-    app.bs.engagement = null;
+    app.bs.engagement = null; app.bs.itemId = null;
     app.updateInjection();
     app.render();
 }
@@ -305,6 +323,25 @@ function castSkill(app, b, u, sk, x, y) {
     return done.then ? done.then(restore) : restore(done);
 }
 
+/** 使用道具：不消耗行动，结算后保持原来选中的单位和步骤 */
+function castItem(app, b, item, x, y) {
+    const ui = app.bs, u = selUnit(b, ui);
+    const seen = visibleFoeIds(b), blind = itemIntoFog(b, item, x, y);
+    const done = act(app, b, () => useItem(b, item, x, y, app.data.rules));
+    if (!done) return done;
+    ui.bag = false; ui.itemId = null;
+    // 道具带来了迷雾中的情报后不能撤销，避免用撤销侦察
+    if (blind || [...visibleFoeIds(b)].some(id => !seen.has(id))) ui.undo = [];
+    const restore = events => {
+        if (ST.getBattle() === b && app.bs === ui && !ui.busy) {
+            if (u && canControl(b, u)) { ui.sel = u.uid; ui.mode = u.moved ? 'action' : 'move'; ui.skillBack = null; }
+            app.render();
+        }
+        return events;
+    };
+    return done.then ? done.then(restore) : restore(done);
+}
+
 function act(app, b, fn) {
     if (app.bs.busy || b.paused || ST.getBattle() !== b) return;
     try {
@@ -331,6 +368,14 @@ function onCell(app, b, x, y) {
         else if (ui.cheatTool === 'remove' && at) manualChange(app, b, { type: 'remove', uid: at.uid });
         else if (ui.cheatTool === 'move' && u) manualChange(app, b, { type: 'move', uid: u.uid, x, y });
         else { ui.sel = at?.uid || null; app.render(); }
+        return;
+    }
+
+    const item = activeItem(app, b);
+    if (item) {
+        if (itemTiles(b, item).some(([tx, ty]) => tx === x && ty === y)) return castItem(app, b, item, x, y);
+        ui.itemId = null;
+        app.render();
         return;
     }
 
@@ -401,8 +446,22 @@ function onHover(app, b, x, y, refs) {
     const u = selUnit(b, ui);
     // 范围技能：高亮影响区域
     refs.board.querySelectorAll('.m-area').forEach(c => c.classList.remove('m-area'));
-    let preview = '';
-    if (u && ui.mode === 'skill') {
+    let preview = '', hoverMap = null;
+    const item = activeItem(app, b);
+    if (item && itemTiles(b, item).some(([tx, ty]) => tx === x && ty === y)) {
+        for (const [ax, ay] of itemArea(b, item, x, y)) refs.board.querySelector(`[data-x="${ax}"][data-y="${ay}"]`)?.classList.add('m-area');
+        const heal = item.effects.filter(e => e.type === 'heal_pct').reduce((n, e) => n + (Number(e.value) || 0), 0);
+        const fx = item.effects.filter(e => e.type !== 'heal_pct').map(E.effectLabel);
+        hoverMap = new Map();
+        const list = shownTargets(b, ui, itemAffected(b, item, x, y)).map(t => {
+            const dmg = itemDamage(item, t), hurt = E.hpAfterDamage(t, dmg);
+            const after = heal && hurt > 0 ? Math.min(t.maxHp, hurt + Math.max(1, Math.round(t.maxHp * heal / 100))) : hurt;
+            if (after !== t.hp) hoverMap.set(t.uid, after);
+            return [t.name, dmg ? `-${dmg}` : '', after > hurt ? `+${after - hurt}` : ''].filter(Boolean).join(' ');
+        });
+        preview = `【${item.name}】${list.join('，') || '范围内看不到目标'}${fx.length ? `；${fx.join('、')}` : ''}`;
+    }
+    if (!item && u && ui.mode === 'skill') {
         const sk = u.skills.find(s => s.id === ui.skillId);
         if (sk && E.skillTargetTiles(b, u, sk).some(([tx, ty]) => tx === x && ty === y)) {
             for (const [ax, ay] of E.skillAreaTiles(b, u, sk, x, y)) {
@@ -432,7 +491,7 @@ function onHover(app, b, x, y, refs) {
         }
     }
     const at = seenAt(b, ui, x, y);
-    if (u && at && E.isFoe(at, u) && (ui.mode === 'action' || ui.mode === 'attack') && E.attackTargets(b, u).includes(at)) {
+    if (!item && u && at && E.isFoe(at, u) && (ui.mode === 'action' || ui.mode === 'attack') && E.attackTargets(b, u).includes(at)) {
         const p = exchangePreview(b, u, at, app.data.rules);
         const killed = p.damage >= E.effectiveHp(at);
         preview = `${p.firstStrike ? `${at.name}先攻：命中 ${p.counterHit}%，伤害 ${p.counter}${p.counter >= E.effectiveHp(u) ? '（可能先被击败，无法出手）' : ''}；存活后` : ''}攻击 ${at.name}：命中 ${p.hit}%，伤害 ${p.damage}${killed ? '（可击败）' : E.tempHp(at) ? `（临时HP先抵消 ${Math.min(p.damage, E.tempHp(at))}）` : ''}`
@@ -440,8 +499,7 @@ function onHover(app, b, x, y, refs) {
     }
     refs.preview.textContent = ui.engagement ? '' : preview || '';
     // 悬停在可攻击的目标上：棋子血条闪烁显示预计 HP 变化；离开后恢复战斗确认中的预览
-    let hoverMap = null;
-    if (u && ui.mode === 'skill') {
+    if (item) { /* 上面已经算好 */ } else if (u && ui.mode === 'skill') {
         const sk = u.skills.find(s => s.id === ui.skillId);
         if (sk && sk.kind !== 'support' && E.skillTargetTiles(b, u, sk).some(([tx, ty]) => tx === x && ty === y)) hoverMap = forecastHp(b, u, sk, shownTargets(b, ui, E.skillAffected(b, u, sk, x, y)), app.data.rules);
     } else if (u && at && E.isFoe(at, u) && (ui.mode === 'action' || ui.mode === 'attack') && E.attackTargets(b, u).includes(at)) {
@@ -533,7 +591,7 @@ function pickUnit(app, b, u) {
     const ui = app.bs;
     if (ui.busy || b.paused || ST.getBattle() !== b) return;
     // 选择攻击 / 技能目标，或已移动的单位还没行动时，按点击棋盘处理
-    if (['action', 'attack', 'skill'].includes(ui.mode) || ui.cheat) return onCell(app, b, u.x, u.y);
+    if (['action', 'attack', 'skill'].includes(ui.mode) || ui.cheat || activeItem(app, b)) return onCell(app, b, u.x, u.y);
     ui.sel = u.uid;
     ui.mode = canControl(b, u) ? (u.moved ? 'action' : 'move') : 'inspect';
     app.render();
@@ -641,6 +699,31 @@ function actionPanel(app, b, u) {
     );
 }
 
+/** 「道具」按钮：道具不属于某个角色，不选单位也能用 */
+function bagButton(app, b) {
+    const ui = app.bs;
+    if (!itemsOf(app, b).some(i => i.when === 'battle')) return null;
+    return button('道具', () => { ui.bag = !ui.bag; ui.itemId = null; app.render(); }, {
+        icon: 'fa-suitcase', cls: ui.bag ? 'active' : '', title: '使用道具（不消耗行动）',
+        disabled: !!ui.busy || !!ui.engagement || ui.cheat || !!b.result || b.phase !== 'player',
+    });
+}
+
+/** 展开的道具栏；没有展开时为 null，照常显示单位的行动 */
+function bagPanel(app, b) {
+    const ui = app.bs;
+    if (!ui.bag || ui.busy || b.result || b.phase !== 'player') return null;
+    const cur = activeItem(app, b);
+    return h('div.tsrpg-actions.tsrpg-bag',
+        itemsOf(app, b).filter(i => i.when === 'battle').map(i => {
+            const left = itemLeft(i, b), usable = left > 0 && itemTiles(b, i).length > 0;
+            return button(`${i.icon} ${i.name} ${left}/${i.uses}`, () => { ui.itemId = i === cur ? null : i.id; app.render(); },
+                { cls: i === cur ? 'active' : '', disabled: !usable, title: `${i.desc}\n${itemSummary(i)}${left && !usable ? '\n现在没有可用的目标' : ''}` });
+        }),
+        button('收起', () => { ui.bag = false; ui.itemId = null; app.render(); }, { icon: 'fa-xmark' }),
+        h('div.tsrpg-muted', cur ? `${app.settings.ui.layout === 'compact' ? '' : `${itemSummary(cur)}。`}点击高亮的格子使用${cur.name}。` : '选择要使用的道具，不消耗角色的行动。'));
+}
+
 /** 战斗中允许修改世界书绑定：把单位定义里的绑定同步到战场单位 */
 function syncBindings(app, b) {
     const defs = new Map(app.data.units.map(u => [u.id, u]));
@@ -698,14 +781,14 @@ function renderActive(app, root, b) {
         w: b.w, h: b.h, tiles: b.tiles, cell: app.cellFor(b.w, 312, b.h),
         terrain: battleTerrain(app, b),
         units: [...shown, ...ghostTokens(b, ui, shown)],
-        marks: computeMarks(b, ui),
+        marks: computeMarks(b, ui, activeItem(app, b)),
         effects: ui.playback?.effects,
         area: ui.playback?.area,
         preview: refs.basePreview,
         selected: ui.sel,
         onCell: (x, y) => onCell(app, b, x, y),
         onHover: (x, y) => onHover(app, b, x, y, refs),
-        onContext: () => { ui.sel = null; ui.mode = 'idle'; app.render(); },
+        onContext: () => { if (ui.itemId) ui.itemId = null; else { ui.sel = null; ui.mode = 'idle'; } app.render(); },
         onLeave: () => { ui.hover = null; ui.showUnit?.(null); },
     });
     ui.showUnit = null;
@@ -735,11 +818,11 @@ function renderActive(app, root, b) {
                 h('div.tsrpg-btn-group.tools', pauseButton(app, b))),
             roster(app, b, shown),
             h('div.tsrpg-board-wrap', refs.board, cutIn(b, ui)),
-            h('div.tsrpg-terrain-line', refs.hoverInfo),
+            h('div.tsrpg-item-line', h('div.tsrpg-terrain-line', refs.hoverInfo), bagButton(app, b)),
             processStatus(app),
             growthPanel(app, b),
             ui.engagement && !ui.busy ? null : refs.slot,
-            ui.busy ? null : ui.cheat ? manualPanel(app, b) : ui.engagement ? engagementPanel(app, b) : actionPanel(app, b, u),
+            ui.busy ? null : ui.cheat ? manualPanel(app, b) : ui.engagement ? engagementPanel(app, b) : bagPanel(app, b) || actionPanel(app, b, u),
             refs.preview,
             h('div.tsrpg-row.tsrpg-send-row',
                 noteInput,
@@ -792,7 +875,7 @@ function renderActive(app, root, b) {
                 growthPanel(app, b),
                 ui.busy ? null : proposalPanel(app, b),
                 u ? unitCard(b, u, false, app.data.rules) : h('div.tsrpg-side-hint', h('i.fa-solid.fa-hand-pointer'), ' 点击我方单位选择，右键取消。悬停查看地形与敌人。'),
-                ui.busy ? null : ui.cheat ? manualPanel(app, b) : ui.engagement ? engagementPanel(app, b) : actionPanel(app, b, u),
+                ui.busy ? null : ui.cheat ? manualPanel(app, b) : ui.engagement ? engagementPanel(app, b) : bagPanel(app, b) || [actionPanel(app, b, u), h('div.tsrpg-row', bagButton(app, b))],
                 refs.preview,
                 refs.hoverInfo,
                 h('div.tsrpg-side-card',
@@ -1128,7 +1211,7 @@ async function endTurn(app, b, quiet = false) {
     let events;
     const narratedActors = new Set();
     ui.busy = '敌方回合结算中……';
-    ui.sel = null; ui.mode = 'idle'; ui.engagement = null;
+    ui.sel = null; ui.mode = 'idle'; ui.engagement = null; ui.bag = false; ui.itemId = null;
     app.render();
     try {
         events = await runAiPhases(app, b, {
@@ -1224,12 +1307,14 @@ function endBattle(app) {
     const report = growthReport(battle, app.data.units);
     let keepGrowth = report.length > 0 && !!battle.result;
     const keepBox = report.length ? h('input', { type: 'checkbox', checked: keepGrowth, onchange: e => { keepGrowth = e.target.checked; } }) : null;
+    const items = itemsOf(app, battle), spent = spentItems(items, battle);
     const cancel = button('继续战斗', dismiss, { cls: 'primary' });
     const confirmEnd = button('确认结束战斗', () => {
         dismiss();
         // 聊天切换或异步结算后，旧确认框不能清除新战斗。
         if (ST.getBattle() !== battle || battle.paused || app.bs.busy) return;
         ST.setBattle(null);
+        if (commitItems(items, battle)) app.save?.();
         if (keepGrowth && commitGrowth(app.data, battle)) {
             app.save?.();
             toast('success', `成长已写入资料卡：${report.map(reportLine).join('；')}`);
@@ -1254,6 +1339,7 @@ function endBattle(app) {
         keepBox ? h('div.tsrpg-growth-settle',
             h('label.tsrpg-check', keepBox, h('span', '把本场获得的经验与升级写入资料卡')),
             h('ul.tsrpg-growth-lines', report.map(r => h('li', reportLine(r))))) : null,
+        spent.length ? h('p.tsrpg-muted', `扣除本场用掉的道具：${spent.map(s => `${s.item.name}×${s.used}`).join('、')}`) : null,
         h('div.tsrpg-row.tsrpg-end-battle-buttons', cancel, confirmEnd)));
     app.endBattleDialog = overlay;
     app.panel.append(overlay);

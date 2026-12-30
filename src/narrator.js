@@ -39,7 +39,7 @@ export function eventCategory(e) {
     switch (e.type) {
         case 'move': case 'wait': case 'fogActivity': return 'move';
         case 'attack': return 'attack';
-        case 'skill': return 'skill';
+        case 'skill': case 'item': return 'skill';
         case 'phase': case 'terrainHeal': case 'terrainDamage': case 'mission': return 'turn';
         case 'reinforce': return 'reinforce';
         case 'dot': case 'statusEnd': case 'stunned': case 'terrainEffect': return 'status';
@@ -175,6 +175,16 @@ function formatEventBody(e) {
             const mode = e.skill.attackMode === 'mapLine' ? 'MAP直线' : e.skill.attackMode === 'mapArea' ? 'MAP范围' : '';
             const quick = e.skill.quick ? '（速攻，不消耗行动）' : '';
             return `${who(e.actor)} 释放${mode}${KIND[e.skill.kind]}技能【${e.skill.name}】${desc}${quick}：${parts.join('；') || '范围内没有目标'}。`;
+        }
+        case 'item': {
+            const parts = e.results.map(r => {
+                const bits = [];
+                if (r.damage != null) bits.push(`受到 ${r.damage} 点伤害`);
+                if (r.heal != null) bits.push(`恢复 ${r.heal} 点生命`);
+                bits.push(...effectBits(r.effects));
+                return `${who(r.target)} ${bits.join('，') || '不受影响'}${r.hpBefore !== r.hpAfter || r.absorbed > 0 ? `（${hpChange(r)}）` : ''}${r.killed ? '，被击败' : ''}`;
+            });
+            return `我方使用道具【${e.item.name}】${e.item.desc ? `（${e.item.desc}）` : ''}${e.item.target === 'tile' ? `，目标 ${pos(e.at)}` : ''}：${parts.join('；') || '范围内没有目标'}。`;
         }
         case 'dot':
             return e.effect === 'poison'

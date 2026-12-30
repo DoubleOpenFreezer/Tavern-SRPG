@@ -86,6 +86,36 @@ function levelGain(cfg, carry) {
     return { gain, carry: next };
 }
 
+/** 用 st.xp 连续升级（直接修改 level / xp / carry），返回这几级合计提高的属性 */
+function climb(cfg, st, max, onLevel) {
+    const gain = addInto({}, {});
+    while (st.level < max && st.xp >= xpToNext(cfg, st.level)) {
+        st.xp -= xpToNext(cfg, st.level);
+        st.level += 1;
+        const r = levelGain(cfg, st.carry);
+        st.carry = r.carry; addInto(gain, r.gain); onLevel?.(r.gain);
+    }
+    if (st.level >= max) st.xp = 0;
+    return gain;
+}
+
+/**
+ * 战斗外直接给资料卡里的角色加经验（计入经验倍率）并升级。
+ * @returns {{got:number, from:number, to:number, gain:object}}
+ */
+export function giveXp(def, xp) {
+    if (!isGrowing(def)) throw new Error('只有小队中开启了成长的角色能获得经验');
+    const cfg = growthConfig(def.growth), from = cfg.level;
+    if (from >= cfg.maxLevel) throw new Error(`${def.name}已满级`);
+    const got = Math.round(Math.max(0, Number(xp) || 0) * cfg.xpRate / 100);
+    if (!got) throw new Error(`${def.name}的经验倍率为 0，无法获得经验`);
+    cfg.xp += got;
+    const gain = climb(cfg, cfg, cfg.maxLevel);
+    addInto(def, gain); addInto(cfg.gained, gain);
+    def.growth = cfg;
+    return { got, from, to: cfg.level, gain };
+}
+
 function addInto(target, gain) {
     for (const k of KEYS) target[k] = (Number(target[k]) || 0) + (gain[k] || 0);
     return target;
@@ -229,14 +259,8 @@ export function awardGrowth(b, events, defs) {
         st.max = cfg.maxLevel;
         if (got <= 0 || st.level >= st.max) continue;
         st.xp += got; st.earned += got;
-        const from = st.level, gain = addInto({}, {});
-        while (st.level < st.max && st.xp >= xpToNext(cfg, st.level)) {
-            st.xp -= xpToNext(cfg, st.level);
-            st.level += 1;
-            const r = levelGain(cfg, st.carry);
-            st.carry = r.carry; st.levels.push(r.gain); addInto(gain, r.gain);
-        }
-        if (st.level >= st.max) st.xp = 0;
+        const from = st.level;
+        const gain = climb(cfg, st, st.max, g => st.levels.push(g));
         st.need = xpToNext(cfg, st.level);
         if (st.level > from) out.push({ type: 'levelup', turn: b.turn, actor: { uid: u.uid, name: u.name, side: u.side, defId: id }, from, to: st.level, gain });
     }

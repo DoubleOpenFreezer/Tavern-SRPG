@@ -9,16 +9,18 @@ export function embeddedProfile(ext) {
     return p && typeof p === 'object' && Array.isArray(p.units) && Array.isArray(p.maps) ? p : null;
 }
 
-/** 两张资料卡的内容是否相同（忽略 id、时间，以及同一张图片的不同存放方式） */
+/** 两张资料卡的内容是否相同（忽略 id、时间、道具剩余次数，以及同一张图片的不同存放方式） */
 export function sameContent(a, b) {
     const pick = p => JSON.stringify([p.name, p.desc, ...PROFILE_KEYS.map(k => k === 'units'
-        ? (p.units || []).map(({ portrait, face, ...u }) => [u, comparablePortrait(portrait), face || null]) : p[k])]);
+        ? (p.units || []).map(({ portrait, face, ...u }) => [u, comparablePortrait(portrait), face || null])
+        : k === 'items' ? (p.items || []).map(({ left, ...i }) => i) : p[k])]);
     return pick(a) === pick(b);
 }
 
 /** 附带内容的指纹：处理过的版本不再重复询问 */
 export function embedStamp(p) {
-    const text = JSON.stringify([p.id, p.name, p.desc, ...PROFILE_KEYS.map(k => p[k])]);
+    // 旧角色卡没有道具字段：不计入指纹，否则更新扩展后会把处理过的版本当成新版本再问一次
+    const text = JSON.stringify([p.id, p.name, p.desc, ...PROFILE_KEYS.filter(k => k !== 'items' || p.items).map(k => p[k])]);
     let a = 0x811c9dc5, b = 5381;
     for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b, 33) ^ c; }
     return `${(a >>> 0).toString(36)}${(b >>> 0).toString(36)}`;

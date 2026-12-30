@@ -595,6 +595,11 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 .tsrpg-card.mini.mission::before { background: var(--tsrpg-accent); }
 .tsrpg-chip.skill.off { opacity: 0.5; }
 .tsrpg-terrain-line { min-height: 18px; margin-top: 4px; font-size: 12px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tsrpg-item-line { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.tsrpg-item-line .tsrpg-terrain-line { flex: 1; min-width: 0; margin-top: 0; }
+.tsrpg-item-line > .tsrpg-btn { flex: none; }
+.tsrpg-camp { margin: 6px 0; }
+.tsrpg-item-icon { flex: none; width: 1.5em; text-align: center; }
 .tsrpg-terrain-line * { display: inline; margin: 0; padding: 0; border: none; background: none; }
 .tsrpg-send-row > input.text_pole { flex: 1 1 140px; width: auto; min-width: 0; margin: 0; }
 

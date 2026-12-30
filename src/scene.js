@@ -100,6 +100,18 @@ function sceneSkill(b, e) {
     return `${who(e.actor)}施展【${e.skill.name}】${e.skill.desc ? `（${e.skill.desc}）` : ''}${parts.length ? `：${parts.join('；')}` : '，没有命中任何目标'}`;
 }
 
+function sceneItem(b, e) {
+    const parts = [];
+    for (const r of e.results) {
+        const bits = [];
+        if (r.damage != null) bits.push(hurt(b, r.target, r));
+        if (r.heal > 0) bits.push(`伤势${r.heal / maxHpOf(b, r.target, r) >= HEAVY ? '大为好转' : '有所缓解'}`);
+        bits.push(...effectWords(r.effects));
+        if (bits.length) parts.push(`${who(r.target)}${bits.join('，')}`);
+    }
+    return `我方使用【${e.item.name}】${e.item.desc ? `（${e.item.desc.replace(/。$/, '')}）` : ''}${parts.length ? `：${parts.join('；')}` : '，没有波及任何目标'}`;
+}
+
 /** 不含坐标与数值的一句话；返回空表示不值得一提 */
 export function sceneText(b, e) {
     const text = sceneBody(b, e);
@@ -112,6 +124,7 @@ function sceneBody(b, e) {
         case 'phase': case 'wait': case 'statusEnd': case 'terrainHeal': case 'mission': return '';
         case 'attack': return sceneAttack(b, e);
         case 'skill': return sceneSkill(b, e);
+        case 'item': return sceneItem(b, e);
         case 'move':
             if (e.ambush) return `${A}在迷雾中撞上埋伏的${who(e.ambush)}，被迫停在${e.terrain}${landing(e)}`;
             if (e.fogIn) return `${A}从迷雾中现身，出现在${e.terrain}${landing(e)}`;
@@ -147,6 +160,8 @@ function hits(e) {
             if (r.counter && r.counter.hit !== false) out.push([e.actor, r.counter]);
         }
         if (e.teleport?.terrainDamage) out.push([e.actor, e.teleport.terrainDamage]);
+    } else if (e.type === 'item') {
+        for (const r of e.results) if (r.damage != null) out.push([r.target, r]);
     } else if (e.type === 'terrainDamage') out.push([e.actor, e]);
     else if (e.type === 'move' && e.terrainDamage) out.push([e.actor, e.terrainDamage]);
     else if (e.type === 'dot' && e.effect === 'poison') out.push([e.actor, { ...e, killed: e.hpAfter <= 0 }]);
@@ -159,7 +174,8 @@ export function eventWeight(b, e) {
     if (e.type === 'reinforce') return e.units.length ? 3 : 1;
     if (e.type === 'move' && e.ambush) return 3;
     let w = e.type === 'attack' ? (e.coveredFor ? 2 : 1)
-        : e.type === 'skill' ? (e.skill.kind === 'support' ? 1 : 2) : 0;
+        : e.type === 'skill' ? (e.skill.kind === 'support' ? 1 : 2)
+        : e.type === 'item' ? (e.results.some(r => r.damage != null) ? 2 : 1) : 0;
     for (const [r, hit] of hits(e)) {
         const ours = r.side !== 'enemy';
         if (hit.killed) w = Math.max(w, (ours && !r.object) || r.keyTarget ? 4 : 3);

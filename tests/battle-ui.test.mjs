@@ -849,3 +849,26 @@ test('立绘：棋子、状态卡和交战确认显示图片；关闭头像后�
     show(false); app.render();
     assert.equal(find(root, n => n.classes.has('tsrpg-face')), undefined);
 });
+
+test('items can be used without selecting a unit, keep the selection and are undoable', async t => {
+    const { app, root, context, click } = setup(t);
+    const b = () => context.chatMetadata[META_KEY];
+    if (!b()?.active) click('开始战斗');
+    const unit = b().units.find(u => u.side === 'player');
+    unit.hp = 5;
+    app.bs.sel = unit.uid; app.bs.mode = 'move';
+    renderBattleTab(app, root);
+    click('道具');
+    const potion = find(root, n => n.tag === 'button' && n.textContent.includes('生命药水'));
+    assert.match(potion.textContent, /3\/3/);
+    potion.listeners.click();
+    const board = find(root, n => n.classes.has('tsrpg-board'));
+    const cell = board.children[unit.y * b().w + unit.x];
+    board.listeners.mousedown({ button: 0, target: { closest: () => cell } });
+    assert.ok(b().units.find(u => u.uid === unit.uid).hp > 5);
+    assert.equal(b().itemsUsed.item_potion, 1);
+    assert.deepEqual([app.bs.sel, app.bs.mode, app.bs.itemId], [unit.uid, 'move', null]);
+    click('撤销');
+    assert.equal(b().units.find(u => u.uid === unit.uid).hp, 5);
+    assert.equal(b().itemsUsed, undefined);
+});

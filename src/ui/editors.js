@@ -15,16 +15,16 @@ const KINDS = [['physical', '物理伤害（ATK vs DEF）'], ['magical', '魔法
 const TARGETS = [['ally', '友方（含自己）'], ['enemy', '敌方'], ['self', '仅自己'], ['tile', '空地（传送自身）']];
 
 export function newEditorUi() {
-    return { unitId: null, skillUnitId: null, skillId: null, typeId: null, terrainId: null, mapId: null, tool: 'paint', brush: 'plain', placeUnit: null, wbBook: null };
+    return { unitId: null, skillUnitId: null, skillId: null, typeId: null, terrainId: null, mapId: null, itemId: null, tool: 'paint', brush: 'plain', placeUnit: null, wbBook: null };
 }
 
 /** 编辑器顶部：提示正在编辑哪张资料卡 */
-function profileNote(app) {
+export function profileNote(app) {
     return h('div.tsrpg-row.tsrpg-muted.tsrpg-profile-note', h('i.fa-solid.fa-address-card'), ` 正在编辑资料卡：${app.data.name}`,
         h('a.tsrpg-link', { onclick: () => app.setTab('profiles') }, '切换'));
 }
 
-function listItem(active, onclick, ...content) {
+export function listItem(active, onclick, ...content) {
     return h(`div.tsrpg-list-item${active ? '.active' : ''}`, { onclick }, ...content);
 }
 
@@ -306,7 +306,7 @@ function effectSelect(value, onchange, defs = EFFECTS) {
     return el;
 }
 
-function effectRow(app, sk, e, defs = EFFECTS) {
+export function effectRow(app, sk, e, defs = EFFECTS) {
     const def = EFFECTS[e.type] || {};
     const save = () => { app.save(); };
     return h('div.tsrpg-effect',

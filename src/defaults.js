@@ -264,6 +264,33 @@ export function defaultRules() {
     };
 }
 
+/** 道具：玩家共用，不属于某个角色，使用时不消耗行动。字段说明见 items.js */
+export function makeItem(over = {}) {
+    return {
+        id: uid('item'), name: '新道具', icon: '🎒', desc: '',
+        when: 'battle', // battle: 战斗中使用 ; camp: 战斗外使用
+        target: 'ally', // ally: 我方角色 ; enemy: 敌人 ; tile: 地块
+        range: 0, // 离目标最近的我方 / 友军单位在几格以内，0＝不限
+        radius: 0, affects: 'enemy', // 选择地块时的作用半径与对象 enemy | ally | all
+        damage: 0, damagePct: 0, // 固定伤害 + 最大HP百分比伤害，无视防御
+        effects: [], // 预设效果，见 ITEM_EFFECTS
+        xp: 0, // 战斗外：增加的经验
+        uses: 1, left: 1, // 使用次数上限 ; 剩余次数（refill 时每场重新计算，不看 left）
+        refill: true, // 每场战斗开始时补满 ; false: 用完为止
+        ...over,
+    };
+}
+
+/** 自带道具（id 固定，便于补回与比较） */
+export function defaultItems() {
+    return [
+        makeItem({ id: 'item_potion', name: '生命药水', icon: '🧪', desc: '喝下后伤口迅速愈合。', uses: 3, left: 3, effects: [{ type: 'heal_pct', value: 50, turns: 0 }] }),
+        makeItem({ id: 'item_manual', name: '战斗手册', icon: '📘', desc: '记载着战斗心得的手册。', when: 'camp', xp: 50, uses: 3, left: 3, refill: false }),
+        makeItem({ id: 'item_bomb', name: '炸弹', icon: '💣', desc: '投掷后爆炸，波及周围的敌人。', target: 'tile', range: 4, radius: 1, affects: 'enemy', damagePct: 30, uses: 2, left: 2 }),
+        makeItem({ id: 'item_banner', name: '战旗', icon: '🚩', desc: '插下战旗，鼓舞周围的同伴。', target: 'tile', range: 4, radius: 2, affects: 'ally', uses: 1, left: 1, effects: [{ type: 'atk_up', value: 30, turns: 2 }] }),
+    ];
+}
+
 /** 资料卡：一套完整的游戏内容（单位、地形、地图、战斗规则），可以绑定到角色卡 */
 export function makeProfile(over = {}) {
     return {
@@ -274,6 +301,7 @@ export function makeProfile(over = {}) {
         unitTypes: [], // 兵种与克制关系，见 makeUnitType
         units: [],
         maps: [],
+        items: defaultItems(),
         rules: defaultRules(),
         updatedAt: Date.now(),
         ...over,
@@ -294,7 +322,7 @@ export function sampleProfile() {
 }
 
 /** 资料卡里的内容字段 */
-export const PROFILE_KEYS = ['terrains', 'unitTypes', 'units', 'maps', 'rules'];
+export const PROFILE_KEYS = ['terrains', 'unitTypes', 'units', 'maps', 'items', 'rules'];
 
 export function defaultSettings() {
     return {
