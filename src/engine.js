@@ -462,6 +462,42 @@ export function traitSummary(t) {
     }).join('、');
 }
 
+// 变量增益：变量主人按当前数值得到的常驻效果（gauge.buffs = [{ type, value, mode, at, flat }]），由 gauges.js 定义。
+// mode：scale 按比例，满时为 value ; step 每 at 点 value ; gte / lte 不低于 / 不高于 at 时为 value。
+export const GAUGE_EFFECTS = Object.fromEntries(Object.entries(TRAIT_EFFECTS).filter(([id]) => id !== 'attract'));
+
+/** 单位的变量此刻提供的效果；同一变量的同类效果合并，数值为 0 的不列出 */
+export function gaugeEffects(u) {
+    const out = [];
+    for (const g of u.gauges || []) {
+        const mine = new Map();
+        for (const e of g.buffs || []) {
+            const d = GAUGE_EFFECTS[e.type];
+            if (!d) continue;
+            const n = e.mode === 'step' ? Math.floor(g.value / Math.max(1, e.at)) : e.mode === 'gte' || e.mode === 'lte' ? Number(gaugeMet({ at: e.mode, value: e.at }, g)) : g.value / g.max;
+            // 格数不能有小数，不满一格不算
+            const value = d.flat ? Math.floor(e.value * n) : Math.round(e.value * n);
+            if (!value) continue;
+            const key = `${e.type}/${!!e.flat}`, same = mine.get(key);
+            if (same) same.value += value;
+            else mine.set(key, { type: e.type, value, ...(e.flat ? { flat: true } : {}), gauge: g.id, gaugeName: g.name });
+        }
+        out.push(...mine.values());
+    }
+    return out;
+}
+
+/** 使用技能后，自己的变量与它提供的效果会怎样变化；增益不变时为 null */
+export function gaugeBuffShift(u, skill) {
+    const cost = gaugeCost(u, skill), sp = skill?.special?.who === 'self' && skill.special.after ? skill.special : null;
+    const gauges = (u.gauges || []).map(g => {
+        const value = g.value - (cost?.gauge === g ? cost.amount : 0) + (sp?.gauge === g.id ? sp.after : 0);
+        return { ...g, value: Math.max(0, Math.min(g.max, value)) };
+    });
+    const before = traitSummary({ effects: gaugeEffects(u) }), after = traitSummary({ effects: gaugeEffects({ gauges }) });
+    return before === after ? null : { before, after };
+}
+
 /** 吸引优先级依据敌人本阶段起点；不会限制玩家的攻击选择。 */
 export function attractionTargets(b, unit) {
     const px = unit.phaseX ?? unit.x, py = unit.phaseY ?? unit.y;
@@ -515,12 +551,12 @@ export function canDefend(u) {
     return !u.object && !hasStatus(u, 'seal_defend');
 }
 
-/** 计入增益 / 减益后的属性 */
+/** 计入增益 / 减益、特质与变量增益后的属性 */
 export function stat(u, key) {
     // 旧战斗中的单位没有视野字段
     const base = key === 'vision' && u.vision == null ? (u.object ? 0 : DEFAULT_VISION) : Number(u[key]) || 0;
     let pct = 0, flat = 0;
-    for (const s of [...(u.statuses || []), ...traitEffects(u)]) {
+    for (const s of [...(u.statuses || []), ...traitEffects(u), ...gaugeEffects(u)]) {
         const def = EFFECTS[s.type];
         if (def?.stat !== key) continue;
         if (def.flat || s.flat) flat += def.sign * (Number(s.value) || 0);
@@ -1752,14 +1788,14 @@ function startTurnEffects(b, side) {
             u.hp += amount;
             events.push(fogTag(b, u, { type: 'terrainHeal', turn: b.turn, actor: ref(u), terrain: t.name, heal: amount, hpBefore: before, hpAfter: u.hp }));
         }
-        for (const e of traitEffects(u)) {
+        for (const e of [...traitEffects(u), ...gaugeEffects(u)]) {
             if (!['regen', 'regen_flat'].includes(e.type) || u.hp >= u.maxHp) continue;
             const value = Math.max(0, Number(e.value) || 0);
             const amount = Math.round(e.type === 'regen' ? u.maxHp * value / 100 : value);
             if (amount <= 0) continue;
             const before = u.hp;
             u.hp = Math.min(u.maxHp, u.hp + amount);
-            events.push(fogTag(b, u, { type: 'dot', turn: b.turn, actor: ref(u), effect: 'regen', label: `特质：${e.traitName}`, hpBefore: before, hpAfter: u.hp }));
+            events.push(fogTag(b, u, { type: 'dot', turn: b.turn, actor: ref(u), effect: 'regen', label: e.gaugeName || `特质：${e.traitName}`, hpBefore: before, hpAfter: u.hp }));
         }
         for (const st of [...(u.statuses || [])]) {
             const v = Math.max(1, Math.round(u.maxHp * (Number(st.value) || 0) / 100));

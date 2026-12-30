@@ -78,6 +78,8 @@
   - start：zero＝从 0 开始，full＝一开始就是满的。gains 可写 attack（攻击敌人）、attacked（被敌人攻击）、kill（消灭敌人）、support（使用辅助技能）、turn（每回合开始），负数为减少。
   - 技能写 `"cost": { "gauge": "奥义条", "amount": 100 }` 就会消耗它，不足时不能使用；该单位必须在这个变量的 units 里。
   - hint 告诉 AI 怎么描写；levels 是各阶段的描写，可写 full（满）、high（有余（30% 以上））、low（偏低（不足 30%））、empty（空），都可以省略。例如 "levels": { "empty": "法力耗尽，面色苍白" }。
+  - buffs 按变量当前的数值给角色常驻增益，数值变化时立即改变。例如怒气越高攻击力越高，也可以用掉怒气放杀招（杀招本身仍按消耗前计算）：`"buffs": [{ "type": "atk_up", "value": 30, "mode": "scale" }]`
+  - buffs 的 mode：scale＝按比例，变量满时达到 value（省略时）；step＝每 at 点得到一份 value；gte / lte＝不低于 / 不高于 at 时得到 value。type 可写 atk_up、matk_up、def_up、mdef_up、agi_up、mov_up、vision_up、atk_down、matk_down、def_down、mdef_down、agi_down、mov_down、vision_down、regen、regen_flat；属性类写 flat: true 为固定值，否则为百分比。
   - specials 特殊行动：变量到达条件时才能使用的技能，能用时 AI 优先使用。例如魔剑士 MP 归零、魔法屏障消失时，敌人可以用高威力攻击：
     `"specials": [{ "who": "enemy", "at": "empty", "skill": { "name": "破魔重击", "kind": "physical", "power": 250, "noCounter": true, "gauges": [{ "gauge": "MP", "value": 30 }], "cooldown": 2, "desc": "趁屏障消失全力劈下" } }]`
   - who：self＝自己、enemy＝敌人、ally＝友军（ally 包括其他我方角色）；at：full＝满了、empty＝归零、gte＝不低于、lte＝不高于（gte / lte 要写 value）；after 只用于 self，是使用后变量的增减，例如怒气杀招写 -100；units 限定哪些敌人或友军能用，省略＝全部；skill 写法同单位的技能，不能写 cost。

@@ -12,7 +12,7 @@ import { playBattleEvents } from './action-process.js';
 import { exchangePreview, koFate, rangeText, FATE_TEXT } from '../exchange.js';
 import { inSquad, syncGrowth, awardGrowth, growthOf, growthReport, reportLine, commitGrowth, levelOf, mapLevel } from '../growth.js';
 import { itemLeft, itemTiles, itemArea, itemAffected, itemDamage, itemSummary, itemIntoFog, useItem, battleItems, rollDrops, settleItems, commitItems } from '../items.js';
-import { syncGauges, applyGauges, gainSummary, gaugeWord, gaugeNotice, shownSkills, specialWhen, itemGaugeLabels, itemGaugeChanges } from '../gauges.js';
+import { gaugeBuffText, buffSummary, syncGauges, applyGauges, gainSummary, gaugeWord, gaugeNotice, shownSkills, specialWhen, itemGaugeLabels, itemGaugeChanges } from '../gauges.js';
 import { campPanel } from './camp.js';
 import { recordCheckpoint, rewindBattle, checkpointTitle, onLine } from '../history.js';
 
@@ -578,6 +578,7 @@ function glanceCard(b, u) {
             h('span', `HP ${u.hp}/${u.maxHp}${E.tempHp(u) && u.hp > 0 ? ` + 临时 ${E.tempHp(u)}` : ''}`)),
         h('div.tsrpg-glance-stats', nums.map(([label, key]) => h('span', h('small', label), ` ${E.stat(u, key)}`))),
         taunt.length ? h('small.tsrpg-warn', `被嘲讽：只能攻击${taunt.map(t => t.name).join('、')}`) : null,
+        gaugeChips(u),
         (u.statuses || []).length ? h('div.tsrpg-statuses', u.statuses.map(st =>
             h(`span.tsrpg-chip${E.EFFECTS[st.type]?.debuff ? '.debuff' : ''}`, `${E.effectLabel(st)} · ${st.turns}回合`))) : null));
 }
@@ -604,6 +605,7 @@ function unitCard(b, u, compact = false, rules = null, mini = false) {
         h('div.tsrpg-hp', h('div', { style: { width: `${pct}%` } }), ...tempSegments(u),
             h('span', `HP ${u.hp}/${u.maxHp}${E.tempHp(u) && u.hp > 0 ? ` + 临时 ${E.tempHp(u)}` : ''}`)),
         (u.gauges || []).map(gaugeBar),
+        gaugeChips(u),
         xpBar(growthOf(b, u)),
         statGrid(u, rules, b),
         (u.traits || []).length ? h('div.tsrpg-statuses', u.traits.map(t =>
@@ -659,16 +661,28 @@ function cutIn(b, ui) {
 
 /** 自定义变量条 */
 function gaugeBar(g) {
-    return h('div.tsrpg-xp.tsrpg-gauge', { title: `${gaugeWord(g)}\n${g.desc ? `${g.desc}\n` : ''}${gainSummary(g)}` },
+    return h('div.tsrpg-xp.tsrpg-gauge', { title: `${gaugeWord(g)}\n${g.desc ? `${g.desc}\n` : ''}${gainSummary(g)}${g.buffs ? `\n增益：${buffSummary(g)}` : ''}` },
         h('div', { style: { width: `${Math.round(g.value / g.max * 100)}%`, background: g.color } }),
         h('span', `${g.icon ? `${g.icon} ` : ''}${g.name} ${g.value}/${g.max}`));
+}
+
+/** 变量此刻提供的增益 */
+function gaugeChips(u) {
+    const chips = (u.gauges || []).map(g => [g, gaugeBuffText(g)]).filter(([, text]) => text);
+    return chips.length ? h('div.tsrpg-statuses', chips.map(([g, text]) => h('span.tsrpg-chip', { title: `增益：${buffSummary(g)}` }, `${g.name}：${text}`))) : null;
+}
+
+/** 使用后变量增益的变化：「使用后增益 ATK+30% → 无」 */
+function buffShiftText(u, sk) {
+    const s = sk && E.gaugeBuffShift(u, sk);
+    return s ? `使用后变量增益 ${s.before || '无'} → ${s.after || '无'}` : '';
 }
 
 /** 技能说明，附上变量消耗 */
 function skillInfo(u, sk) {
     const cost = E.gaugeCost(u, sk);
     const sp = sk.special;
-    return `${sp ? `特殊行动（${sp.who === 'enemy' ? '敌对角色的' : sp.who === 'ally' ? '同伴的' : ''}${specialWhen(sp.name, sp)}时可用${sp.after ? `，使用后${sp.name} ${sp.after > 0 ? '+' : ''}${sp.after}` : ''}）` : ''}${skillSummary(sk)}${cost ? ` 消耗${cost.gauge.name} ${cost.amount}` : ''}`;
+    return `${sp ? `特殊行动（${sp.who === 'enemy' ? '敌对角色的' : sp.who === 'ally' ? '同伴的' : ''}${specialWhen(sp.name, sp)}时可用${sp.after ? `，使用后${sp.name} ${sp.after > 0 ? '+' : ''}${sp.after}` : ''}）` : ''}${skillSummary(sk)}${cost ? ` 消耗${cost.gauge.name} ${cost.amount}` : ''}${buffShiftText(u, sk) ? `（${buffShiftText(u, sk)}）` : ''}`;
 }
 
 /** 经验条 */
@@ -1392,6 +1406,7 @@ function engagementPanel(app, b) {
         cover ? h('div.tsrpg-warn', `【援护】${foe.name}将替${targets[0].name}承受这次攻击（不反击）`) : null,
         targets.length > 1 ? targetRows(b, actor, skill, targets, rules, hp) : null,
         p?.notes,
+        actor && buffShiftText(actor, skill) ? h('div.tsrpg-edge', buffShiftText(actor, skill)) : null,
         p?.firstStrike && p.counterFate ? h('div.tsrpg-warn', '我方存在先被击败、无法出手的风险。') : null,
         !targets.length ? h('div.tsrpg-warn', fogView(b, app.bs) ? '范围内没有看得见的目标（迷雾中可能有敌人）；执行仍会消耗技能。' : '范围内没有目标；执行仍会消耗技能。') : null,
         h('div.tsrpg-row.tsrpg-engagement-buttons',

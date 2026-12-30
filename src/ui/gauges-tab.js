@@ -1,6 +1,7 @@
 // 变量页：自定义奥义条、MP 等，并选择用于哪些角色
 import { h, clear, button, select, field, numInput, textInput, textArea, checkbox, groupSections } from './dom.js';
-import { GAUGE_START, GAUGE_TRIGGERS, GAUGE_LEVELS, gaugeWord, GAUGE_PRESETS, makeGauge, normalizeGauge, canUseGauge, gainSummary, removeGauge, SPECIAL_WHO, SPECIAL_AT, SPECIAL_PRESETS, makeSpecial, specialWhen } from '../gauges.js';
+import { GAUGE_START, GAUGE_TRIGGERS, GAUGE_LEVELS, gaugeWord, GAUGE_PRESETS, makeGauge, normalizeGauge, canUseGauge, gainSummary, removeGauge, SPECIAL_WHO, SPECIAL_AT, SPECIAL_PRESETS, makeSpecial, specialWhen, BUFF_MODES, buffSummary } from '../gauges.js';
+import { GAUGE_EFFECTS } from '../engine.js';
 import { canJoinSquad } from '../growth.js';
 import { makeItem } from '../defaults.js';
 import { listItem, profileNote, skillForm } from './editors.js';
@@ -33,7 +34,7 @@ function gaugeForm(app, g) {
                 removeGauge(app.data, g);
                 app.save(); app.render();
             }, { icon: 'fa-trash', cls: 'danger' })),
-        h('div.tsrpg-muted', `上限 ${g.max}，${GAUGE_START[g.start]}；${gainSummary(g)}`),
+        h('div.tsrpg-muted', `上限 ${g.max}，${GAUGE_START[g.start]}；${gainSummary(g)}${g.buffs ? `；增益：${buffSummary(g)}` : ''}`),
         h('div.tsrpg-section-title', '基本'),
         h('div.tsrpg-grid3',
             field('名称', textInput(g.name, set('name'))),
@@ -50,6 +51,8 @@ function gaugeForm(app, g) {
         h('div.tsrpg-section-title', '什么时候变化'),
         h('div.tsrpg-grid3', Object.entries(GAUGE_TRIGGERS).map(([k, t]) => field(t.name, numInput(g.gains[k], v => set('gains')({ ...g.gains, [k]: v })), t.help))),
         h('small.tsrpg-muted', '正数增加，负数减少，0 为不变。'),
+        h('div.tsrpg-section-title', '按数值提供增益'),
+        buffEditor(app, g),
         h('div.tsrpg-section-title', '特殊行动'),
         specialEditor(app, g),
         h('div.tsrpg-section-title', '告诉 AI 怎么描写'),
@@ -65,6 +68,24 @@ function gaugeForm(app, g) {
             }, { icon: 'fa-plus' })),
         h('div.tsrpg-section-title', '技能消耗'),
         h('div.tsrpg-muted', costly.length ? costly.join('、') : '还没有技能消耗它。在「单位」页编辑角色的技能时，可以选择「消耗变量」。')));
+}
+
+/** 增益：按变量当前的数值给主人的常驻效果 */
+function buffEditor(app, g) {
+    const list = g.buffs || [], save = () => { normalizeGauge(g); app.save(); app.render(); };
+    return h('div',
+        h('small.tsrpg-muted', '保持数值就一直有效，用掉后立即减弱。例如怒气越高攻击力越高，需要时再消耗怒气放杀招；杀招本身仍按消耗前的数值计算。选「下降」类效果可以做成代价。'),
+        list.map(e => {
+            const d = GAUGE_EFFECTS[e.type], set = k => v => { e[k] = v; save(); };
+            return h('div.tsrpg-effect.tsrpg-buff',
+                select(Object.entries(BUFF_MODES), e.mode, v => { e.mode = v; delete e.at; save(); }),
+                e.mode === 'scale' ? null : h('label.tsrpg-inline', numInput(e.at, set('at'), { min: e.mode === 'step' ? 1 : 0, max: g.max }), h('small', e.mode === 'step' ? '点' : '时')),
+                select(Object.entries(GAUGE_EFFECTS).map(([id, def]) => [id, def.name]), e.type, v => { e.type = v; e.value = GAUGE_EFFECTS[v].value; delete e.flat; save(); }),
+                h('label.tsrpg-inline', numInput(e.value, set('value'), { min: 0 }), h('small', e.flat ? '固定值' : d.unit || '')),
+                d.stat && !d.flat ? checkbox('固定数值', !!e.flat, set('flat')) : null,
+                button('', () => { g.buffs = list.filter(x => x !== e); save(); }, { icon: 'fa-xmark', cls: 'danger', title: '移除增益' }));
+        }),
+        h('div.tsrpg-row', button('添加增益', () => { g.buffs = [...list, { type: 'atk_up', value: 30, mode: 'scale' }]; save(); }, { icon: 'fa-plus' })));
 }
 
 /** 特殊行动：变量到达某个值时，自己 / 敌人 / 友军可以使用的技能 */

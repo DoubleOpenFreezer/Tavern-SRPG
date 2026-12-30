@@ -56,7 +56,7 @@ export function applyManualChange(b, change, data) {
             } else if (key === 'typeId') {
                 if (value && !b.unitTypes?.[value]) throw new Error('无效兵种');
             } else throw new Error('不支持修改此属性');
-            const before = key === 'tough' ? toughLeft(u) : key === 'toughMax' ? toughMax(u) : key === 'vision' ? stat({ ...u, statuses: [], traits: [] }, 'vision')
+            const before = key === 'tough' ? toughLeft(u) : key === 'toughMax' ? toughMax(u) : key === 'vision' ? stat({ ...u, statuses: [], traits: [], gauges: [] }, 'vision')
                 : key === 'typeId' ? b.unitTypes?.[u.typeId]?.name || '无兵种' : u[key];
             if (key === 'toughMax') u.tough = Math.min(toughLeft(u), value);
             u[key] = value;

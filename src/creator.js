@@ -3,10 +3,10 @@
 import { STAT_SCALE, upgradeDesignStats } from './scale.js';
 import { makeProfile, defaultRules, defaultItems, makeItem, DEFAULT_TERRAINS } from './defaults.js';
 import { skillFrom, SCHEMA, designRules, existingContent, normalizeDesign, growthFrom, applyDesign, designItems, arr, str } from './designer.js';
-import { enterCost } from './engine.js';
+import { GAUGE_EFFECTS, enterCost } from './engine.js';
 import { growthConfig, XP_TRIGGERS, GROWTH_FOCUS, GROWTH_STATS, canSetLevel } from './growth.js';
 import { ITEM_EFFECTS, ITEM_WHEN, ITEM_TARGETS, ITEM_AFFECTS, DROP_FROM, normalizeItem } from './items.js';
-import { GAUGE_START, GAUGE_TRIGGERS, GAUGE_LEVELS, normalizeGauge, canUseGauge, SPECIAL_WHO, SPECIAL_AT } from './gauges.js';
+import { BUFF_MODES, GAUGE_START, GAUGE_TRIGGERS, GAUGE_LEVELS, normalizeGauge, canUseGauge, SPECIAL_WHO, SPECIAL_AT } from './gauges.js';
 import { TILES, terrainFromTile } from './tiles.js';
 import { isImageUrl, isLocalImage, faceOf, cleanFrame, DEFAULT_FACE } from './portraits.js';
 
@@ -44,7 +44,7 @@ export const CREATOR_SCHEMA = (() => {
     const special = { who: Object.keys(SPECIAL_WHO).join('|'), at: Object.keys(SPECIAL_AT).join('|'), value: 50, after: 0, units: ['单位名'], skill: structuredClone(s.units[0].skills[0]) };
     s.units[0].skills[0].gauges = special.skill.gauges = [{ gauge: '变量名', value: 30 }];
     s.units[0].skills[0].cost = { gauge: '变量名', amount: 100 };
-    return { format: DESIGN_FORMAT, name: '资料卡名', desc: '一句话简介', rules: RULE_SCHEMA, ...s, items: [ITEM_SCHEMA], gauges: [{ ...GAUGE_SCHEMA, specials: [special] }] };
+    return { format: DESIGN_FORMAT, name: '资料卡名', desc: '一句话简介', rules: RULE_SCHEMA, ...s, items: [ITEM_SCHEMA], gauges: [{ ...GAUGE_SCHEMA, buffs: [{ type: '效果id', value: 30, mode: Object.keys(BUFF_MODES).join('|'), at: 50, flat: false }], specials: [special] }] };
 })();
 
 export const isDesign = data => !!data && typeof data === 'object' && data.format === DESIGN_FORMAT;
@@ -197,6 +197,18 @@ function specialsFrom(r, at, unit, errors, known) {
     }).filter(Boolean);
 }
 
+/** 变量按数值提供的增益 */
+function buffsFrom(r, at, errors) {
+    const max = Number(r.max ?? 100);
+    return arr(r.buffs).filter((e, i) => {
+        const where = `${at}.buffs[${i}]`;
+        if (!Object.hasOwn(GAUGE_EFFECTS, str(e?.type))) { errors.push(`${where}.type「${str(e?.type)}」无效，可用：${Object.keys(GAUGE_EFFECTS).join('、')}`); return false; }
+        if (!(e.value > 0)) errors.push(`${where}.value 应为正数（降低属性请用 _down 类效果）`);
+        if (['step', 'gte', 'lte'].includes(e.mode) && !(e.at >= (e.mode === 'step' ? 1 : 0) && e.at <= max)) errors.push(`${where}.at 应在 ${e.mode === 'step' ? 1 : 0}–${max} 之间`);
+        return true;
+    });
+}
+
 /** 自定义变量，以及技能对它们的消耗与影响（直接写到 profile 的技能上） */
 function buildGauges(raw, errors, profile) {
     const unit = n => profile.units.find(u => u.name === str(n));
@@ -210,7 +222,7 @@ function buildGauges(raw, errors, profile) {
             else return u.id;
             return null;
         }).filter(Boolean);
-        const g = normalizeGauge({ ...structuredClone(r), id: hashId('gauge', str(r.name)), units, specials: specialsFrom(r, at, unit, errors, known) });
+        const g = normalizeGauge({ ...structuredClone(r), id: hashId('gauge', str(r.name)), units, buffs: buffsFrom(r, at, errors), specials: specialsFrom(r, at, unit, errors, known) });
         lintChanged(r, g, at, errors);
         lintChanged(r.gains, g.gains, `${at}.gains`, errors);
         return g;
@@ -434,6 +446,7 @@ export function designFromProfile(p) {
     if (p.gauges?.length) out.gauges = p.gauges.map(g => ({
         ...pickKeys(g, GAUGE_SCHEMA), ...(g.levels ? { levels: g.levels } : {}), gains: Object.fromEntries(Object.entries(g.gains).filter(([, v]) => v)),
         units: g.units.map(id => p.units.find(u => u.id === id)).filter(u => u && canUseGauge(u)).map(u => u.name),
+        ...(g.buffs?.length ? { buffs: structuredClone(g.buffs) } : {}),
         ...(g.specials?.length ? { specials: g.specials.map(s => ({ who: s.who, at: s.at, ...(['gte', 'lte'].includes(s.at) ? { value: s.value } : {}), ...(s.after ? { after: s.after } : {}),
             ...(s.units.some(id => name(p.units, id)) ? { units: s.units.map(id => name(p.units, id)).filter(Boolean) } : {}), skill: { ...pickKeys(s.skill, S.units[0].skills[0]), effects: effectsOut(s.skill.effects), ...changesOut(s.skill) } })) } : {}),
     }));
@@ -479,6 +492,8 @@ export function formatGuide() {
         `  - start：${Object.entries(GAUGE_START).map(([k, v]) => `${k}＝${v}`).join('，')}。gains 可写 ${Object.entries(GAUGE_TRIGGERS).map(([k, t]) => `${k}（${t.name}）`).join('、')}，负数为减少。`,
         '  - 技能写 `"cost": { "gauge": "奥义条", "amount": 100 }` 就会消耗它，不足时不能使用；该单位必须在这个变量的 units 里。',
         `  - hint 告诉 AI 怎么描写；levels 是各阶段的描写，可写 ${Object.entries(GAUGE_LEVELS).map(([k, l]) => `${k}（${l.name}）`).join('、')}，都可以省略。例如 "levels": { "empty": "法力耗尽，面色苍白" }。`,
+        '  - buffs 按变量当前的数值给角色常驻增益，数值变化时立即改变。例如怒气越高攻击力越高，也可以用掉怒气放杀招（杀招本身仍按消耗前计算）：`"buffs": [{ "type": "atk_up", "value": 30, "mode": "scale" }]`',
+        `  - buffs 的 mode：scale＝按比例，变量满时达到 value（省略时）；step＝每 at 点得到一份 value；gte / lte＝不低于 / 不高于 at 时得到 value。type 可写 ${Object.keys(GAUGE_EFFECTS).join('、')}；属性类写 flat: true 为固定值，否则为百分比。`,
         '  - specials 特殊行动：变量到达条件时才能使用的技能，能用时 AI 优先使用。例如魔剑士 MP 归零、魔法屏障消失时，敌人可以用高威力攻击：',
         '    `"specials": [{ "who": "enemy", "at": "empty", "skill": { "name": "破魔重击", "kind": "physical", "power": 250, "noCounter": true, "gauges": [{ "gauge": "MP", "value": 30 }], "cooldown": 2, "desc": "趁屏障消失全力劈下" } }]`',
         `  - who：${Object.entries(SPECIAL_WHO).map(([k, v]) => `${k}＝${v}`).join('、')}（ally 包括其他我方角色）；at：${Object.entries(SPECIAL_AT).map(([k, v]) => `${k}＝${v}`).join('、')}（gte / lte 要写 value）；after 只用于 self，是使用后变量的增减，例如怒气杀招写 -100；units 限定哪些敌人或友军能用，省略＝全部；skill 写法同单位的技能，不能写 cost。`,

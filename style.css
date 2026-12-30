@@ -874,6 +874,10 @@ button.tsrpg-chip:focus-visible { outline: 2px solid var(--tsrpg-accent); outlin
 .tsrpg-skill-picker > .tsrpg-field { flex: 1; min-width: 0; }
 .tsrpg-effect { display: grid; grid-template-columns: minmax(130px, 1.3fr) minmax(90px, 1fr) minmax(80px, 0.8fr) 2fr auto; gap: 6px; align-items: center; margin: 4px 0; padding: 4px 6px; border-radius: var(--tsrpg-radius-sm); background: color-mix(in srgb, var(--tsrpg-fg) 3%, transparent); }
 .tsrpg-effect .text_pole { margin: 0; }
+.tsrpg-effect.tsrpg-buff { display: flex; flex-wrap: wrap; }
+.tsrpg-buff > select { flex: 0 1 170px; width: auto; min-width: 0; }
+.tsrpg-buff .tsrpg-inline input { width: 72px; }
+.tsrpg-buff > :last-child { margin-left: auto; }
 .tsrpg-inline { display: flex; align-items: center; gap: 4px; }
 .tsrpg-inline .text_pole { width: 70px; flex: none; }
 .tsrpg-inline small { white-space: nowrap; color: var(--tsrpg-muted); }

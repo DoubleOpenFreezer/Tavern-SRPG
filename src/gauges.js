@@ -1,7 +1,7 @@
 // 自定义变量：奥义条、MP 等，由玩家定义并指定给小队里的角色；AI 控制的单位没有。
 // 定义存在资料卡（profile.gauges），数值存在战场单位上（u.gauges），撤销 / 回溯会一并恢复；每场战斗重新开始。
 // 技能的消耗写在 skill.cost = { gauge, amount }，扣除与可用判定见 engine.js 的 gaugeCost。
-import { alive, getUnit, isFoe, gaugeCost, gaugeChanges, gaugeMet, normalizeSkill, specialOwners } from './engine.js';
+import { alive, getUnit, isFoe, gaugeCost, gaugeChanges, gaugeMet, gaugeEffects, GAUGE_EFFECTS, traitSummary, normalizeSkill, specialOwners } from './engine.js';
 import { inSquad } from './growth.js';
 import { uid, makeSkill } from './defaults.js';
 
@@ -29,6 +29,32 @@ export function gaugeWord(g) {
     // 从 0 积攒的变量，低的时候是「才积攒了一点」而不是「所剩不多」
     return g.levels?.[k] || (g.start === 'zero' && k !== 'full' ? { high: '积攒了不少', low: '才积攒了一点', empty: '还没有积攒' }[k] : GAUGE_LEVELS[k].word);
 }
+
+// ---------------------------------------------------------------- 增益
+// g.buffs = [{ type, value, mode, at, flat }]：按变量当前的数值给主人提供常驻效果，数值变化时立即改变；计算见 engine.js 的 gaugeEffects。
+
+export const BUFF_MODES = { scale: '按比例，满时达到', step: '每多少点', gte: '不低于', lte: '不高于' };
+
+function normalizeBuff(e, { max }) {
+    const d = GAUGE_EFFECTS[e.type], mode = Object.hasOwn(BUFF_MODES, e.mode) ? e.mode : 'scale';
+    return {
+        type: e.type, value: int(e.value, d.value, 0, 99999), mode,
+        ...(mode === 'scale' ? {} : { at: int(e.at, mode === 'step' ? Math.ceil(max / 10) : Math.round(max / 2), mode === 'step' ? 1 : 0, max) }),
+        ...(d.stat && !d.flat && e.flat ? { flat: true } : {}),
+    };
+}
+
+/** 「满时 ATK+30%（按比例）、不低于 50 时 MOV+1格」 */
+export const buffSummary = g => (g.buffs || []).map(e => {
+    const what = traitSummary({ effects: [e] });
+    return e.mode === 'scale' ? `满时 ${what}（按比例）` : e.mode === 'step' ? `每 ${e.at} 点 ${what}` : `${BUFF_MODES[e.mode]} ${e.at} 时 ${what}`;
+}).join('、');
+
+/** 变量此刻提供的效果，例如「ATK+15%」；没有时为空 */
+export const gaugeBuffText = g => traitSummary({ effects: gaugeEffects({ gauges: [g] }) });
+
+/** 写进描写的说法，不含数值 */
+const buffWords = g => [...new Set(gaugeEffects({ gauges: [g] }).map(e => e.type.startsWith('regen') ? '生命逐渐恢复' : GAUGE_EFFECTS[e.type].name))].join('、');
 
 // ---------------------------------------------------------------- 特殊行动
 // g.specials = [{ id, who, at, value, after, units, skill }]：变量到达条件时，自己 / 敌人 / 友军可以使用 skill。
@@ -99,6 +125,9 @@ function syncSpecials(b, u, gauges, names) {
 export const GAUGE_PRESETS = {
     burst: { name: '奥义条', icon: '🔥', color: '#e8833a', max: 100, start: 'zero', gains: { attack: 20, attacked: 10, kill: 20 }, desc: '战斗中积攒的气势，蓄满后可以施展奥义。',
         hint: '用神态与气势的变化表现，没有蓄满时不要写出施展奥义。', levels: { full: '气势达到顶点', high: '气势正在高涨', low: '刚开始积攒气势', empty: '气势还没有积攒起来' } },
+    rage: { name: '怒气', icon: '💢', color: '#d6453f', max: 100, start: 'zero', gains: { attack: 15, attacked: 20, kill: 10 }, desc: '战斗中累积的怒火：留着能提高攻击力，也可以一口气用掉，施展杀招。',
+        hint: '怒气越高，攻势越猛烈；施展杀招后怒火平息。', levels: { full: '怒火达到顶点', high: '怒火中烧', low: '开始动怒', empty: '心情平静' },
+        buffs: [{ type: 'atk_up', value: 30, mode: 'scale' }], specials: [SPECIAL_PRESETS.self.make({ max: 100 })] },
     mp: { name: 'MP', icon: '💧', color: '#3f7fd6', max: 100, start: 'full', gains: { turn: 10 }, desc: '施展法术消耗的魔力。',
         hint: '施法时写出魔力的流动与消耗；法力不足后不要再额外写出施法。', levels: { full: '法力充盈', high: '法力尚可', low: '法力所剩不多，施法开始吃力', empty: '法力耗尽，面色苍白' } },
 };
@@ -123,6 +152,8 @@ export function normalizeGauge(g) {
     if (!g.hint) delete g.hint;
     g.levels = Object.fromEntries(Object.keys(GAUGE_LEVELS).map(k => [k, String(g.levels?.[k] || '').trim()]).filter(([, v]) => v));
     if (!Object.keys(g.levels).length) delete g.levels;
+    g.buffs = (Array.isArray(g.buffs) ? g.buffs : []).filter(e => e && Object.hasOwn(GAUGE_EFFECTS, e.type)).map(e => normalizeBuff(e, g));
+    if (!g.buffs.length) delete g.buffs;
     g.specials = (Array.isArray(g.specials) ? g.specials : []).filter(s => s && typeof s === 'object').map(s => normalizeSpecial(s, g));
     if (!g.specials.length) delete g.specials;
     g.units = Array.isArray(g.units) ? [...new Set(g.units.filter(x => typeof x === 'string'))] : [];
@@ -151,7 +182,7 @@ export function syncGauges(b, profile) {
         if (!list.length && !u.gauges) continue;
         const next = list.map(g => {
             const old = u.gauges?.find(x => x.id === g.id);
-            return { id: g.id, name: g.name, icon: g.icon, color: g.color, desc: g.desc, ...(g.hint ? { hint: g.hint } : {}), ...(g.levels ? { levels: { ...g.levels } } : {}), start: g.start, max: g.max, gains: { ...g.gains }, value: Math.min(g.max, old?.value ?? (g.start === 'full' ? g.max : 0)) };
+            return { id: g.id, name: g.name, icon: g.icon, color: g.color, desc: g.desc, ...(g.hint ? { hint: g.hint } : {}), ...(g.levels ? { levels: { ...g.levels } } : {}), start: g.start, max: g.max, gains: { ...g.gains }, ...(g.buffs ? { buffs: structuredClone(g.buffs) } : {}), value: Math.min(g.max, old?.value ?? (g.start === 'full' ? g.max : 0)) };
         });
         if (JSON.stringify(u.gauges) === JSON.stringify(next)) continue;
         if (next.length) u.gauges = next; else delete u.gauges;
@@ -231,7 +262,8 @@ export function gaugeNotes(b) {
     const lines = [], hints = new Map();
     for (const u of b.units ? alive(b) : []) for (const g of u.gauges || []) {
         const short = u.skills.filter(s => { const c = gaugeCost(u, s); return c?.gauge === g && g.value < c.amount; }).map(s => `【${s.name}】`).join('');
-        lines.push(`${u.name}的${g.name}：${gaugeWord(g)}${short ? `；目前不足以施展${short}` : ''}`);
+        const buffs = buffWords(g);
+        lines.push(`${u.name}的${g.name}：${gaugeWord(g)}${buffs ? `，因此${buffs}` : ''}${short ? `；目前不足以施展${short}` : ''}`);
         // 只提醒敌我都已经具备条件，是否出手以战斗结算为准
         const foe = b.units.flatMap(v => v.hp > 0 ? v.skills.filter(s => s.special?.who === 'enemy' && s.special.gauge === g.id && isFoe(u, v) && gaugeMet(s.special, g)).map(s => s.name) : []);
         const mine = u.skills.filter(s => s.special?.who === 'self' && s.special.gauge === g.id && gaugeMet(s.special, g)).map(s => s.name);
