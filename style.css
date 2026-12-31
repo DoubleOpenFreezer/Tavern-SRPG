@@ -682,33 +682,36 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 .tsrpg-size-slider > input { flex: 1; min-width: 0; }
 .tsrpg-size-slider > b { min-width: 44px; text-align: right; font-variant-numeric: tabular-nums; }
 /* 完整窗口的角色面板：字号由脚本按棋盘大小设置，其余尺寸都用 em */
-.tsrpg-float-card:not(.small) { width: 25em; font-size: 14px; border-radius: 0.7em; }
-.tsrpg-card.glance.info { position: relative; padding: 0.75em 0.9em 0.85em 1.1em; font-size: 1em; border-color: color-mix(in srgb, var(--side) 60%, transparent); background: linear-gradient(135deg, color-mix(in srgb, var(--side) 34%, transparent), transparent 46%), var(--tsrpg-bg); --side: #2f6fd6; }
+.tsrpg-float-card:not(.small) { width: 36em; font-size: 14px; border-radius: 0.7em; container-type: inline-size; transition: opacity 0.15s; }
+.tsrpg-float-card.faded { opacity: 0.45; }
+.tsrpg-card.glance.info { position: relative; padding: 0.55em 0.75em 0.6em 1em; font-size: 1em; border-color: color-mix(in srgb, var(--side) 60%, transparent); background: linear-gradient(135deg, color-mix(in srgb, var(--side) 34%, transparent), transparent 46%), var(--tsrpg-bg); --side: #2f6fd6; }
 .tsrpg-card.info.side-enemy { --side: #c62828; }
 .tsrpg-card.info.side-ally { --side: #2e9d4a; }
 .tsrpg-card.info::before { width: 0.3em; }
-.tsrpg-card.glance.info .tsrpg-card-body { gap: 0.5em; }
+.tsrpg-card.glance.info .tsrpg-card-body { gap: 0.45em; }
 .tsrpg-info-head { display: flex; align-items: center; gap: 0.7em; }
-.tsrpg-info-head > div:last-child { flex: 1; min-width: 0; }
-.tsrpg-info-head > .tsrpg-token { position: relative; inset: auto; flex: none; width: 3.2em; height: 3.2em; --cell: 3.6em; }
+.tsrpg-info-head > .tsrpg-token { position: relative; inset: auto; flex: none; width: 2.4em; height: 2.4em; --cell: 2.7em; }
 .tsrpg-info-head > .tsrpg-token > :not(.tsrpg-token-icon):not(.tsrpg-face) { display: none; }
-.tsrpg-card.glance.info .tsrpg-card-title { justify-content: space-between; align-items: baseline; gap: 0.6em; }
-.tsrpg-card.glance.info .tsrpg-card-title > b { font-size: 1.5em; letter-spacing: 0.03em; }
+.tsrpg-info-name { flex: 0 1 auto; min-width: 2em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.45em; line-height: 1.3; letter-spacing: 0.03em; }
+/* 左边 HP 和变量，右边属性；面板太窄时上下排 */
+.tsrpg-info-cols { display: grid; grid-template-columns: 5fr 6fr; align-items: center; gap: 0.6em; }
+.tsrpg-info-bars { display: flex; flex-direction: column; gap: 0.3em; min-width: 0; }
+.tsrpg-info-cols > .tsrpg-stats { grid-template-columns: repeat(5, 1fr); }
+@container (max-width: 27em) { .tsrpg-info-cols { grid-template-columns: 1fr; } }
 .tsrpg-info-lv { flex: none; font-size: 1.4em; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--tsrpg-accent); }
 .tsrpg-card.info .tsrpg-info-lv > small { font-size: 0.62em; margin-right: 0.15em; }
-.tsrpg-info-tags { display: flex; flex-wrap: wrap; gap: 0.35em; margin-top: 0.25em; font-size: 0.86em; }
+.tsrpg-info-tags { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25em 0.35em; font-size: 0.86em; }
 .tsrpg-info-tags > span { padding: 0 0.6em; line-height: 1.65; border-radius: 0.35em; background: color-mix(in srgb, var(--tsrpg-fg) 11%, transparent); }
 .tsrpg-info-tags > .tsrpg-info-side { color: #fff; background: var(--side); }
 .tsrpg-info-tags > .key { color: var(--tsrpg-accent); }
-.tsrpg-card.glance.info .tsrpg-info-role { font-size: 0.9em; color: var(--tsrpg-muted); }
+.tsrpg-card.glance.info .tsrpg-info-role { margin-left: 0.3em; font-size: 1em; color: var(--tsrpg-muted); }
 .tsrpg-card.glance.info .tsrpg-hp { height: 1.6em; border-radius: 0.4em; }
 .tsrpg-card.glance.info .tsrpg-hp > span { font-size: 1.05em; line-height: 1.524em; font-variant-numeric: tabular-nums; }
 .tsrpg-card.glance.info .tsrpg-hp small { font-size: 0.8em; opacity: 0.85; }
 .tsrpg-card.info .tsrpg-xp { flex: none; height: 1.25em; }
 .tsrpg-card.info .tsrpg-xp > span { font-size: 0.85em; line-height: 1.47em; }
-.tsrpg-card.info .tsrpg-info-extra:empty { display: none; }
 .tsrpg-card.info .tsrpg-stats { gap: 0.3em; }
-.tsrpg-card.info .tsrpg-stats > div { padding: 0.2em 0 0.25em; border-radius: 0.4em; background: color-mix(in srgb, var(--tsrpg-fg) 7%, transparent); }
+.tsrpg-card.info .tsrpg-stats > div { padding: 0.1em 0 0.15em; border-radius: 0.4em; background: color-mix(in srgb, var(--tsrpg-fg) 7%, transparent); }
 .tsrpg-card.glance.info .tsrpg-stats small { font-size: 0.78em; }
 .tsrpg-card.info .tsrpg-stats b { font-size: 1.15em; line-height: 1.25; }
 .tsrpg-card.glance.info .tsrpg-chip { font-size: 0.86em; padding: 0 0.6em; }
@@ -717,7 +720,7 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 .tsrpg-float-card.brief .tsrpg-info-extra, .tsrpg-float-card.brief .tsrpg-info-role { display: none; }
 .tsrpg-stand { position: absolute; left: 12px; bottom: 100%; width: 200px; height: 290px; filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.55)); }
 .tsrpg-stand > .tsrpg-portrait, .tsrpg-pinned-art > .tsrpg-portrait { width: 100%; height: 100%; }
-.tsrpg-float-card.no-art > .tsrpg-stand, .tsrpg-float-card.slim > .tsrpg-stand, .tsrpg-float-card.small > .tsrpg-stand { display: none; }
+.tsrpg-stand[hidden] { display: none; }
 /* 「状态」：固定在右下角的角色详情 */
 .tsrpg-map { --tsrpg-pin: min(calc(var(--tsrpg-pin-font, 14px) * 27), 50% - 12px); }
 .tsrpg-pinned { position: absolute; z-index: 6; right: 8px; bottom: 8px; top: 8px; width: var(--tsrpg-pin); display: flex; flex-direction: column; justify-content: flex-end; pointer-events: none; }
@@ -738,7 +741,8 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 .tsrpg-pinned-box .tsrpg-card-title { padding-right: 24px; }
 .tsrpg-pinned-box > .tsrpg-unit-notes { margin: 0; padding: 4px 14px 6px; }
 .tsrpg-pinned-box > .tsrpg-card-more { z-index: 1; }
-.tsrpg-map:has(> .tsrpg-pinned) > .tsrpg-map-bar.bottom { right: calc(var(--tsrpg-pin) + 16px); }
+.tsrpg-map.docked > .tsrpg-map-bar.bottom { right: calc(var(--tsrpg-dock, 0px) + 8px); }
+.tsrpg-map:has(> .tsrpg-pinned):not(.docked) > .tsrpg-map-bar.bottom { right: calc(var(--tsrpg-pin) + 16px); }
 .tsrpg-map:has(> .tsrpg-map-float.right > *) > .tsrpg-pinned { top: calc(45% + 4px); }
 .tsrpg-map:has(> .tsrpg-map-float.right > *) > .tsrpg-pinned > .tsrpg-pinned-art { display: none; }
 .tsrpg-map:has(> .tsrpg-map-float.right > *) > .tsrpg-pinned > .tsrpg-pinned-box { max-height: 100%; }
@@ -762,8 +766,7 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 .tsrpg-float-card.small .tsrpg-glance-stats > :nth-child(n+3) { display: none; }
 .tsrpg-float-card.small .tsrpg-glance-stats { justify-content: flex-start; gap: 12px; }
 .tsrpg-float-card.slim { width: 150px; }
-.tsrpg-float-card.slim:not(.small) { width: 16em; }
-.tsrpg-float-card.slim .tsrpg-card-body > :not(.tsrpg-card-title, .tsrpg-info-head, .tsrpg-hp), .tsrpg-float-card.slim .tsrpg-info-tags, .tsrpg-float-card.slim .tsrpg-token { display: none; }
+.tsrpg-float-card.slim .tsrpg-card-body > :not(.tsrpg-card-title, .tsrpg-hp) { display: none; }
 /* 地形小框：和详情卡分在两个角落 */
 .tsrpg-terrain-box { position: absolute; z-index: 3; top: 8px; left: 8px; max-width: 210px; box-sizing: border-box; padding: 5px 10px; border-radius: var(--tsrpg-radius-sm); background: var(--tsrpg-bg); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); font-size: 12px; line-height: 1.4; pointer-events: none; }
 .tsrpg-terrain-box:has(> .tsrpg-hoverinfo:empty) { display: none; }
