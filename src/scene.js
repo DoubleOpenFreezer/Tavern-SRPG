@@ -195,9 +195,13 @@ function hits(e) {
     return out;
 }
 
+/** 只有台词和旁白的剧情：玩家已经在战场上看过，不必再写；带有「写给 LLM 的提示」的不算 */
+export const isPlayedTalk = e => e.type === 'story' && !e.parts.some(p => p.note);
+
 /** 重要程度：3 以上是转折（值得立刻描写），2 是看点，1 是普通交锋，0 是走位等琐事 */
 export function eventWeight(b, e) {
     if (e.type === 'result') return 5;
+    if (isPlayedTalk(e)) return 0;
     if (['escape', 'shift', 'story'].includes(e.type)) return 4;
     if (e.type === 'plot') return ['side', 'retreat', 'terrain', 'boost', 'skills'].includes(e.cmd) ? 3 : 2;
     if (e.type === 'hold') return 1;
@@ -342,7 +346,7 @@ function pickEvents(b, events, n, { force, background } = {}) {
 
 /** 只有走位、待命和回合切换：没有值得描写的内容 */
 export function onlyMoves(events) {
-    return events.every(e => ['phase', 'mission', 'wait', 'fogActivity', 'hold', 'look'].includes(e.type)
+    return events.every(e => ['phase', 'mission', 'wait', 'fogActivity', 'hold', 'look'].includes(e.type) || isPlayedTalk(e)
         || (e.type === 'move' && !e.ambush && !e.terrainDamage && !e.terrainEffect));
 }
 
@@ -356,7 +360,7 @@ export function isKeyMoment(b, events, settings) {
     if (seen.some(e => e.type === 'mission' || (shouldNarrate(e, settings.narration) && turning(e)))) return true;
     // 平淡的回合攒够了也写一段，避免聊天长时间没有动静
     const quiet = Number(settings.send.quietTurns ?? DEFAULT_QUIET);
-    const turns = seen.map(e => e.turn).filter(Boolean);
+    const turns = seen.filter(e => !isPlayedTalk(e)).map(e => e.turn).filter(Boolean);
     return quiet > 0 && turns.length > 0 && b.turn - Math.min(...turns) >= quiet;
 }
 

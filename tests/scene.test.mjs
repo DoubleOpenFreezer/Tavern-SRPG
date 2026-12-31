@@ -196,3 +196,18 @@ test('应对与受击：反击不写成防御，防御不带反击；按伤势�
     assert.doesNotMatch(parts([b, { ...hit(gob, knight, 100, 100), hit: false }])[1], /——/);
     assert.doesNotMatch(composeMessage(b, [move(knight, 1, 1, '森林')], S), /应对与受击/);
 });
+
+test('播放过的剧情对话只作前情：不触发描写、不算重点；带提示的剧情照旧', () => {
+    const { b, knight, gob } = setup();
+    b.turn = 2;
+    const talk = { type: 'story', turn: 1, title: '开场', parts: [{ who: ref(knight), text: '小心埋伏' }, { who: null, text: '风起' }] };
+    const noted = { ...talk, parts: [...talk.parts, { note: true, text: '伏笔' }] };
+    assert.ok(onlyMoves([talk]) && !onlyMoves([noted]));
+    assert.equal(isKeyMoment(b, [talk], S), false); assert.equal(isKeyMoment(b, [noted], S), true);
+    b.turn = 9;
+    assert.equal(isKeyMoment(b, [talk], S), false, '保留下来的旧对话不会让平淡回合提前触发');
+    const msg = composeMessage(b, [talk, hit(knight, gob, 18, 15)], S);
+    assert.match(msg.split('【已经播放过的剧情对话')[1], /不要复述[\s\S]*小心埋伏[\s\S]*旁白：风起/);
+    assert.doesNotMatch(msg, /【剧情提示/);
+    assert.match(composeMessage(b, [talk], S), /无需描写，请继续推进剧情/);
+});

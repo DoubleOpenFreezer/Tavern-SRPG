@@ -42,7 +42,8 @@ test('战斗开始：台词与提示合成一条，之后不再触发', () => {
     assert.match(formatEvent(ev[0]), /勇者：“走吧”/);
     b.pending.push(...ev);
     const text = composeMessage(b, b.pending, { narration: {}, send: {} });
-    assert.match(text, /走吧/); assert.match(text, /剧情提示：伏笔/);
+    assert.match(text, /走吧/); assert.match(text, /【剧情提示（[^】]*】\n· 伏笔/);
+    assert.match(text, /已经播放过的剧情对话[^】]*不要复述/); assert.doesNotMatch(text, /写进正文/);
 });
 
 test('最后的敌人倒下时登场的援军会让战斗继续，全灭后才胜利并播放收尾', () => {

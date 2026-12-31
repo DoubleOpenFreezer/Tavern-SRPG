@@ -120,7 +120,7 @@ export function scriptEditor(app, m) {
     return [
         h('div.tsrpg-section-title', h('i.fa-solid.fa-masks-theater'), ' 剧情', h('div.tsrpg-spacer'),
             button('添加剧情', () => save([...list, { name: '', when: { type: list.length ? 'turn' : 'start' }, do: [{ type: 'talk' }] }]), { icon: 'fa-plus' })),
-        h('div.tsrpg-muted', '满足时机后，效果从上到下依次发生，每个剧情一场战斗只发生一次。台词会显示在战场上，也会交给 LLM 写进正文。'),
+        h('div.tsrpg-muted', '满足时机后，效果从上到下依次发生，每个剧情一场战斗只发生一次。台词会显示在战场上；LLM 只会知道说过什么，不会在正文里复述。'),
         problems.map(p => h('small.tsrpg-warn', p)),
         list.map(card),
     ];

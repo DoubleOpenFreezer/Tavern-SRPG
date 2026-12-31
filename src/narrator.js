@@ -299,11 +299,15 @@ export function composeMessage(battle, events, settings, note = '', { force, bac
     }
     const body = scene ? sceneSections(battle, events, settings, { force, background, done }) : [];
     lines.push(...body);
-    if (story.length) {
-        lines.push('', '【剧情（作者写好的台词与旁白，已经发生；按顺序自然地写进正文，保留原意与说话人，语气和神态可以补充；剧情提示只用来把握写法，不要照抄）】');
-        for (const e of story) { if (e.title) lines.push(`〈${e.title}〉`); lines.push(...storyLines(e).map(s => `· ${s}`)); }
+    // 台词和旁白已经在战场上播放过：只让 LLM 知道说过什么；提示玩家看不到，另列
+    const played = story.map(e => ({ ...e, parts: e.parts.filter(p => !p.note) })).filter(e => e.parts.length);
+    const hints = story.flatMap(e => e.parts.filter(p => p.note));
+    if (played.length) {
+        lines.push('', '【已经播放过的剧情对话（玩家刚在战场上逐句看过，只供了解前情；不要复述、改写或概括这些台词与旁白，也不要让角色把同样的话再说一遍，直接写对话以外的内容；人物的态度与情绪须与之相符）】');
+        for (const e of played) { if (e.title) lines.push(`〈${e.title}〉`); lines.push(...storyLines(e).map(s => `· ${s}`)); }
     }
-    if (!narrate.length && !brief.length && !body.length && !story.length) {
+    if (hints.length) lines.push('', '【剧情提示（玩家没有看到，只用来把握写法，不要照抄）】', ...hints.map(p => `· ${p.text}`));
+    if (!narrate.length && !brief.length && !body.length && !hints.length) {
         lines.push('', '（本次战场变化无需描写，请继续推进剧情。）');
     }
     const written = done.filter(isClash).map(e => scene ? sceneText(battle, e) : briefEvent(e)).filter(Boolean);

@@ -1055,17 +1055,28 @@ for (const layout of ['float', 'compact']) {
 }
 
 test('只有走位的回合自动跳过描写，开战信息保留；有补充要求或关闭选项时照常', async t => {
-    for (const [skip, note, opens] of [[true, '', false], [true, '描写气氛', true], [false, '', true]]) {
+    for (const [skip, note, opens] of [[true, '', false], [true, '描写气氛', true], [false, '', false]]) {
         const { app, context, click } = setup(t);
         app.settings.send.skipMoves = skip;
+        if (!skip) app.settings.send.timing = 'ask';
         click('开始战斗');
         const b = context.chatMetadata[META_KEY];
         for (const u of b.units) { if (u.side === 'player') u.acted = true; else { u.ai = 'stationary'; } }
+        b.pending.push({ type: 'story', turn: 1, title: '', parts: [{ who: null, text: '风起' }] });
+        if (!skip) b.pending.push({ type: 'wait', turn: 1, actor: E.ref(b.units[0]), terrain: '平原' });
         app.bs.note = note;
-        await click('结束回合');
+        const ended = click('结束回合');
+        // 每次询问：双方行动结束后各问一次；跳过后提示作废、对话保留
+        if (!skip) for (let n = 0; n < 2; n++) {
+            for (let i = 0; i < 50 && !app.panel.children.length; i++) await new Promise(r => setTimeout(r, 5));
+            if (!n) b.pending.find(e => e.type === 'story').parts.push({ note: true, text: '伏笔' });
+            find(app.panel, x => x.tag === 'button' && x.textContent.trim() === '跳过').listeners.click();
+        }
+        await ended;
+        await new Promise(r => setTimeout(r, 5));
         assert.equal(b.turn, 2);
         assert.equal(app.panel.children.length > 0, opens);
-        if (!opens) assert.deepEqual(b.pending.map(e => e.type), ['mission']);
+        if (!opens) assert.deepEqual(b.pending.filter(e => e.type !== 'phase').map(e => [e.type, e.parts?.length]), [['mission', undefined], ['story', 1]], '播放过的对话留作前情');
         t.mock?.restoreAll?.();
     }
 });

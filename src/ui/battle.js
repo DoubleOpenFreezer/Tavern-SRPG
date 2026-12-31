@@ -3,7 +3,7 @@ import { h, add, clear, toast, button, select, renderBoard, renderToken, setToke
 import { boardZoom, zoomedCell } from './board-zoom.js';
 import * as E from '../engine.js';
 import { composeMessage, formatEvent, shouldNarrate, missionText, upcomingWaves, skillSummary } from '../narrator.js';
-import { isKeyMoment, onlyMoves, pickFocus } from '../scene.js';
+import { isKeyMoment, isPlayedTalk, onlyMoves, pickFocus } from '../scene.js';
 import { AI_NAMES } from '../designer.js';
 import * as ST from '../st.js';
 import { runAiPhases, previewProposals, acceptProposals, rejectProposals } from './llm-flow.js';
@@ -1770,8 +1770,8 @@ function sendEngagementNarration(app, b, events) {
     const others = fresh(b).filter(e => !events.includes(e) && e.type !== 'result');
     if (onlyMoves(others)) events = [...events, ...fresh(b).filter(e => e.type === 'result')];
     const chosen = new Set(events);
-    // 开战信息、回溯和手动修改等说明随第一次描写告诉 LLM，不必再等
-    const notices = fresh(b).filter(e => ['mission', 'rewind', 'manual', 'growth'].includes(e.type) && !chosen.has(e));
+    // 开战信息、剧情对话、回溯和手动修改等说明随第一次描写告诉 LLM，不必再等
+    const notices = fresh(b).filter(e => ['mission', 'story', 'rewind', 'manual', 'growth'].includes(e.type) && !chosen.has(e));
     // 用户明确要求描写这次交战：攻击 / 技能不受「描写设置」限制，不能被归为可略过的背景信息
     const text = composeMessage(b, [...notices, ...events], app.settings, note, {
         force: e => chosen.has(e) && (e.type === 'attack' || e.type === 'skill'),
@@ -2017,6 +2017,12 @@ async function endTurn(app, b, quiet = false) {
     } else if (!quiet) autoNarrate(app, b);
 }
 
+/** 自动跳过或选了「跳过」时留到下次的前情：开战信息与播放过的对话；剧情里的提示随这次跳过作废，不会因此再问 */
+function untold(b) {
+    for (const e of b.pending) if (e.type === 'story') e.parts = e.parts.filter(p => !p.note);
+    return b.pending.filter(e => e.type === 'mission' || (e.type === 'story' && e.parts.length));
+}
+
 /** 不描写待发送的行动：移入战斗记录，棋盘不变；keep 为继续保留的事件 */
 function skipPending(b, keep = []) {
     logEvents(b, b.pending.filter(e => !keep.includes(e)));
@@ -2049,7 +2055,7 @@ const asksNarration = (app, b) => app.settings.send.timing === 'ask' && worthNar
 /** 自动描写打开时，有没有值得描写的行动：已经描写过的不算，只有走位时按设置略过 */
 function worthNarrating(app, b) {
     const { send } = app.settings;
-    if (!send.autoOnEndTurn || !fresh(b).some(e => !['phase', 'mission'].includes(e.type))) return false;
+    if (!send.autoOnEndTurn || !fresh(b).some(e => !['phase', 'mission'].includes(e.type) && !isPlayedTalk(e))) return false;
     return send.skipMoves === false || !!extraNote(app) || !onlyMoves(fresh(b));
 }
 
@@ -2104,10 +2110,10 @@ async function autoNarrate(app, b) {
     const asked = extraNote(app), left = fresh(b);
     const told = left.length < b.pending.length;
     // 都单独描写过了：不看补充要求（刚发出的文字可能还留在输入框里）
-    const nothing = told && left.every(e => ['phase', 'mission'].includes(e.type));
+    const nothing = told && left.every(e => ['phase', 'mission'].includes(e.type) || isPlayedTalk(e));
     if (nothing || (send.skipMoves !== false && !asked && onlyMoves(left))) {
-        // 开战信息留到第一次真正的描写
-        skipPending(b, b.pending.filter(e => e.type === 'mission'));
+        // 开战信息和剧情对话留到下一次真正的描写，让 LLM 知道前情
+        skipPending(b, untold(b));
         app.render();
         return told ? undefined : toast('info', '本回合只有走位，已跳过描写。');
     }
@@ -2116,7 +2122,7 @@ async function autoNarrate(app, b) {
         const title = b.result ? (b.result === 'victory' ? '战斗胜利' : '战斗失败') : `第 ${Math.max(1, b.turn - 1)} 回合 · 敌方行动结束`;
         const choice = await askNarration(app, b, title, '跳过的行动只记入战斗记录。');
         if (choice !== 'skip' || ST.getBattle() !== b || b.paused) return;
-        skipPending(b, b.pending.filter(e => e.type === 'mission'));
+        skipPending(b, untold(b));
         return app.render();
     }
     if (send.timing === 'turn' || asked || isKeyMoment(b, left, app.settings)) dispatch(app, b);
