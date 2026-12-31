@@ -51,7 +51,7 @@ function terrainLine(t) {
 function unitLine(u, types) {
     const type = types.find(t => t.id === u.typeId)?.name;
     const stats = u.kind === 'object' ? `HP${u.hp} DEF${u.def} MDEF${u.mdef}` : `HP${u.hp} ATK${u.atk} MATK${u.matk} DEF${u.def} MDEF${u.mdef} AGI${u.agi} MOV${u.mov} 射程${u.rangeMin}-${u.rangeMax}`;
-    const skills = (u.skills || []).map(s => s.name).join('、');
+    const skills = (u.skills || []).map(s => `${s.name}${s.learn ? `（Lv.${s.learn} 学会）` : ''}`).join('、');
     const air = [u.flying && '飞行', u.antiAir && '普通攻击可对空'].filter(Boolean).join('、');
     return `- ${u.name}｜${{ player: '我方', enemy: '敌方', ally: '友军' }[u.side]}${u.kind === 'object' ? '｜建筑' : ''}${type ? `｜兵种：${type}` : ''}${isGrowing(u) ? `｜小队 Lv.${growthConfig(u.growth).level}` : ''}｜${stats}${air ? `｜${air}` : ''}${actionsOf(u) > 1 ? `｜每回合行动${actionsOf(u)}次` : ''}${skills ? `｜技能：${skills}` : ''}${u.looks?.length ? `｜立绘：${u.looks.map(l => l.name).join('、')}` : ''}`;
 }
@@ -102,6 +102,7 @@ export function designRules(rules = {}) {
 /** 小队与成长的写法（设计助手与创作者工具共用） */
 export function growthRules() {
     return [
+        '- 技能的 learn：到几级学会，省略＝一开始就会，例如 "learn": 5。小队成员看成长的等级（要开启 growth），敌人和友军看关卡等级；还没学会的技能不能使用。给会成长的角色安排学习路线时，一开始留 1–2 个技能，其余每隔 3–5 级学会一个，越晚学会的越强，不要超过 maxLevel。只对 units 里的技能有效。',
         '- squad=true 表示编入小队，是属于玩家的角色，只有小队成员能成长；主要伙伴才写，一次性登场的友军不写，敌人和建筑不能编入。',
         `- 关卡等级：地图的 levels 设定本关敌人（enemy）与友军（ally）的等级，placements 与 reinforcements 里的 level 可以单独指定（例如头目高几级）；0 或省略＝使用单位本身的数值（视为 1 级）。每高一级，友军大约 HP +100、攻击 +35、防御 +15，敌人默认是它的 ${ENEMY_RATE}%。后期关卡想让已有的敌人或友军变强时用等级，不要另建一个同类单位；等级参考小队成员现在的等级。对小队成员和建筑无效。`,
         `- growth 成长（需要 squad=true）：战斗中获得经验并升级，全部字段可省略。focus 侧重点：${Object.entries(GROWTH_FOCUS).filter(([k]) => k !== 'custom').map(([k, f]) => `${k}（${f.label}）`).join('、')}；rate 是每级提高属性的倍率 %，xpRate 是经验倍率 %；升到下一级需要 baseXp + stepXp ×（等级 − 1）；triggers 写经验值表示开启、写 false 表示关闭：${Object.entries(XP_TRIGGERS).map(([k, t]) => `${k}（${t.label}，默认${t.on ? ` ${t.xp}` : '关闭'}）`).join('、')}。按角色定位选侧重点和时机，例如治疗者开启 support，前排开启 guard。`,
@@ -123,7 +124,7 @@ export const SCHEMA = `{
     "traits": [{ "name": "特质名", "desc": "说明", "effects": [{ "type": "特质效果 id", "value": 10, "flat": false }] }],
     "skills": [{ "name": "技能名", "type": "兵种名或省略", "kind": "physical|magical|support", "target": "enemy|ally|self|tile", "power": 150,
       "rangeMin": 1, "rangeMax": 1, "radius": 0, "attackMode": "normal|mapLine|mapArea", "lineLength": 3, "mapTargets": "all|enemy",
-      "cooldown": 0, "uses": 0, "hitMod": 0, "sureHit": false, "quick": false, "antiAir": false, "noCounter": false,
+      "cooldown": 0, "uses": 0, "hitMod": 0, "sureHit": false, "quick": false, "antiAir": false, "noCounter": false, "learn": 0,
       "effects": [{ "type": "效果 id", "value": 30, "turns": 2 }], "desc": "技能描述" }],
     "notes": "" }],
   "maps": [{ "name": "地图名", "desc": "战场概况", "w": 12, "h": 8,
@@ -427,7 +428,7 @@ export function skillFrom(s, u, warnings, typeRef = () => null) {
         power: int(s.power, 150, 0, 1000), rangeMin: int(s.rangeMin, 1, 0, 20), rangeMax: int(s.rangeMax, 1, 0, 20), radius: int(s.radius, 0, 0, 10),
         attackMode: kind === 'support' ? 'normal' : pick(s.attackMode, ['normal', 'mapLine', 'mapArea'], 'normal'), lineLength: int(s.lineLength, 3, 1, 40),
         mapTargets: pick(s.mapTargets, ['all', 'enemy'], 'all'), cooldown: int(s.cooldown, 0, 0, 99), uses: int(s.uses, 0, 0, 99),
-        hitMod: int(s.hitMod, 0, -100, 100), sureHit: bool(s.sureHit), quick: kind === 'support' && bool(s.quick), antiAir: bool(s.antiAir), noCounter: bool(s.noCounter),
+        hitMod: int(s.hitMod, 0, -100, 100), sureHit: bool(s.sureHit), quick: kind === 'support' && bool(s.quick), antiAir: bool(s.antiAir), noCounter: bool(s.noCounter), learn: int(s.learn, 0, 0, 999),
     });
     sk.rangeMax = Math.max(sk.rangeMin, sk.rangeMax);
     // 没写 type 时保留原技能的兵种（升级已有技能）；写空字符串表示改回单位自己的兵种

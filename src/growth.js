@@ -104,7 +104,7 @@ function climb(cfg, st, max, onLevel) {
 
 /**
  * 战斗外直接给资料卡里的角色加经验（计入经验倍率）并升级。
- * @returns {{got:number, from:number, to:number, gain:object}}
+ * @returns {{got:number, from:number, to:number, gain:object, learned:string[]}}
  */
 export function giveXp(def, xp) {
     if (!isGrowing(def)) throw new Error('只有小队中开启了成长的角色能获得经验');
@@ -116,7 +116,7 @@ export function giveXp(def, xp) {
     const gain = climb(cfg, cfg, cfg.maxLevel);
     addInto(def, gain); addInto(cfg.gained, gain);
     def.growth = cfg;
-    return { got, from, to: cfg.level, gain };
+    return { got, from, to: cfg.level, gain, learned: learnedBetween(def, from, cfg.level) };
 }
 
 function addInto(target, gain) {
@@ -227,6 +227,40 @@ export function gainText(gain) {
     return KEYS.filter(k => gain?.[k]).map(k => `${GROWTH_STATS[k]}+${gain[k]}`).join(' ');
 }
 
+// ---------------------------------------------------------------- 按等级学会技能
+// skill.learn：几级学会（没有＝一开始就会）；skill.early：玩家提前解锁，属于自己的进度，不写进角色卡。
+// 战斗中还没学会的技能放在 u.unlearned，学会后移到 u.skills。
+
+/** 资料卡里的等级：小队成员看成长，其他单位看关卡等级（没有设定时为资料卡数值对应的等级） */
+export const skillLevel = def => cleanLevel(def?.level) || (canSetLevel(def) ? levelConfig(def).level : growthConfig(def?.growth).level);
+export const knows = (sk, level) => !!sk.early || !(sk.learn > level);
+/** 资料卡里的单位现在会的技能 */
+export const knownSkills = def => (def.skills || []).filter(s => knows(s, skillLevel(def)));
+/** 从 from 级升到 to 级时学会的技能名 */
+export const learnedBetween = (def, from, to) => (def?.skills || []).filter(s => !knows(s, from) && knows(s, to)).map(s => s.name);
+export const learnText = names => names?.length ? `学会${names.map(n => `【${n}】`).join('')}` : '';
+
+/** 场上单位学会到了等级的技能，返回技能名 */
+export function learnReady(u, ready) {
+    const got = (u.unlearned || []).filter(ready);
+    if (!got.length) return [];
+    u.skills = [...(u.skills || []), ...got];
+    u.unlearned = u.unlearned.filter(s => !got.includes(s));
+    if (!u.unlearned.length) delete u.unlearned;
+    return got.map(s => s.name);
+}
+
+/** 资料卡里提前解锁或改了等级的技能，立刻同步到场上；返回是否有变化。只增加，收回要到下一场才生效 */
+export function syncLearned(b, defs) {
+    let changed = false;
+    const byId = new Map((defs || []).map(d => [d.id, d]));
+    for (const u of b.units || []) {
+        const def = u.unlearned && byId.get(u.defId);
+        if (def && learnReady(u, s => knows(def.skills?.find(x => x.id === s.id) || s, levelOf(b, u) || skillLevel(def))).length) changed = true;
+    }
+    return changed;
+}
+
 // ---------------------------------------------------------------- 战斗中
 
 function freshState(cfg) {
@@ -269,6 +303,7 @@ export function battleGain(b, defId) {
 
 /** 把尚未生效的升级加到场上的棋子（包括升级之后才登场的） */
 function applyLevels(b) {
+    const learned = {};
     for (const u of b.units) {
         const st = growthOf(b, u);
         if (!st) continue;
@@ -279,7 +314,10 @@ function applyLevels(b) {
             for (const k of KEYS) if (k !== 'hp') u[k] += g[k];
         }
         if (st.levels.length) u.grown = st.levels.length;
+        const got = learnReady(u, s => knows(s, st.level));
+        if (got.length) learned[u.defId] = got;
     }
+    return learned; // 单位 id → 刚学会的技能名
 }
 
 /** 从战斗事件中找出获得经验的时机：add(uid, 时机) */
@@ -353,7 +391,8 @@ export function awardGrowth(b, events, defs) {
         st.need = xpToNext(cfg, st.level);
         if (st.level > from) out.push({ type: 'levelup', turn: b.turn, actor: { uid: u.uid, name: u.name, side: u.side, defId: id }, from, to: st.level, gain });
     }
-    applyLevels(b);
+    const learned = applyLevels(b);
+    for (const e of out) if (learned[e.actor.defId]) e.learned = learned[e.actor.defId];
     return out;
 }
 
@@ -363,13 +402,13 @@ export function awardGrowth(b, events, defs) {
 export function growthReport(b, defs) {
     return Object.entries(b?.growth || {}).filter(([, st]) => st.earned > 0).map(([id, st]) => ({
         id, name: (defs || []).find(d => d.id === id)?.name || '（已删除的单位）', from: st.start.level, to: st.level, earned: st.earned,
-        xp: st.xp, need: st.need, max: st.level >= st.max, gain: battleGain(b, id),
+        xp: st.xp, need: st.need, max: st.level >= st.max, gain: battleGain(b, id), learned: learnedBetween((defs || []).find(d => d.id === id), st.start.level, st.level),
     }));
 }
 
 export function reportLine(r) {
     const gain = gainText(r.gain);
-    return `${r.name}：获得 ${r.earned} 经验，${r.to > r.from ? `Lv.${r.from} → Lv.${r.to}${gain ? `（${gain}）` : ''}` : `Lv.${r.to}`}${r.max ? '（已满级）' : `，经验 ${r.xp}/${r.need}`}`;
+    return `${r.name}：获得 ${r.earned} 经验，${r.to > r.from ? `Lv.${r.from} → Lv.${r.to}${gain ? `（${gain}）` : ''}${r.learned?.length ? `，${learnText(r.learned)}` : ''}` : `Lv.${r.to}`}${r.max ? '（已满级）' : `，经验 ${r.xp}/${r.need}`}`;
 }
 
 /** 把战斗中获得的经验与升级写入资料卡；按增量写入，战斗期间对资料卡的其他修改会保留 */

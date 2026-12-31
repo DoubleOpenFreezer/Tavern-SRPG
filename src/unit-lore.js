@@ -2,7 +2,7 @@
 // 让聊天 AI 在战斗之外也能读到角色的能力、技能与特质。纯逻辑，不依赖 SillyTavern。
 import { actionsOf, traitSummary, SIDE_NAMES, DEFAULT_VISION } from './engine.js';
 import { skillSummary } from './narrator.js';
-import { isGrowing, inSquad, growthConfig } from './growth.js';
+import { knownSkills, isGrowing, inSquad, growthConfig } from './growth.js';
 
 export const UNIT_LORE_HEADER = '[Tavern-SRPG 单位资料：战棋资料卡中设定的角色能力。描写这些角色的能力、装备、技能时与之保持一致；战斗进行中的实时数值以战场状态为准。]';
 
@@ -27,8 +27,8 @@ export function unitLoreText(u, profile, { skills = true } = {}) {
             + `｜${u.atkType === 'magical' ? '魔法' : '物理'}攻击 射程${u.rangeMin === u.rangeMax ? u.rangeMax : `${u.rangeMin}-${u.rangeMax}`}${weapon}${air.length ? `｜${air.join('、')}` : ''}`);
     }
     for (const t of u.traits || []) lines.push(`  特质【${t.name}】${traitSummary(t)}${t.desc ? `：${t.desc}` : ''}`);
-    if (skills && u.kind !== 'object' && u.skills?.length) {
-        lines.push(`  技能：${u.skills.map(s => `${s.name}（${skillSummary(s, profile.unitTypes)}）${s.desc ? `——${s.desc}` : ''}`).join('；')}`);
+    if (skills && u.kind !== 'object' && knownSkills(u).length) {
+        lines.push(`  技能：${knownSkills(u).map(s => `${s.name}（${skillSummary(s, profile.unitTypes)}）${s.desc ? `——${s.desc}` : ''}`).join('；')}`);
     }
     return lines.join('\n');
 }

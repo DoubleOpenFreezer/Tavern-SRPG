@@ -22,7 +22,7 @@
     "traits": [{ "name": "特质名", "desc": "说明", "effects": [{ "type": "特质效果 id", "value": 10, "flat": false }] }],
     "skills": [{ "name": "技能名", "type": "兵种名或省略", "kind": "physical|magical|support", "target": "enemy|ally|self|tile", "power": 150,
       "rangeMin": 1, "rangeMax": 1, "radius": 0, "attackMode": "normal|mapLine|mapArea", "lineLength": 3, "mapTargets": "all|enemy",
-      "cooldown": 0, "uses": 0, "hitMod": 0, "sureHit": false, "quick": false, "antiAir": false, "noCounter": false,
+      "cooldown": 0, "uses": 0, "hitMod": 0, "sureHit": false, "quick": false, "antiAir": false, "noCounter": false, "learn": 0,
       "effects": [{ "type": "效果 id", "value": 30, "turns": 2 }], "desc": "技能描述" }],
     "notes": "" }],
   "maps": [{ "name": "地图名", "desc": "战场概况", "w": 12, "h": 8,
@@ -77,6 +77,7 @@
 - 地形 tile 是格子的像素图，按外观选最接近的 id，没有合适的就省略（只显示颜色和符号）；数值仍要自己写。可选：草原：grass（平原）、flowers（花田）、tallgrass（草丛）、dirt（土路）、forest（森林）、mountain（山地）、river（河流）、bridge（桥梁）、canyon（峡谷）；城镇：cobble（石板路）、castle_wall（城墙）、fort（堡垒）、house（民居）、fence（木栅栏）；室内：wood_floor（木地板）、tile_floor（石砖地）、carpet（地毯）、indoor_wall（室内墙壁）、door（门）、table（桌子）、bookshelf（书架）；地下城：dungeon_floor（地牢地面）、dungeon_wall（地牢墙壁）、rubble（碎石堆）、spikes（尖刺陷阱）、pit（深坑）；火山：ash_ground（火山岩地）、ember_crack（灼热裂隙）、lava（熔岩）、volcanic_rock（黑曜岩丘）、volcano（火山口）；海滩：beach_sand（沙滩）、shallow（浅水）、sea（海面）、palm（椰树）、reef（礁石）；雪原：snow（雪地）、ice（冰面）、snow_forest（雪松林）、snow_mountain（雪山）、crevasse（冰裂隙）；沙漠：dune（沙地）、cactus（仙人掌）、oasis（绿洲）、quicksand（流沙）、ruins（沙岩遗迹）；沼泽：mud（泥地）、bog（泥沼）、reeds（芦苇）、dead_tree（枯树）、poison（毒沼）。
 - 单位放在能站立的格子上，不要两个单位放在同一格；我方通常在一侧，敌方在另一侧，留出接敌的空间。
 - 玩家本人的单位 aliases 写 {{user}}，角色卡主角的单位写 {{char}}（可以再加其他称呼）：聊天 AI 靠它把棋子和人物对上，头像也会自动使用。hero=true 指定叙述时聚焦的主角，只有主角的 aliases 没写 {{user}} 时才需要，最多一个。
+- 技能的 learn：到几级学会，省略＝一开始就会，例如 "learn": 5。小队成员看成长的等级（要开启 growth），敌人和友军看关卡等级；还没学会的技能不能使用。给会成长的角色安排学习路线时，一开始留 1–2 个技能，其余每隔 3–5 级学会一个，越晚学会的越强，不要超过 maxLevel。只对 units 里的技能有效。
 - squad=true 表示编入小队，是属于玩家的角色，只有小队成员能成长；主要伙伴才写，一次性登场的友军不写，敌人和建筑不能编入。
 - 关卡等级：地图的 levels 设定本关敌人（enemy）与友军（ally）的等级，placements 与 reinforcements 里的 level 可以单独指定（例如头目高几级）；0 或省略＝使用单位本身的数值（视为 1 级）。每高一级，友军大约 HP +100、攻击 +35、防御 +15，敌人默认是它的 80%。后期关卡想让已有的敌人或友军变强时用等级，不要另建一个同类单位；等级参考小队成员现在的等级。对小队成员和建筑无效。
 - growth 成长（需要 squad=true）：战斗中获得经验并升级，全部字段可省略。focus 侧重点：balanced（均衡）、power（力量（物理攻击））、magic（魔力（魔法攻击））、guard（坚守（生命与防御））、speed（敏捷（命中与闪避））；rate 是每级提高属性的倍率 %，xpRate 是经验倍率 %；升到下一级需要 baseXp + stepXp ×（等级 − 1）；triggers 写经验值表示开启、写 false 表示关闭：kill（击败敌人，默认 30）、hit（攻击命中，默认关闭）、support（使用辅助技能，默认关闭）、guard（承受攻击并存活，默认关闭）、turn（每经过一回合，默认关闭）、victory（战斗胜利，默认 50）、defeat（战斗失败，默认关闭）。按角色定位选侧重点和时机，例如治疗者开启 support，前排开启 guard。

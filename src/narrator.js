@@ -1,6 +1,6 @@
 // 把战斗事件 / 战场状态翻译成给 LLM 的文本
 import { zoneText } from './zone.js';
-import { gainText } from './growth.js';
+import { gainText, learnText } from './growth.js';
 import { kitEventText } from './kit.js';
 import { headerFor } from './defaults.js';
 import { gaugeNotes, specialWord } from './gauges.js';
@@ -119,7 +119,7 @@ function formatEventBody(e) {
             return `【剧情成长】${e.text}`;
         case 'levelup': {
             const gain = gainText(e.gain);
-            return `${who(e.actor)} 升级了：Lv.${e.from} → Lv.${e.to}${gain ? `，${gain}` : ''}。`;
+            return `${who(e.actor)} 升级了：Lv.${e.from} → Lv.${e.to}${gain ? `，${gain}` : ''}${e.learned ? `，${learnText(e.learned)}` : ''}。`;
         }
         case 'rewind':
             return e.restore

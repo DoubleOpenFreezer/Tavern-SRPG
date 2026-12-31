@@ -5,7 +5,7 @@ import { SCHEMA, designRules, existingContent, normalizeDesign, applyDesign, gro
 import { skillSummary } from './narrator.js';
 import { scriptRefs } from './script.js';
 import { boostHp } from './roles.js';
-import { battleGain, levelBonus, isGrowing, inSquad, canJoinSquad, growthConfig, keepGrowth, GROWTH_FOCUS, XP_TRIGGERS } from './growth.js';
+import { battleGain, knows, skillLevel, learnReady, levelOf, levelBonus, isGrowing, inSquad, canJoinSquad, growthConfig, keepGrowth, GROWTH_FOCUS, XP_TRIGGERS } from './growth.js';
 
 export const STORY_KINDS = { grow: '角色成长', battle: '剧情关卡' };
 export const SYNC_TRIGGERS = { interval: '每隔几轮对话自动同步', manual: '只在我点击时同步' };
@@ -52,7 +52,7 @@ export const GROWTH_SCHEMA = `{
   "unitTypes": [ 需要的新兵种（可省略） ]
 }`;
 
-const SKILL_FIELDS = ['name', 'kind', 'target', 'power', 'rangeMin', 'rangeMax', 'radius', 'attackMode', 'lineLength', 'mapTargets', 'cooldown', 'uses', 'hitMod', 'sureHit', 'quick', 'antiAir', 'noCounter', 'typeId', 'desc'];
+const SKILL_FIELDS = ['name', 'kind', 'target', 'power', 'rangeMin', 'rangeMax', 'radius', 'attackMode', 'lineLength', 'mapTargets', 'cooldown', 'uses', 'hitMod', 'sureHit', 'quick', 'antiAir', 'noCounter', 'typeId', 'desc', 'learn'];
 
 /** 比较技能是否真的有变化（旧技能可能缺少新版字段） */
 function skillKey(sk) {
@@ -76,7 +76,7 @@ export function unitSheet(u, types, full = false) {
         traits: (u.traits || []).map(t => ({ name: t.name, desc: t.desc, effects: t.effects })),
         skills: (u.skills || []).map(s => ({ name: s.name, kind: s.kind, target: s.kind === 'support' ? s.target : undefined, power: s.kind === 'support' ? undefined : s.power,
             rangeMin: s.rangeMin, rangeMax: s.rangeMax, radius: s.radius || undefined, attackMode: s.attackMode !== 'normal' ? s.attackMode : undefined,
-            cooldown: s.cooldown || undefined, uses: s.uses || undefined, type: types.find(t => t.id === s.typeId)?.name, effects: s.effects?.length ? s.effects : undefined, desc: s.desc || undefined })),
+            learn: s.learn, cooldown: s.cooldown || undefined, uses: s.uses || undefined, type: types.find(t => t.id === s.typeId)?.name, effects: s.effects?.length ? s.effects : undefined, desc: s.desc || undefined })),
     });
 }
 
@@ -256,12 +256,14 @@ export function normalizeGrowth(raw, profile, { entries = [], tune = false } = {
 
         const removeSkills = arr(r.removeSkills).map(n => u.skills.find(s => s.name === str(n?.name ?? n)) || (warnings.push(`「${u.name}」没有技能「${str(n?.name ?? n)}」，无法移除`), null)).filter(Boolean);
         const editSkills = [];
-        const edit = (old, fields) => {
+        const edit = (old, fields, taught = false) => {
+            if (!tune) fields = { ...fields, learn: old.learn }; // 剧情里学会就是学会了，不改学会等级
             const merged = skillFrom({ ...structuredClone(old), ...fields, name: str(fields.newName) || old.name }, u, warnings, typeRef);
             if (!merged) return;
             merged.id = old.id;
             for (const k of ['cost', 'gauges']) if (old[k]) merged[k] = structuredClone(old[k]); // 对变量的消耗与影响由玩家设定，AI 不修改
-            if (skillKey(merged) !== skillKey(normalizeSkill(structuredClone(old)))) editSkills.push({ id: old.id, before: old, after: merged });
+            if (old.early || taught) merged.early = true;
+            if (taught || skillKey(merged) !== skillKey(normalizeSkill(structuredClone(old)))) editSkills.push({ id: old.id, before: old, after: merged });
         };
         for (const e of arr(r.editSkills)) {
             const old = u.skills.find(s => s.name === str(e?.name));
@@ -271,8 +273,8 @@ export function normalizeGrowth(raw, profile, { entries = [], tune = false } = {
         const addSkills = [];
         for (const sk of arr(r.addSkills)) {
             const same = u.skills.find(s => s.name === str(sk?.name));
-            if (same) { edit(same, sk); continue; } // 同名技能视为升级
-            const made = skillFrom(sk, u, warnings, typeRef);
+            if (same) { edit(same, sk, !tune && !knows(same, skillLevel(u))); continue; } // 同名技能视为升级；还没到等级的则是提前学会
+            const made = skillFrom(tune ? sk : { ...sk, learn: 0 }, u, warnings, typeRef);
             if (made) addSkills.push(made);
         }
         const removeTraits = arr(r.removeTraits).map(n => (u.traits || []).find(t => t.name === str(n?.name ?? n)) || (warnings.push(`「${u.name}」没有特质「${str(n?.name ?? n)}」，无法移除`), null)).filter(Boolean);
@@ -308,8 +310,8 @@ export function growthLines(update, unit, types = []) {
         else if (typeof v === 'boolean') lines.push(`${FIELD_LABELS[k]}：${v ? '是' : '否'}`);
         else lines.push(`${FIELD_LABELS[k]}：${unit[k] || '无'} → ${v || '无'}`);
     }
-    for (const s of update.addSkills) lines.push(`学会技能【${s.name}】${skillSummary(s, types)}${s.desc ? `｜${s.desc}` : ''}`);
-    for (const e of update.editSkills) lines.push(`技能【${e.before.name}】${e.after.name !== e.before.name ? `→【${e.after.name}】` : ''}：${skillSummary(e.before, types)}  ⇒  ${skillSummary(e.after, types)}`);
+    for (const s of update.addSkills) lines.push(`${s.learn ? `Lv.${s.learn} 可以` : ''}学会技能【${s.name}】${skillSummary(s, types)}${s.desc ? `｜${s.desc}` : ''}`);
+    for (const e of update.editSkills) lines.push(e.after.early && !e.before.early ? `提前学会技能【${e.after.name}】（原定 Lv.${e.after.learn}）${skillSummary(e.after, types)}` : `技能【${e.before.name}】${e.after.name !== e.before.name ? `→【${e.after.name}】` : ''}：${skillSummary(e.before, types)}  ⇒  ${skillSummary(e.after, types)}${(e.after.learn || 0) !== (e.before.learn || 0) ? `｜${e.after.learn ? `Lv.${e.after.learn} 学会` : '一开始就会'}` : ''}`);
     for (const s of update.removeSkills) lines.push(`失去技能【${s.name}】`);
     for (const t of update.addTraits) lines.push(`获得特质【${t.name}】${t.desc ? `：${t.desc}` : ''}`);
     for (const t of update.removeTraits) lines.push(`失去特质【${t.name}】`);
@@ -363,7 +365,11 @@ export function applyGrowth(profile, growth, chosen, battle = null) {
                 else if (k === 'tough') { bu.toughMax = v; bu.tough = Math.min(v, bu.tough ?? v); }
                 else bu[k] = v;
             }
-            bu.skills = patchSkills(bu.skills || [], upd, true);
+            const level = levelOf(battle, bu) || skillLevel(u), ready = s => knows(s, level);
+            bu.skills = patchSkills(bu.skills || [], { ...upd, addSkills: upd.addSkills.filter(ready) }, true);
+            bu.unlearned = patchSkills(bu.unlearned || [], { ...upd, addSkills: upd.addSkills.filter(s => !ready(s)) }, true);
+            learnReady(bu, ready);
+            if (!bu.unlearned?.length) delete bu.unlearned;
             bu.traits = patchTraits(bu.traits, upd);
             synced++;
         }

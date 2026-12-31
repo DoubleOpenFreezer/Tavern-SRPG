@@ -1,3 +1,4 @@
+import { learnText } from '../growth.js';
 import { kitEventText } from '../kit.js';
 import { getBattle } from '../st.js';
 import { MISSION_NAMES } from '../engine.js';
@@ -178,7 +179,7 @@ export function* actionFrames(before, after, events, { cutin } = {}) {
                     u.maxHp += e.gain.hp;
                     if (u.hp > 0) u.hp += e.gain.hp;
                 }
-                if (actor?.hp > 0) yield frame(`${actor.name} 升到 Lv.${e.to}`, [effect(actor, 'm-acting', `Lv.${e.to}`)], [], 2);
+                if (actor?.hp > 0) yield frame(`${actor.name} 升到 Lv.${e.to}${e.learned ? `，${learnText(e.learned)}` : ''}`, [effect(actor, 'm-acting', `Lv.${e.to}`)], [], e.learned ? 4 : 2);
                 break;
             case 'escape':
                 if (!actor) break;

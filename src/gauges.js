@@ -85,6 +85,7 @@ export const SPECIAL_PRESETS = {
 function normalizeSpecial(s, { id: gauge, max }) {
     const who = Object.hasOwn(SPECIAL_WHO, s.who) ? s.who : 'enemy', at = Object.hasOwn(SPECIAL_AT, s.at) ? s.at : 'empty';
     const skill = normalizeSkill({ ...makeSkill(), ...s.skill });
+    delete skill.learn; delete skill.early;
     delete skill.cost; // 自己的变量由 after 决定
     let after = int(s.after, 0, -9999, 9999);
     if (who !== 'self') {

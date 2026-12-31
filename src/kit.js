@@ -9,7 +9,7 @@ export const KIT_MODES = { lock: '停用', unlock: '恢复', add: '获得新技�
 
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const ids = v => [...new Set((Array.isArray(v) ? v : []).filter(x => typeof x === 'string' && x))];
-const cleanAdd = list => (Array.isArray(list) ? list : []).filter(isObj).map(s => { s.id ||= uid('sk'); s.name = String(s.name || '').trim() || '新技能'; return normalizeSkill(s); });
+const cleanAdd = list => (Array.isArray(list) ? list : []).filter(isObj).map(s => { s.id ||= uid('sk'); s.name = String(s.name || '').trim() || '新技能'; delete s.learn; delete s.early; return normalizeSkill(s); });
 
 function cleanLock(raw) {
     const reason = typeof raw?.reason === 'string' ? raw.reason.trim() : '';

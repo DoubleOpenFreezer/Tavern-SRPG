@@ -56,7 +56,7 @@ export function giftFields(app, u, list, done) {
             button('给一个新技能', () => { const s = makeSkill(); list.push(s); app.ed.giftId = s.id; done(); }, { icon: 'fa-plus' }),
             sources.length ? select([['', '复制已有的技能…'], ...sources], '', id => {
                 const from = app.data.units.flatMap(x => x.skills || []).find(s => s.id === id);
-                if (from) { const s = { ...structuredClone(from), id: uid('sk') }; list.push(s); app.ed.giftId = s.id; done(); }
+                if (from) { const s = { ...structuredClone(from), id: uid('sk') }; delete s.learn; delete s.early; list.push(s); app.ed.giftId = s.id; done(); }
             }) : null)];
 }
 

@@ -8,7 +8,7 @@ import { battleRoles, takeRole, tickBoosts } from './roles.js';
 import { attackLocked, isLocked } from './kit.js';
 import { cleanZone, inZone, zoneParts } from './zone.js';
 import { STAT_SCALE } from './scale.js';
-import { atLevel, mapLevel } from './growth.js';
+import { atLevel, mapLevel, skillLevel, knows } from './growth.js';
 
 export const SIDE_NAMES = { player: '我方', enemy: '敌方', ally: '友军' };
 
@@ -580,6 +580,10 @@ export function normalizeSkill(sk) {
     if (!sk.typeId || typeof sk.typeId !== 'string' || (sk.kind === 'support' && sk.target !== 'enemy')) delete sk.typeId;
     if (sk.gauges) sk.gauges = (Array.isArray(sk.gauges) ? sk.gauges : []).filter(c => c && typeof c.gauge === 'string').map(c => ({ ...c, value: Math.max(-9999, Math.min(9999, Math.round(Number(c.value) || 0))) }));
     if (!sk.gauges?.length) delete sk.gauges;
+    // 几级学会；玩家提前解锁的标记只在有学会等级时有意义
+    if (sk.learn != null) sk.learn = Math.max(0, Math.min(999, Math.round(Number(sk.learn) || 0)));
+    if (!(sk.learn > 1)) delete sk.learn;
+    if (!sk.early || !sk.learn) delete sk.early;
     return sk;
 }
 
@@ -2485,6 +2489,7 @@ export function unitVision(d) {
 export function makeBattleUnit(d, uidStr, name, x, y) {
     const hp = Math.max(1, Number(d.hp) || 1);
     const object = d.kind === 'object';
+    const skills = object ? [] : (d.skills || []).map(s => ({ ...normalizeSkill(structuredClone(s)), usesLeft: Number(s.uses) || 0, cdLeft: 0 })), level = skillLevel(d), known = s => knows(s, level);
     return {
         uid: uidStr,
         defId: d.id,
@@ -2516,7 +2521,8 @@ export function makeBattleUnit(d, uidStr, name, x, y) {
         tough: object ? 0 : unitTough(d),
         object,
         keyTarget: !!d.keyTarget,
-        skills: object ? [] : (d.skills || []).map(s => ({ ...normalizeSkill(structuredClone(s)), usesLeft: Number(s.uses) || 0, cdLeft: 0 })),
+        skills: skills.filter(known),
+        ...(skills.every(known) ? {} : { unlearned: skills.filter(s => !known(s)) }), // 等级还不够的技能
         traits: structuredClone(Array.isArray(d.traits) ? d.traits : []),
         statuses: [],
         phaseX: x, phaseY: y,

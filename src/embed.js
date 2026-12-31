@@ -12,7 +12,7 @@ export function embeddedProfile(ext) {
 /** 两张资料卡的内容是否相同（忽略 id、时间、道具数量，以及同一张图片的不同存放方式） */
 export function sameContent(a, b) {
     const pick = p => JSON.stringify([p.name, p.desc, ...PROFILE_KEYS.map(k => k === 'units'
-        ? (p.units || []).map(({ portrait, avatar, face, pose, looks, ...u }) => [u, comparablePortrait(portrait), comparablePortrait(avatar), face || null, pose || null,
+        ? (p.units || []).map(({ portrait, avatar, face, pose, looks, ...u }) => [{ ...u, ...(u.skills ? { skills: u.skills.map(({ early, ...s }) => s) } : {}) }, comparablePortrait(portrait), comparablePortrait(avatar), face || null, pose || null,
             ...(looks ? [looks.map(l => ({ ...l, portrait: comparablePortrait(l.portrait), avatar: comparablePortrait(l.avatar) }))] : [])])
         : k === 'items' ? (p.items || []).map(({ left, extra, ...i }) => i) : p[k]), !!p.ordered]);
     return pick(a) === pick(b);

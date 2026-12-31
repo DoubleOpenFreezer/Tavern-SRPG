@@ -3,7 +3,7 @@
 // 通过记录在 profile.cleared[地图 id] = { times, turn, minor }（turn：最快回合；minor：只靠次要目标通过过），和成长、道具库存一样跟着资料卡走。
 // 跳过的关在 profile.skipped = [地图 id]：后面的关照常解锁，但不算通过、不发奖励，之后仍可以回来打。
 // 奖励 map.reward = { xp, items: [{ item: 道具 id, count }], text, repeat }；没有时不保留字段，已有角色卡的指纹不变。
-import { giveXp, isGrowing } from './growth.js';
+import { giveXp, isGrowing, learnText } from './growth.js';
 
 export const MAX_STOCK = 999;
 
@@ -137,7 +137,7 @@ export function commitClear(p, b) {
     if (r?.xp) for (const u of p.units.filter(isGrowing)) {
         try {
             const x = giveXp(u, r.xp);
-            got.push(`${u.name} +${x.got} 经验${x.to > x.from ? `（Lv.${x.from} → Lv.${x.to}）` : ''}`);
+            got.push(`${u.name} +${x.got} 经验${x.to > x.from ? `（Lv.${x.from} → Lv.${x.to}${x.learned.length ? `，${learnText(x.learned)}` : ''}）` : ''}`);
         } catch { /* 已满级或经验倍率为 0 */ }
     }
     if (r) for (const { item, count } of rewardItems(p, r)) {

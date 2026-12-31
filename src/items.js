@@ -3,7 +3,7 @@
 import { makeItem, defaultItems } from './defaults.js';
 import { EFFECTS, alive, team, dist, tilesInRange, unitAt, visibleTo, visibleTiles, fogOn, applyEffects, applyDamage, applyGaugeChanges, reveal, ref, hiddenFromPlayer, terrainAt, effectLabel } from './engine.js';
 import { itemGaugeLabels, itemGaugeChanges } from './gauges.js';
-import { giveXp, giveStats, gainText, cleanBoosts, boostText, isGrowing, growthConfig, inSquad } from './growth.js';
+import { giveXp, learnText, giveStats, gainText, cleanBoosts, boostText, isGrowing, growthConfig, inSquad } from './growth.js';
 
 // 需要施法者的效果不能用在道具上
 const NEEDS_CASTER = new Set(['heal', 'recall', 'cover', 'cover_area']);
@@ -244,7 +244,7 @@ export function useCampItem(item, def) {
     // 同时提高数值时，没有开启成长或已满级的角色只是得不到经验
     if (!item.stats || (item.xp && canGainXp(def))) {
         const r = giveXp(def, item.xp), gain = gainText(r.gain);
-        out.push(`获得 ${r.got} 经验${r.to > r.from ? `，Lv.${r.from} → Lv.${r.to}${gain ? `（${gain}）` : ''}` : ''}`);
+        out.push(`获得 ${r.got} 经验${r.to > r.from ? `，Lv.${r.from} → Lv.${r.to}${gain ? `（${gain}）` : ''}${r.learned.length ? `，${learnText(r.learned)}` : ''}` : ''}`);
     }
     if (!out.length) throw new Error(`${def.name}的数值已经不能再降低`);
     if (item.left > 0) item.left -= 1; else item.extra -= 1;

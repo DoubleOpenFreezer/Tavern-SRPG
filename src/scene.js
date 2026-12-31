@@ -2,6 +2,7 @@
 import { MISSION_NAMES, missionOf, enemyKeyTargets, guardTargets, alive, visibleTo, fogOn, SIDE_NAMES, ref } from './engine.js';
 import { formatEvent, missionText, missionBrief, shouldNarrate, who } from './narrator.js';
 import { specialWord } from './gauges.js';
+import { learnText } from './growth.js';
 import { kitEventText } from './kit.js';
 
 export const LENGTHS = {
@@ -150,7 +151,7 @@ function sceneBody(b, e) {
             if (e.fogOut) return `${A}退入迷雾，失去踪影`;
             return `${A}来到${e.terrain}${landing(e)}`;
         case 'fogActivity': return '迷雾中传来敌军活动的动静，看不清动向';
-        case 'levelup': return `${A}在战斗中有所突破，身手更胜从前`;
+        case 'levelup': return `${A}在战斗中有所突破，身手更胜从前${e.learned ? `，${learnText(e.learned)}` : ''}`;
         case 'terrainDamage': return e.killed ? `${A}倒在了${e.terrain}中` : `${A}被${e.terrain}所伤`;
         case 'terrainEffect': {
             const bits = [...(e.effects.some(x => x.heal > 0) ? ['伤势有所缓解'] : []), ...effectWords(e.effects)];

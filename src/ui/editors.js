@@ -2,9 +2,10 @@
 import { previewMarks, h, clear, toast, button, select, field, numInput, textInput, textArea, checkbox, renderBoard, renderToken, paintTerrain, terrainAt, terrainSwatch, contrast, groupSections } from './dom.js';
 import { makeUnit, makeTrait, makeSkill, makeMap, makeWave, makeUnitType, unitTypePreset, uid } from '../defaults.js';
 import { actionsOf, MAX_ACTIONS, MISSION_NAMES, ZONE_MISSIONS, LOOKS, LOOK_NAMES, usesZone, guardSettings, EFFECTS, TERRAIN_EFFECTS, traitSummary, normalizeSkill, MATCHUP_EFFECTS, matchup, matchupLabel, isNeutralMatchup, battleUnitTypes, blocksSight, DEFAULT_VISION } from '../engine.js';
-import { GROWTH_STATS, GROWTH_FOCUS, XP_TRIGGERS, growthConfig, canJoinSquad, inSquad, isGrowing, gainsPerLevel, projectStats, xpToNext, resetGrowth, gainText, canSetLevel, boostText, removeBoosts, cleanLevel, levelConfig, levelBonus, mapLevel } from '../growth.js';
+import { GROWTH_STATS, GROWTH_FOCUS, XP_TRIGGERS, growthConfig, canJoinSquad, inSquad, isGrowing, knows, skillLevel, gainsPerLevel, projectStats, xpToNext, resetGrowth, gainText, canSetLevel, boostText, removeBoosts, cleanLevel, levelConfig, levelBonus, mapLevel } from '../growth.js';
 import { TILES, TILE_REGIONS, addRegionTerrains } from '../tiles.js';
 import { setRole, setWardrobe } from '../roles.js';
+import { hasLessons, learnDialog, learnState, setEarly } from './learn-dialog.js';
 import { mapSkills } from '../kit.js';
 import { gaugesFor } from '../gauges.js';
 import { portraitSection } from './portrait-editor.js';
@@ -274,7 +275,7 @@ function skillEditor(app, u) {
         h('div.tsrpg-section-title', h('i.fa-solid.fa-wand-sparkles'), ' ', '技能'),
         h('div.tsrpg-row.tsrpg-skill-picker',
             u.skills.length ? field('选择已有技能', select(
-                u.skills.map(sk => [sk.id, sk.name || '未命名技能']), ed.skillId,
+                u.skills.map(sk => [sk.id, `${sk.name || '未命名技能'}${sk.learn ? `（Lv.${sk.learn}）` : ''}`]), ed.skillId,
                 id => { ed.skillId = id; app.render(); },
             )) : null,
             button('创建新技能', () => {
@@ -283,6 +284,7 @@ function skillEditor(app, u) {
                 ed.skillId = sk.id;
                 app.save(); app.render();
             }, { icon: 'fa-plus' }),
+            hasLessons(u) ? button('学习进度', () => learnDialog(app, [u]), { icon: 'fa-graduation-cap', title: '几级学会哪些技能，也可以直接解锁' }) : null,
         ),
         selected ? skillForm(app, u, selected) : h('div.tsrpg-muted', '还没有技能，点击「创建新技能」开始编辑。'),
     );
@@ -366,6 +368,11 @@ export function skillForm(app, u, sk, onRemove = () => u.skills.splice(u.skills.
                 ? field('作用对象', select(TARGETS, sk.target, set('target', true)))
                 : field('威力 %', numInput(sk.power, set('power'), { min: 0, step: 10 })),
         ),
+        u?.skills?.includes(sk) ? h('div.tsrpg-row',
+            h('span.tsrpg-label', '学会等级'),
+            h('div', { style: { width: '90px' } }, numInput(sk.learn || 0, v => { sk.learn = v; normalizeSkill(sk); app.save(); app.render(); }, { min: 0, max: 999 })),
+            sk.learn > skillLevel(u) ? checkbox('提前解锁', !!sk.early, on => { setEarly(sk, on); app.save(); app.render(); }, '不等升级，现在就能使用') : null,
+            h('small', { class: sk.learn && u.squad && !isGrowing(u) && !knows(sk, skillLevel(u)) ? 'tsrpg-warn' : 'tsrpg-muted' }, !sk.learn ? '0＝一开始就会' : u.squad && !isGrowing(u) && !knows(sk, skillLevel(u)) ? '这个角色没有开启成长，等级不会提高，只能提前解锁' : `${learnState(u, sk)}；${u.squad ? '按成长的等级计算' : '按关卡等级计算'}`)) : null,
         support ? null : h('div.tsrpg-grid2',
             field('攻击方式', select([['normal', '普通技能'], ['mapLine', 'MAP：直线路径攻击'], ['mapArea', 'MAP：指定地块范围攻击']], sk.attackMode, v => {
                 sk.attackMode = v;

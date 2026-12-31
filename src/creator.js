@@ -4,7 +4,7 @@ import { STAT_SCALE, upgradeDesignStats } from './scale.js';
 import { makeProfile, defaultRules, defaultItems, makeItem, DEFAULT_TERRAINS } from './defaults.js';
 import { skillFrom, SCHEMA, designRules, existingContent, normalizeDesign, growthFrom, applyDesign, designItems, arr, str } from './designer.js';
 import { MAX_ACTIONS, usesZone, guardSettings, actionsOf, GAUGE_EFFECTS, enterCost } from './engine.js';
-import { BOOST_STATS, growthConfig, XP_TRIGGERS, GROWTH_FOCUS, GROWTH_STATS, canSetLevel } from './growth.js';
+import { isGrowing, BOOST_STATS, growthConfig, XP_TRIGGERS, GROWTH_FOCUS, GROWTH_STATS, canSetLevel } from './growth.js';
 import { ITEM_EFFECTS, ITEM_WHEN, ITEM_TARGETS, ITEM_AFFECTS, DROP_FROM, normalizeItem } from './items.js';
 import { BUFF_MODES, GAUGE_START, GAUGE_TRIGGERS, GAUGE_LEVELS, normalizeGauge, canUseGauge, SPECIAL_WHO, SPECIAL_AT } from './gauges.js';
 import { kitNames, mapSkills, skillsOnMap } from './kit.js';
@@ -469,6 +469,11 @@ function adviceFor(p) {
         if (p.rules.airTarget === 'antiAir' && all.some(q => q.def.side === 'enemy' && q.def.flying) && !mine.some(q => q.def.flying || q.def.antiAir || q.def.skills.some(s => s.antiAir))) out.push(`${at}：有飞行敌人，但我方没有对空手段`);
     }
     if (!p.maps.length) out.push('还没有地图，玩家需要自己新建地图才能开战');
+    for (const u of p.units) {
+        const late = (u.skills || []).filter(s => s.learn), max = u.squad ? growthConfig(u.growth).maxLevel : 0;
+        if (late.length && u.squad && !isGrowing(u)) out.push(`「${u.name}」没有开启成长，等级不会提高，学不会${late.map(s => `【${s.name}】`).join('')}（写 growth，或去掉 learn）`);
+        else if (max && late.some(s => s.learn > max)) out.push(`「${u.name}」的等级上限是 ${max}，学不会${late.filter(s => s.learn > max).map(s => `【${s.name}】`).join('')}`);
+    }
     const idle = p.units.filter(u => !used.has(u.id));
     if (p.maps.length && idle.length) out.push(`没有出现在任何地图上的单位：${idle.map(u => u.name).join('、')}`);
     if (p.units.some(u => u.side === 'player' && u.kind !== 'object') && !p.units.some(u => /\{\{(user|char)\}\}/.test(`${u.name}${u.aliases}`))) out.push('没有单位的 aliases 写了 {{user}} 或 {{char}}；给玩家和角色本人的单位写上，AI 才能把棋子和故事里的人对上');

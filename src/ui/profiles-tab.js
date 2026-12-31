@@ -15,7 +15,7 @@ import { checkEmbed, markEmbed, storeImported } from './embed-flow.js';
 /** 打包成可以分享的内容：本机图片改为内嵌 */
 async function shareable(p, { personal = true } = {}) {
     const data = profilePayload(p);
-    if (!personal) { resetCleared(data.profile); delete data.profile.wardrobe; } // 自己的通过记录和皮肤不带给别人
+    if (!personal) { resetCleared(data.profile); delete data.profile.wardrobe; for (const u of data.profile.units) for (const s of u.skills || []) delete s.early; } // 自己的通过记录、皮肤和提前解锁的技能不带给别人
     const failed = await inlineImages([data.profile]);
     if (failed.length) toast('warning', `这些单位的立绘文件读取失败，没有带上：${failed.join('、')}`);
     return data;

@@ -10,11 +10,12 @@ import { COMMANDS } from '../commands.js';
 import { applyManualChange } from '../manual.js';
 import { playBattleEvents } from './action-process.js';
 import { exchangePreview, koFate, rangeText, FATE_TEXT } from '../exchange.js';
-import { inSquad, syncGrowth, awardGrowth, growthOf, growthReport, reportLine, commitGrowth, levelOf, mapLevel } from '../growth.js';
+import { inSquad, syncLearned, syncGrowth, awardGrowth, growthOf, growthReport, reportLine, commitGrowth, levelOf, mapLevel } from '../growth.js';
 import { itemLeft, itemTiles, itemArea, itemAffected, itemDamage, itemSummary, itemIntoFog, useItem, battleItems, rollDrops, settleItems, commitItems } from '../items.js';
 import { gaugeBuffText, buffSummary, syncGauges, applyGauges, gainSummary, gaugeWord, gaugeNotice, shownSkills, specialWhen, itemGaugeLabels, itemGaugeChanges } from '../gauges.js';
 import { campPanel } from './camp.js';
 import { stageLabel, lockedBy, nextMap, clearOf, clearedCount, isSkipped, skippedCount, skipTo, stageAfter, unskip, rewardFor, rewardLines, rewardNote, clearReport, commitClear } from '../campaign.js';
+import { hasLessons, learnDialog } from './learn-dialog.js';
 import { skinDialog } from './skin-dialog.js';
 import { attackLocked, isLocked, kitText, lockText } from '../kit.js';
 import { shownPlaces } from '../script.js';
@@ -104,6 +105,7 @@ function renderSetup(app, root) {
         .map(([id, r]) => [unitDefs.get(id), kitText(r.kit, unitDefs.get(id))]).filter(([, t]) => t).map(([u, t]) => `${u.name}${t}`).join('；');
     const ours = [...new Set(placed.map(p => unitDefs.get(p.unitId)))].filter(u => u.side !== 'enemy' && u.kind !== 'object');
     const skinBtn = ours.length ? button('换立绘', () => skinDialog(app, ours), { icon: 'fa-shirt', title: '给角色换皮肤，或使用自己的图片' }) : null;
+    const pupils = ours.filter(hasLessons), learnBtn = pupils.length ? button('学习技能', () => learnDialog(app, pupils), { icon: 'fa-graduation-cap', title: '几级学会哪些技能，也可以直接解锁' }) : null;
     const rewardText = reward.length ? `${clear ? '再次通过' : '通过'}奖励：${reward.join('、')}` : clear && map.reward ? '通过奖励已领取' : '';
     // 用一个临时战场生成任务说明与增援预告
     const preview = E.createBattle(map, app.data.units, app.data.terrains, app.data.unitTypes);
@@ -117,7 +119,7 @@ function renderSetup(app, root) {
         add(root,
             h('div.tsrpg-row',
                 select(app.data.maps.map(m => [m.id, stageLabel(app.data, m)]), map.id, v => { ui.setupMap = v; app.render(); }),
-                button('开始战斗', () => startBattle(app, map), { icon: 'fa-flag', cls: 'primary', disabled: problems.length > 0 }), skinBtn),
+                button('开始战斗', () => startBattle(app, map), { icon: 'fa-flag', cls: 'primary', disabled: problems.length > 0 }), skinBtn, learnBtn),
             problems.map(p => h('div.tsrpg-warn', p)),
             skips,
             kits ? h('div', h('i.fa-solid.fa-ban'), ` 本关技能：${kits}`) : null,
@@ -135,7 +137,7 @@ function renderSetup(app, root) {
             h('b', '选择地图：'),
             select(app.data.maps.map(m => [m.id, `${stageLabel(app.data, m)}（${m.w}×${m.h}）· ${E.MISSION_NAMES[m.mission?.type || 'annihilate']}`]), map.id, v => { ui.setupMap = v; app.render(); }),
             button('开始战斗', () => startBattle(app, map), { icon: 'fa-flag', cls: 'primary', disabled: problems.length > 0 }),
-            skinBtn,
+            skinBtn, learnBtn,
             progress ? h('span.tsrpg-muted', progress) : null,
         ),
         clearText ? h('div.tsrpg-cleared', clearText) : null,
@@ -1046,7 +1048,8 @@ function statusPanel(app, b, u) {
 /** 给场上的单位换立绘 */
 function skinButton(app, u, before) {
     const def = app.data.units.find(x => x.id === u.defId);
-    return def ? h('div.tsrpg-row.tsrpg-skin-row', button('换立绘', () => { before?.(); skinDialog(app, [def], def, u.skinName || ''); }, { icon: 'fa-shirt' })) : null;
+    return def ? h('div.tsrpg-row.tsrpg-skin-row', button('换立绘', () => { before?.(); skinDialog(app, [def], def, u.skinName || ''); }, { icon: 'fa-shirt' }),
+        u.side !== 'enemy' && hasLessons(def) ? button('学习技能', () => { before?.(); learnDialog(app, [def], def, true); }, { icon: 'fa-graduation-cap' }) : null) : null;
 }
 
 /** 技能、特质、状态的说明直接写出来，手机上也能看 */
@@ -1055,6 +1058,7 @@ function unitNotes(b, u) {
         ...(u.traits || []).map(t => [t.temp ? `临时强化：${boostName(t)}` : `特质：${t.name}`, [t.desc, E.traitSummary(t)].filter(Boolean).join('　')]),
         ...(u.statuses || []).map(st => [`${E.effectLabel(st)} · ${st.turns}回合`, E.EFFECTS[st.type]?.help || '']),
         ...shownSkills(b, u).map(sk => [sk.name, [skillInfo(b, u, sk), sk.desc].filter(Boolean).join('　')]),
+        ...(u.side === 'enemy' ? [] : u.unlearned || []).map(sk => [`${sk.name}（未学会）`, `Lv.${sk.learn} 学会　${skillSummary(sk, b.unitTypes)}`]),
     ];
     return lines.length ? h('dl.tsrpg-unit-notes', lines.map(([name, text]) => [h('dt', name), h('dd', text)])) : null;
 }
@@ -1212,6 +1216,7 @@ function syncBindings(app, b) {
     }
     // 成长开关与等级：本场还没有获得经验的单位随资料卡更新
     if (syncGrowth(b, app.data.units)) changed = true;
+    if (syncLearned(b, app.data.units)) changed = true;
     if (syncGauges(b, app.data)) changed = true;
     if (!b.unitTypes) { b.unitTypes = E.battleUnitTypes(app.data.unitTypes); changed = true; }
     if (!b.dropSeed) { b.dropSeed = Math.random().toString(36).slice(2); changed = true; }
