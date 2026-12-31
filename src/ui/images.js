@@ -48,13 +48,14 @@ export function pickImage() {
     });
 }
 
-/** 单位上存放图片地址的字段 */
-const eachImage = profiles => profiles.flatMap(p => p.units || []).flatMap(u => ['portrait', 'avatar'].filter(k => u[k]).map(k => [u, k]));
+/** 存放图片地址的字段：单位、单位的其他立绘、玩家自己的皮肤。返回 [对象, 字段, 单位名] */
+const eachImage = profiles => profiles.flatMap(p => (p.units || []).flatMap(u => [u, ...(u.looks || []), ...(p.wardrobe?.[u.id]?.own || [])].map(o => [o, u.name])))
+    .flatMap(([o, name]) => ['portrait', 'avatar'].filter(k => o[k]).map(k => [o, k, name]));
 
 /** 分享前：把本机图片换成内嵌图片（直接修改传入的资料卡副本）。返回没能读取的单位名 */
 export async function inlineImages(profiles) {
     const failed = new Set();
-    for (const [u, k] of eachImage(profiles)) {
+    for (const [u, k, name] of eachImage(profiles)) {
         if (!isLocalImage(u[k])) continue;
         try {
             const res = await fetch(u[k].replace(/^\/?/, '/'));
@@ -62,7 +63,7 @@ export async function inlineImages(profiles) {
             u[k] = await readUrl(await shrink(await res.blob(), EMBEDDED));
         } catch {
             if (k === 'portrait') u[k] = ''; else delete u[k];
-            failed.add(u.name);
+            failed.add(name);
         }
     }
     return [...failed];

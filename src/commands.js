@@ -1,5 +1,6 @@
 // 战场指令：剧情同步时，插件 LLM 从剧情中读出的战场变化（damage E1 250 落石 …）
 // 解析 → 校验 → 应用。全部是纯逻辑，不依赖 SillyTavern。
+import { takeRole } from './roles.js';
 import {
     EFFECTS, alive, getUnit, loseHp, grantTempHp, terrainAt, enterCost, unitAt, inBounds, effectLabel, makeBattleUnit, judge,
 } from './engine.js';
@@ -174,6 +175,7 @@ export function applyCommand(b, c, opt) {
             b.spawnCount[def.id] = (b.spawnCount[def.id] || 0) + 1;
             b.nextUid = (b.nextUid || 1);
             const u = makeBattleUnit(atLevel(def, mapLevel(b.levels, def)), `r${b.nextUid++}`, `${def.name}·${b.spawnCount[def.id]}`, x, y);
+            takeRole(b, u);
             u.acted = true;
             b.units.push(u);
             return { ...ev, actor: ref(u), at: { x, y }, terrain: terrainAt(b, x, y).name, reason: reasonFrom(3) };

@@ -1,6 +1,7 @@
 // 浮动主面板：标签页切换、拖动、尺寸记忆
 import { h, clear, button, useTiles, usePortraits } from './dom.js';
 import { pictureOf } from '../portraits.js';
+import { pictureSource } from '../roles.js';
 import { renderBattleTab, newBattleUi } from './battle.js';
 import { renderUnitsTab, renderTypesTab, renderTerrainsTab, renderMapsTab, newEditorUi } from './editors.js';
 import { renderSettingsTab } from './settings.js';
@@ -373,7 +374,7 @@ export class App {
         const s = this.settings;
         useTiles(s.ui.tiles !== false);
         const avatars = ST.chatAvatars(), defs = new Map(this.data.units.map(u => [u.id, u]));
-        usePortraits((u, kind) => pictureOf(defs.get(u.defId || u.id) || u, kind, avatars), s.ui.faces !== false);
+        usePortraits((u, kind) => pictureOf(pictureSource(this.data, u, defs, s.ui.stageLooks !== false), kind, avatars), s.ui.faces !== false);
         if (!TABS.some(t => t[0] === s.ui.tab)) s.ui.tab = 'battle';
         this.renderTabs();
         const scroll = this.body.scrollTop;

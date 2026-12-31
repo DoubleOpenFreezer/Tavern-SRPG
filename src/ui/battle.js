@@ -15,6 +15,7 @@ import { itemLeft, itemTiles, itemArea, itemAffected, itemDamage, itemSummary, i
 import { gaugeBuffText, buffSummary, syncGauges, applyGauges, gainSummary, gaugeWord, gaugeNotice, shownSkills, specialWhen, itemGaugeLabels, itemGaugeChanges } from '../gauges.js';
 import { campPanel } from './camp.js';
 import { stageLabel, lockedBy, nextMap, clearOf, clearedCount, isSkipped, skippedCount, skipTo, stageAfter, unskip, rewardFor, rewardLines, rewardNote, clearReport, commitClear } from '../campaign.js';
+import { skinDialog } from './skin-dialog.js';
 import { shownPlaces } from '../script.js';
 import { recordCheckpoint, rewindBattle, checkpointTitle, onLine } from '../history.js';
 
@@ -88,7 +89,7 @@ function renderSetup(app, root) {
     const terr = id => app.data.terrains.find(t => t.id === id) || { name: id, color: '#999' };
     const unitDefs = new Map(app.data.units.map(u => [u.id, u]));
     const placed = map.placements.filter(p => unitDefs.has(p.unitId));
-    const all = placed.map(p => ({ ...unitDefs.get(p.unitId), x: p.x, y: p.y, badge: mapLevel(map.levels, unitDefs.get(p.unitId), p.level) }));
+    const all = placed.map(p => ({ ...unitDefs.get(p.unitId), defId: p.unitId, skin: map.roles?.[p.unitId]?.look, x: p.x, y: p.y, badge: mapLevel(map.levels, unitDefs.get(p.unitId), p.level) }));
     const counts = side => all.filter(u => u.side === side && u.kind !== 'object').length;
     const problems = E.validateMission(map, app.data.units, app.data.terrains);
     const lock = lockedBy(app.data, map), clear = clearOf(app.data, map), reward = rewardLines(app.data, rewardFor(app.data, map));
@@ -96,6 +97,10 @@ function renderSetup(app, root) {
     const progress = app.data.ordered || clearedCount(app.data) ? `已通过 ${clearedCount(app.data)}/${app.data.maps.length}${skippedCount(app.data) ? `，跳过 ${skippedCount(app.data)}` : ''}` : '';
     const skips = skipRow(app, map, lock);
     const clearText = clear ? `✓ 已通过${clear.minor ? '（次要目标）' : ''}${clear.times > 1 ? ` ${clear.times} 次` : ''}${clear.turn ? `，最快 ${clear.turn} 回合` : ''}` : '';
+    const boosts = Object.entries(map.roles || {}).filter(([id, r]) => r.boost && placed.some(p => p.unitId === id) && !(map.fog?.enabled && unitDefs.get(id).side === 'enemy'));
+    const boostText = boosts.map(([id, r]) => `${unitDefs.get(id).name}【${r.boost.name || '临时强化'}】${E.traitSummary(r.boost)}`).join('；');
+    const ours = [...new Set(placed.map(p => unitDefs.get(p.unitId)))].filter(u => u.side !== 'enemy' && u.kind !== 'object');
+    const skinBtn = ours.length ? button('换立绘', () => skinDialog(app, ours), { icon: 'fa-shirt', title: '给角色换皮肤，或使用自己的图片' }) : null;
     const rewardText = reward.length ? `${clear ? '再次通过' : '通过'}奖励：${reward.join('、')}` : clear && map.reward ? '通过奖励已领取' : '';
     // 用一个临时战场生成任务说明与增援预告
     const preview = E.createBattle(map, app.data.units, app.data.terrains, app.data.unitTypes);
@@ -109,7 +114,7 @@ function renderSetup(app, root) {
         add(root,
             h('div.tsrpg-row',
                 select(app.data.maps.map(m => [m.id, stageLabel(app.data, m)]), map.id, v => { ui.setupMap = v; app.render(); }),
-                button('开始战斗', () => startBattle(app, map), { icon: 'fa-flag', cls: 'primary', disabled: problems.length > 0 })),
+                button('开始战斗', () => startBattle(app, map), { icon: 'fa-flag', cls: 'primary', disabled: problems.length > 0 }), skinBtn),
             problems.map(p => h('div.tsrpg-warn', p)),
             skips,
             clearText || rewardText ? h('div.tsrpg-muted', [clearText, rewardText].filter(Boolean).join('　')) : null,
@@ -126,11 +131,13 @@ function renderSetup(app, root) {
             h('b', '选择地图：'),
             select(app.data.maps.map(m => [m.id, `${stageLabel(app.data, m)}（${m.w}×${m.h}）· ${E.MISSION_NAMES[m.mission?.type || 'annihilate']}`]), map.id, v => { ui.setupMap = v; app.render(); }),
             button('开始战斗', () => startBattle(app, map), { icon: 'fa-flag', cls: 'primary', disabled: problems.length > 0 }),
+            skinBtn,
             progress ? h('span.tsrpg-muted', progress) : null,
         ),
         clearText ? h('div.tsrpg-cleared', clearText) : null,
         skips,
         rewardText ? h('div', h('i.fa-solid.fa-gift'), ` ${rewardText}`) : null,
+        boostText ? h('div', h('i.fa-solid.fa-bolt'), ` 本关强化：${boostText}`) : null,
         h('div.tsrpg-mission', h('i.fa-solid.fa-bullseye'), ' ', missionText(preview)),
         preview.fog.enabled ? h('div.tsrpg-muted', h('i.fa-solid.fa-smog'), ` 战争迷雾：只能看到我方视野内的敌人${preview.fog.ai ? '，敌人同样只知道看得见的我方单位' : '，敌人知道我方所有单位的位置'}。`) : null,
         upcomingWaves(preview) ? h('div.tsrpg-muted', h('i.fa-solid.fa-people-group'), ` 增援：${upcomingWaves(preview)}`) : null,
@@ -624,6 +631,9 @@ function actionsText(b, u) {
     return more || (E.actionsOf(u) > 1 && !u.acted) ? `还可行动 ${more + 1} 次` : '';
 }
 
+/** 临时强化后面标出剩余回合 */
+const boostName = t => t.temp ? `⚡${t.name}${t.turns ? ` · ${t.turns}回合` : ''}` : t.name;
+
 /** 棋盘角落的角色面板：立绘站在上沿，属性、变量、状态、特质和技能都列出来；技能说明在「状态」里 */
 function infoCard(b, u, rules) {
     const portrait = portraitImg(u), pct = Math.round((u.hp / u.maxHp) * 100), taunt = E.taunters(b, u), skills = shownSkills(b, u);
@@ -644,7 +654,7 @@ function infoCard(b, u, rules) {
         taunt.length ? h('small.tsrpg-warn', `被嘲讽：只能攻击${taunt.map(t => t.name).join('、')}`) : null,
         gaugeChips(u),
         chips('', (u.statuses || []).map(st => h(`span.tsrpg-chip${E.EFFECTS[st.type]?.debuff ? '.debuff' : ''}`, `${E.effectLabel(st)} · ${st.turns}回合`))),
-        chips('.tsrpg-info-extra', (u.traits || []).map(t => h('span.tsrpg-chip.trait', t.name)),
+        chips('.tsrpg-info-extra', (u.traits || []).map(t => h(`span.tsrpg-chip.trait${t.temp ? '.temp' : ''}`, boostName(t))),
             skills.map(sk => h(`span.tsrpg-chip.skill${sk.special ? '.special' : ''}${E.skillUsable(sk, u) && E.specialReady(b, u, sk) ? '' : '.off'}`, `${sk.name}${sk.cdLeft > 0 ? ` ⏳${E.readyTurn(b, u, sk)}回合` : ''}`)))))];
 }
 
@@ -692,7 +702,7 @@ function unitCard(b, u, compact = false, rules = null, mini = false, art = true)
         xpBar(growthOf(b, u)),
         statGrid(u, rules, b),
         (u.traits || []).length ? h('div.tsrpg-statuses', u.traits.map(t =>
-            h('span.tsrpg-chip', { title: `${t.desc || ''}\n${E.traitSummary(t)}` }, `特质：${t.name}`))) : null,
+            h(`span.tsrpg-chip${t.temp ? '.temp' : ''}`, { title: `${t.desc || ''}\n${E.traitSummary(t)}` }, t.temp ? boostName(t) : `特质：${t.name}`))) : null,
         (u.statuses || []).length ? h('div.tsrpg-statuses', u.statuses.map(st => {
             const def = E.EFFECTS[st.type] || {};
             return h(`span.tsrpg-chip${def.debuff ? '.debuff' : ''}`, { title: def.help || '' }, `${E.effectLabel(st)} · ${st.turns}回合`);
@@ -998,13 +1008,19 @@ function statusPanel(app, b, u) {
     return h('div.tsrpg-pinned', art ? h('div.tsrpg-pinned-art', art) : null,
         h('div.tsrpg-pinned-box', { 'data-scroll': `status-${u.uid}`, role: 'region', 'aria-label': `${u.name}的状态` },
             button('', () => { app.bs.status = null; app.render(); }, { icon: 'fa-xmark', cls: 'tsrpg-card-more', title: '收起' }),
-            unitCard(b, u, false, app.data.rules, false, false), notes));
+            unitCard(b, u, false, app.data.rules, false, false), skinButton(app, u), notes));
+}
+
+/** 给场上的单位换立绘 */
+function skinButton(app, u, before) {
+    const def = app.data.units.find(x => x.id === u.defId);
+    return def ? h('div.tsrpg-row.tsrpg-skin-row', button('换立绘', () => { before?.(); skinDialog(app, [def], def, u.skinName || ''); }, { icon: 'fa-shirt' })) : null;
 }
 
 /** 技能、特质、状态的说明直接写出来，手机上也能看 */
 function unitNotes(b, u) {
     const lines = [
-        ...(u.traits || []).map(t => [`特质：${t.name}`, [t.desc, E.traitSummary(t)].filter(Boolean).join('　')]),
+        ...(u.traits || []).map(t => [t.temp ? `临时强化：${boostName(t)}` : `特质：${t.name}`, [t.desc, E.traitSummary(t)].filter(Boolean).join('　')]),
         ...(u.statuses || []).map(st => [`${E.effectLabel(st)} · ${st.turns}回合`, E.EFFECTS[st.type]?.help || '']),
         ...shownSkills(b, u).map(sk => [sk.name, [skillInfo(b, u, sk), sk.desc].filter(Boolean).join('　')]),
     ];
@@ -1018,7 +1034,7 @@ function unitDialog(app, b, u) {
         onmousedown: e => { if (e.target === overlay) close(); },
         onkeydown: e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } },
     }, h('div.tsrpg-dialog.tsrpg-unit-dialog', { role: 'dialog', 'aria-modal': 'true', 'aria-label': `${u.name}的资料` },
-        h('div.tsrpg-unit-sheet', unitCard(b, u, false, app.data.rules), unitNotes(b, u)),
+        h('div.tsrpg-unit-sheet', unitCard(b, u, false, app.data.rules), skinButton(app, u, close), unitNotes(b, u)),
         h('div.tsrpg-row', done)));
     app.panel.append(overlay);
     done.focus();

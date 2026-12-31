@@ -90,6 +90,8 @@ function formatLlm(e) {
         case 'spawn': return `【剧情】${a} 出现在 ${pos(e.at)}${e.terrain}${why}`;
         case 'side': return `【剧情】${a} 改变立场，从${SIDE_NAMES[e.from]}变为${SIDE_NAMES[e.to]}${why}`;
         case 'terrain': return `【剧情】${pos(e.at)}${e.tiles?.length > 1 ? `等 ${e.tiles.length} 格` : ''} 的${e.from}变成了${e.to}${why}`;
+        case 'look': return `【剧情】${a} ${e.label ? `的模样变成了「${e.label}」` : '恢复了平时的模样'}${why}`;
+        case 'boost': return `【剧情】${a} 获得临时强化【${e.label}】${e.summary ? `（${e.summary}${e.turns ? `，持续 ${e.turns} 回合` : ''}）` : ''}${e.desc ? `：${e.desc}` : ''}${why}`;
         case 'end': return `【剧情】战斗结束：${e.result === 'victory' ? '我方胜利' : '我方战败'}${why}`;
         default: return `【剧情】${e.raw || ''}`;
     }

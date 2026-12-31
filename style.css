@@ -924,10 +924,10 @@ button.tsrpg-chip:focus-visible { outline: 2px solid var(--tsrpg-accent); outlin
 
 /* 技能特写 */
 .tsrpg-board-wrap { position: relative; }
-.tsrpg-cutin { position: absolute; z-index: 5; left: 0; right: 0; top: 50%; height: min(120px, 60%); transform: translateY(-50%); overflow: hidden; pointer-events: none; background: linear-gradient(100deg, #163a7d, #2f6fd6 60%, #163a7d); border-block: 2px solid rgba(255, 255, 255, 0.85); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.6); animation: tsrpg-cutin 0.22s ease-out; }
+.tsrpg-cutin { position: absolute; z-index: 5; left: 0; right: 0; top: 50%; height: min(clamp(120px, 30%, 240px), 60%); transform: translateY(-50%); overflow: hidden; pointer-events: none; background: linear-gradient(100deg, #163a7d, #2f6fd6 60%, #163a7d); border-block: 2px solid rgba(255, 255, 255, 0.85); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.6); animation: tsrpg-cutin 0.22s ease-out; }
 .tsrpg-cutin.side-enemy { background: linear-gradient(100deg, #651010, #c62828 60%, #651010); }
 .tsrpg-cutin.side-ally { background: linear-gradient(100deg, #174f27, #2e9d4a 60%, #174f27); }
-.tsrpg-cutin > .tsrpg-portrait { position: absolute; left: 0; top: 0; bottom: 0; width: 62%; -webkit-mask-image: linear-gradient(90deg, #000 70%, transparent); mask-image: linear-gradient(90deg, #000 70%, transparent); }
+.tsrpg-cutin > .tsrpg-portrait { position: absolute; left: 4%; top: 0; bottom: 0; aspect-ratio: 2.2; max-width: 62%; -webkit-mask-image: linear-gradient(90deg, transparent, #000 15%, #000 80%, transparent); mask-image: linear-gradient(90deg, transparent, #000 15%, #000 80%, transparent); }
 .tsrpg-cutin-text { position: absolute; right: 16px; bottom: 12px; max-width: 60%; text-align: right; color: #fff; text-shadow: 0 0 4px #000, 0 1px 4px #000; }
 .tsrpg-cutin-text > small, .tsrpg-cutin-text > b { display: block; }
 .tsrpg-cutin-text > b { font-size: 22px; line-height: 1.2; }
@@ -1155,3 +1155,23 @@ button.tsrpg-chip:focus-visible { outline: 2px solid var(--tsrpg-accent); outlin
 
 /* 开战准备：地图名至少留出几个字的宽度，放不下时进度换到下一行 */
 #tsrpg-panel .tsrpg-map-pick select { min-width: 10.5em; }
+
+/* 其他立绘与换肤 */
+.tsrpg-looks { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.tsrpg-look-list { display: flex; flex-wrap: wrap; gap: 10px; }
+.tsrpg-look-tile { width: 104px; padding: 5px; display: flex; flex-direction: column; align-items: center; gap: 3px; font: inherit; font-size: 12.5px; color: inherit; cursor: pointer; border: 2px solid transparent; border-radius: 12px; background: var(--tsrpg-surface-2); }
+.tsrpg-look-tile:hover { background: var(--tsrpg-hover); }
+.tsrpg-look-tile.active { border-color: var(--tsrpg-accent); background: var(--tsrpg-accent-soft); }
+.tsrpg-look-tile > .tsrpg-portrait { position: relative; width: 90px; height: 130px; border-radius: 8px; pointer-events: none; }
+.tsrpg-look-tile > .tsrpg-portrait.empty { display: grid; place-items: center; color: var(--tsrpg-muted); }
+.tsrpg-look-tile > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tsrpg-look-tile > small { color: var(--tsrpg-muted); }
+.tsrpg-look-form { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 10px; background: color-mix(in srgb, var(--tsrpg-fg) 5%, transparent); }
+.tsrpg-look-form > .tsrpg-row > input.text_pole { flex: 1 1 140px; width: auto; min-width: 0; margin: 0; }
+.tsrpg-overlay > .tsrpg-skin-dialog { width: min(620px, 94%); display: flex; flex-direction: column; gap: 10px; }
+.tsrpg-skin-row { padding: 0 14px 4px; }
+.tsrpg-roles { display: flex; flex-direction: column; gap: 10px; padding-top: 6px; }
+.tsrpg-role > .tsrpg-guard-row > span { flex: 1 1 120px; }
+.tsrpg-role > .tsrpg-guard-row > select { flex: 0 1 200px; }
+.tsrpg-role > .tsrpg-story-act { margin-top: 6px; }
+.tsrpg-chip.temp, .tsrpg-card.info .tsrpg-chip.temp { color: var(--tsrpg-accent); border: 1px solid var(--tsrpg-accent); background: var(--tsrpg-accent-soft); }

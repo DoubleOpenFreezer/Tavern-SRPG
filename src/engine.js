@@ -4,6 +4,7 @@
 const IMPASSABLE = Infinity;
 
 import { runScript, spawnsLater, scriptRefs } from './script.js';
+import { battleRoles, takeRole, tickBoosts } from './roles.js';
 import { cleanZone, inZone, zoneParts } from './zone.js';
 import { STAT_SCALE } from './scale.js';
 import { atLevel, mapLevel } from './growth.js';
@@ -494,12 +495,12 @@ export function traitEffects(u) {
 }
 
 export function traitSummary(t) {
-    return (t.effects || []).filter(e => TRAIT_EFFECTS[e.type]).map(e => {
+    return [...(t.hp ? [`最大HP+${t.hp}%`] : []), ...(t.effects || []).filter(e => TRAIT_EFFECTS[e.type]).map(e => {
         const d = TRAIT_EFFECTS[e.type], value = Math.max(0, Number(e.value) || 0);
         if (d.stat) return `${d.stat === 'vision' ? '视野' : d.stat.toUpperCase()}${d.sign > 0 ? '+' : '-'}${value}${d.flat || e.flat ? (['mov', 'vision'].includes(d.stat) ? '格' : '点') : '%'}`;
         if (e.type === 'attract') return `${value ? value + '格内' : '全图'}敌人优先攻击自己`;
         return `自己阵营回合开始恢复${value}${e.type === 'regen' ? '%最大HP' : 'HP'}`;
-    }).join('、');
+    })].join('、');
 }
 
 // 变量增益：变量主人按当前数值得到的常驻效果（gauge.buffs = [{ type, value, mode, at, flat }]），由 gauges.js 定义。
@@ -2211,6 +2212,11 @@ function startTurnEffects(b, side) {
         });
         if (ended.length) events.push(fogTag(b, u, { type: 'statusEnd', turn: b.turn, actor: ref(u), effects: ended, ...(lostTemp ? { tempLost: lostTemp } : {}) }));
     }
+    // 限时的临时强化：每到我方阶段开始算过了一回合
+    if (side === 'player') for (const u of alive(b)) {
+        const ended = tickBoosts(u);
+        if (ended.length) events.push(fogTag(b, u, { type: 'statusEnd', turn: b.turn, actor: ref(u), effects: ended, hpAfter: u.hp, maxHp: u.maxHp }));
+    }
     return events;
 }
 
@@ -2256,6 +2262,7 @@ export function spawnWave(b, w, story = false) {
         b.spawnCount[def.id] = (b.spawnCount[def.id] || 0) + 1;
         const u = makeBattleUnit(atLevel(def, level), `r${b.nextUid++}`, story && !(Number(w.count) > 1) && !b.units.some(x => x.name === def.name) ? def.name : `${def.name}·增援${b.spawnCount[def.id]}`, pos[0], pos[1]);
         if (sneaking(b) && team(u) === 'E') Object.assign(u, guardFields(u, b.w));
+        takeRole(b, u);
         u.acted = !(story && side === 'player' && b.phase === 'player'); // 增援出现的回合不行动
         b.units.push(u);
         spawned.push(ref(u));
@@ -2529,12 +2536,13 @@ export function createBattle(map, unitDefs, terrainDefs, unitTypes = []) {
     const placements = (map.placements || []).filter(p => defs.has(p.unitId));
     const count = {};
     placements.forEach(p => { count[p.unitId] = (count[p.unitId] || 0) + 1; });
-    const seen = {};
+    const seen = {}, roles = battleRoles(map, defs);
     const units = placements.map((p, i) => {
         const d = defs.get(p.unitId);
         seen[d.id] = (seen[d.id] || 0) + 1;
         const suffix = count[d.id] > 1 ? (LETTERS[seen[d.id] - 1] || seen[d.id]) : '';
         const u = makeBattleUnit(atLevel(d, mapLevel(map.levels, d, p.level)), `u${i}`, d.name + suffix, p.x, p.y);
+        takeRole({ roles }, u);
         return map.mission?.type === 'stealth' && d.side === 'enemy' ? Object.assign(u, guardFields(p, map.w)) : u;
     });
     const reinforcements = (map.reinforcements || [])
@@ -2542,7 +2550,7 @@ export function createBattle(map, unitDefs, terrainDefs, unitTypes = []) {
         .map(w => { const d = defs.get(w.unitId); return { ...structuredClone(w), side: d.side, level: mapLevel(map.levels, d, w.level) }; });
     const unitDefs2 = {}, cast = scriptRefs(map.script).units.filter(id => defs.has(id));
     // 立绘始终从资料卡读取，不随战场存档复制
-    [...reinforcements.map(w => w.unitId), ...cast].forEach(id => { const { portrait, avatar, face, pose, ...def } = defs.get(id); unitDefs2[id] = structuredClone(def); });
+    [...reinforcements.map(w => w.unitId), ...cast].forEach(id => { const { portrait, avatar, face, pose, looks, ...def } = defs.get(id); unitDefs2[id] = structuredClone({ ...def, ...(looks ? { looks: looks.map(l => ({ id: l.id, name: l.name })) } : {}) }); });
     const b = {
         active: true,
         statScale: STAT_SCALE,
@@ -2559,6 +2567,7 @@ export function createBattle(map, unitDefs, terrainDefs, unitTypes = []) {
         reinforcements,
         unitDefs: unitDefs2,
         ...(map.levels ? { levels: { ...map.levels } } : {}),
+        ...(Object.keys(roles).length ? { roles } : {}),
         ...(usesZone(map.mission) && cleanZone(map.zone, map.w, map.h) ? { zone: cleanZone(map.zone, map.w, map.h) } : {}),
         ...(map.script?.length ? { script: structuredClone(map.script) } : {}),
         reinfFired: {},

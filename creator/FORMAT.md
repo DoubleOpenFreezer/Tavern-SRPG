@@ -34,10 +34,12 @@
     "zone": [{ "x": 12, "y": 3, "w": 1, "h": 3 }],
     "fog": { "enabled": false, "ai": true },
     "reinforcements": [{ "unit": "单位名", "x": 12, "y": 4, "count": 1, "startTurn": 2, "every": 0, "times": 0, "level": 0 }],
+    "roles": [{ "unit": "单位名", "look": "立绘名", "boost": { "name": "强化名", "desc": "说明", "hp": 0, "effects": [{ "type": "特质效果 id", "value": 30, "flat": false }] } }],
     "script": [{ "name": "剧情名",
       "when": { "type": "start|turn|down|hp|reach|meet|shift|victory|defeat", "who": "单位名或阵营", "with": "单位名或阵营", "turn": 2, "count": 1, "pct": 50, "zone": [{ "x": 6, "y": 3, "w": 1, "h": 3 }], "show": false },
-      "do": [{ "type": "talk|note|spawn|leave|side|hp|status|terrain|mission|end", "who": "单位名或阵营", "text": "台词", "unit": "单位名", "x": 12, "y": 4, "count": 1, "level": 0,
-        "side": "player|ally|enemy", "amount": -30, "effect": "状态 id", "value": 30, "turns": 2, "terrain": "地形名", "zone": [{ "x": 6, "y": 3, "w": 1, "h": 1 }],
+      "do": [{ "type": "talk|note|spawn|leave|side|hp|status|look|boost|terrain|mission|end", "who": "单位名或阵营", "text": "台词", "look": "立绘名", "unit": "单位名", "x": 12, "y": 4, "count": 1, "level": 0,
+        "side": "player|ally|enemy", "amount": -30, "effect": "状态 id", "value": 30, "turns": 2, "name": "强化名", "desc": "说明", "hp": 0, "effects": [{ "type": "特质效果 id", "value": 30, "flat": false }],
+        "terrain": "地形名", "zone": [{ "x": 6, "y": 3, "w": 1, "h": 1 }],
         "mission": { "type": "annihilate|defend|assault|escape|escort|capture|chase", "turns": 0, "lossLimit": 1, "need": 1, "hold": 2 }, "result": "victory|defeat" }] }] }]
 }
 ```
@@ -54,8 +56,9 @@
 - 次要目标 mission.fallback（可省略）：主要任务失败、但我方还有人时，不判负而是转入它，完成了仍算胜利。字段与 mission 相同，turns 从转入时算起；类型要与主要任务不同，且不能是 stealth。适合苛刻的任务，例如潜入被发现后转 annihilate 或 escape，追击让目标逃脱后转 annihilate，守城失守后转 escape。noReward=true 时靠次要目标获胜不发通过奖励。没有合理的后备就省略，不要每关都加。
 - 关卡剧情 script（可省略）：when 满足时，do 里的效果依次发生，每个剧情一场只触发一次。只写该类型用到的字段。who 写单位名，或用 player、ally、enemy 代表阵营。
   - when.type：start 战斗开始；turn 第 turn 回合开始；down：who 倒下累计 count 名；hp：who 的 HP 降到 pct% 以下；reach：who 停在 zone 的任一格（show=true 时在战场上标出，埋伏就不要标）；meet：who 与 with 相邻；shift 转入次要目标；victory 胜利；defeat 失败（后两种只能用 talk 和 note）。
-  - do.type：talk 台词（who 是说话的单位，省略＝旁白；text 每条一两句）；note 只告诉叙述 AI 的提示；spawn 让 unit 在 x、y 登场 count 名；leave 让 who 离场（不算倒下）；side 让 who 改投 side；hp 按最大 HP 的 amount% 增减（负数为受伤，不会致死）；status 给 who 附加 effect（value、turns），可选 atk_up 攻击力上升、matk_up 魔攻上升、def_up 防御力上升、mdef_up 魔防上升、agi_up 敏捷上升、mov_up 移动力上升、vision_up 视野上升、regen 持续恢复、temp_hp 临时HP、taunt 嘲讽、cover_area 范围援护、atk_down 攻击力下降、matk_down 魔攻下降、def_down 防御力下降、mdef_down 魔防下降、agi_down 敏捷下降、mov_down 移动力下降、vision_down 视野下降、reveal 暴露行踪、poison 中毒、stun 眩晕、seal_defend 封印防御、seal_counter 封印反击、break 破防；terrain 把 zone 变成 terrain；mission 改变任务（turns 从这一回合算起）；end 直接以 result 结束，text 写原因。
+  - do.type：talk 台词（who 是说话的单位，省略＝旁白；text 每条一两句；look 可以指定这一句显示的立绘名）；note 只告诉叙述 AI 的提示；spawn 让 unit 在 x、y 登场 count 名；leave 让 who 离场（不算倒下）；side 让 who 改投 side；hp 按最大 HP 的 amount% 增减（负数为受伤，不会致死）；status 给 who 附加 effect（value、turns），可选 atk_up 攻击力上升、matk_up 魔攻上升、def_up 防御力上升、mdef_up 魔防上升、agi_up 敏捷上升、mov_up 移动力上升、vision_up 视野上升、regen 持续恢复、temp_hp 临时HP、taunt 嘲讽、cover_area 范围援护、atk_down 攻击力下降、matk_down 魔攻下降、def_down 防御力下降、mdef_down 魔防下降、agi_down 敏捷下降、mov_down 移动力下降、vision_down 视野下降、reveal 暴露行踪、poison 中毒、stun 眩晕、seal_defend 封印防御、seal_counter 封印反击、break 破防；look 把 who 的立绘换成 look（单位已有的立绘名，省略＝恢复；没有列出立绘的单位不要用）；boost 给 who 临时强化（name 名称、desc 表现、hp 最大 HP 提高 %、effects 特质效果，turns 0＝到战斗结束），适合觉醒、暴走、受到祝福的时刻，不写回角色资料；terrain 把 zone 变成 terrain；mission 改变任务（turns 从这一回合算起）；end 直接以 result 结束，text 写原因。
   - 剧情先于胜负判定：最后的敌人倒下时触发的援军会让战斗继续。剧情里登场的单位也要写在 units 里，不必放进 placements。每张地图 2–5 个就够，让开场、转折和结局各有一段，不要打断太多次。
+- 关卡角色设定 roles（可省略）：某个单位只在这一关使用的立绘 look（单位已有的立绘名）和临时强化 boost（写法同剧情的 boost），登场时就生效，不影响其他关卡和角色资料。
 - 潜入战：被发现之前，敌人不会攻击，只看得见面前 3 格宽、深度等于 vision 的矩形，不看背后和两侧；墙挡住视线，conceal 地形只在近处被看见。placements 里的敌人用 look 写初始朝向，patrol 写行动规律：still 不动，turn 每回合顺时针转 90 度，walk 每回合沿朝向走最多 2 格，走到 leg 格（0＝遇到障碍为止）或被挡住时用一回合掉头。我方行动结束时站在警戒范围里、或攻击敌人却没有击倒就会被发现。设计时用墙和树丛留出能躲的地方，让守卫的范围有空档，起始位置不能在警戒范围内，守卫 vision 3–4 为宜；一般都要写 fallback。look、patrol、leg 只在潜入战里有效，其他任务省略。
 - AI 行为 ai：aggressive 主动出击、defensive 原地迎击、stationary 固守不动、ranged 远程游击、flee 逃跑。
 - 技能 kind=support 为辅助，target 决定作用对象（tile＝传送到空地）；伤害技能的 power 为威力百分比。cooldown 为冷却回合。
@@ -106,6 +109,7 @@
 - 单位的 `portrait` 立绘：`http(s)://` 或 `data:image/…;base64,` 图片地址，或相对于设计文件的本地图片路径（如 `images/艾琳.png`，由命令行工具内嵌进角色卡），`char`＝当前角色卡头像，`user`＝用户头像，`none`＝不显示；省略时按 `{{char}}` / `{{user}}` 别名自动使用头像。没有现成图片就省略，不要编造地址。用在状态卡、交战确认和技能特写。
 - 单位的 `avatar` 头像：写法同 `portrait`，用在棋子上；省略时从立绘自动截取头部，通常不用写。
 - 单位的 `face` 头像取景：`x` / `y` 是横向 / 纵向位置（0–100，y 越小越靠上），`zoom` 是放大倍数（1–5）。`pose` 是立绘的取景，写法相同。两者省略时会按图片内容自动取景，通常不用写。
+- 单位的 `looks` 其他立绘：`"looks": [{ "name": "黑化", "portrait": "images/艾琳-黑化.png", "hidden": true }]`。图片写法同 `portrait`，也可以写 `avatar`、`face`、`pose`。玩家可以把它当皮肤换上；`hidden: true` 则玩家选不到，只由关卡的 `roles` 和剧情的 look、talk 使用（避免剧透）。没有图片就不要写。
 - 单位的 `mapReckless: false`：AI 使用 MAP 攻击时会避免误伤同伴。
 - `rules` 战斗规则，只写要改的：`{"formula":"diminishing","defenseScale":600,"defenseReduction":50,"variance":5,"counter":true,"minDamage":50,"hitEnabled":true,"baseHit":95,"agiFactor":3,"toughness":"all","airTarget":"all"}`。可选值：formula = diminishing|subtract|ratio；toughness = all|player|off；airTarget = all|antiAir。
 - `aliases` 可以写 `{{user}}` 和 `{{char}}`，会替换成真实名字。

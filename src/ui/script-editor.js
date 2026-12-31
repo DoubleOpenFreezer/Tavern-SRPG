@@ -2,6 +2,7 @@
 import { h, button, select, field, numInput, textInput, textArea, checkbox } from './dom.js';
 import { WHEN, DO, SIDE_WORDS, cleanWhen, cleanDo, setScript, scriptProblems, storyEffects, whenText } from '../script.js';
 import { EFFECTS, MISSION_NAMES } from '../engine.js';
+import { boostFields, newBoost } from './roles-editor.js';
 import { zoneText } from '../zone.js';
 import { uid } from '../defaults.js';
 
@@ -45,7 +46,11 @@ export function scriptEditor(app, m) {
         const sides = Object.entries(SIDE_WORDS);
         const has = k => k in o, out = [];
         const spot = label => button(drawing(e, part) ? '正在地图上点选' : label, () => point(e, part), { icon: 'fa-location-crosshairs', cls: drawing(e, part) ? 'active' : '' });
-        if (has('who')) out.push(o.type === 'talk' ? field('说话的人', pickUnit(o, 'who', [['', '旁白']])) : field('单位', pickUnit(o, 'who', isWhen ? sides : sides.map(([k, v]) => [k, v.replace('任一', '全部')]))));
+        const looksOf = units.find(u => u.id === o.who)?.looks || [];
+        const pickLook = empty => select([['', empty], ...(o.look && !looksOf.some(l => l.id === o.look) ? [[o.look, '（已删除的立绘）']] : []), ...looksOf.map(l => [l.id, l.name])], o.look || '', v => { if (v || o.type === 'look') o.look = v; else delete o.look; done(); });
+        if (has('who')) out.push(o.type === 'look' ? field('单位', pickUnit(o, 'who', [])) : o.type === 'talk' ? field('说话的人', pickUnit(o, 'who', [['', '旁白']])) : field('单位', pickUnit(o, 'who', isWhen ? sides : sides.map(([k, v]) => [k, v.replace('任一', '全部')]))));
+        if (o.type === 'look') out.push(field('换成', pickLook('平时的立绘'), looksOf.length ? '持续到战斗结束或再次切换' : '这个单位还没有其他立绘，请先在「单位」页添加'));
+        if (o.type === 'talk' && (looksOf.length || o.look)) out.push(field('这句台词的立绘', pickLook('跟随当前'), '例如换成惊讶的表情，只影响这一句'));
         if (has('with')) out.push(field('与谁相邻', pickUnit(o, 'with', sides)));
         if (o.type === 'turn') out.push(num('turn', '第几回合', 1, 99));
         if (isWhen && has('count')) out.push(num('count', '倒下几名', 1, 20));
@@ -68,6 +73,7 @@ export function scriptEditor(app, m) {
         }
         if (has('result')) out.push(field('结果', select([['victory', '我方胜利'], ['defeat', '我方失败']], o.result, v => { o.result = v; done(); })),
             field('原因', textInput(o.text, v => { o.text = v; done(); }, '例如：敌将下令撤军')));
+        if (o.type === 'boost') return [h('div.tsrpg-grid3', out), boostFields(o, done, num('turns', '持续回合', 0, 20, '0＝到战斗结束。每到我方阶段开始算一回合'))];
         return [
             out.length ? h('div.tsrpg-grid3', out) : null,
             isWhen && o.type === 'reach' ? checkbox('在战场上标出这个地点', o.show, on => { if (on) o.show = true; else delete o.show; done(); }, '不勾选时玩家看不到，适合埋伏') : null,
@@ -93,7 +99,7 @@ export function scriptEditor(app, m) {
         e.do.map((a, j) => h('div.tsrpg-story-act',
             h('div.tsrpg-row',
                 h('b.tsrpg-muted', `${j + 1}.`),
-                select(types(DO), a.type, v => { e.do[j] = cleanDo({ type: v, who: a.who, text: a.text }, m); reorder(); }),
+                select(types(DO), a.type, v => { e.do[j] = cleanDo({ ...(v === 'boost' ? newBoost() : {}), type: v, who: a.who, text: a.text }, m); reorder(); }),
                 h('div.tsrpg-spacer'), arrows(e.do, j, reorder),
                 button('', () => { e.do.splice(j, 1); reorder(); }, { icon: 'fa-xmark', cls: 'danger', title: '移除这个效果' })),
             fields(e, a, j, false))),
@@ -101,7 +107,7 @@ export function scriptEditor(app, m) {
             const enemy = units.find(u => u.side === 'enemy' && u.kind !== 'object') || units[0];
             const at = e.when.zone?.[0] || { x: m.w - 1, y: Math.floor(m.h / 2) };
             e.do.push(cleanDo({ type: t, unit: enemy?.id, ...at }, m)); done();
-        }, { icon: 'fa-plus' })), select([['', '添加其他效果…'], ...types(DO).filter(([k]) => !['talk', 'spawn', 'note'].includes(k))], '', v => { if (v) { e.do.push(cleanDo({ type: v, who: v === 'end' ? undefined : 'enemy' }, m)); done(); } })));
+        }, { icon: 'fa-plus' })), select([['', '添加其他效果…'], ...types(DO).filter(([k]) => !['talk', 'spawn', 'note'].includes(k))], '', v => { if (v) { e.do.push(cleanDo({ ...(v === 'boost' ? newBoost() : {}), type: v, who: v === 'end' || v === 'look' ? undefined : v === 'boost' ? 'player' : 'enemy' }, m)); done(); } })));
 
     const problems = scriptProblems(m, units, terrains);
     return [

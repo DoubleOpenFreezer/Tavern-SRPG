@@ -37,7 +37,7 @@ async function askConflict(app, owner, emb, local) {
 function enable(app, owner, emb, stamp, mode, local) {
     const s = app.settings;
     let profile = local;
-    if (mode === 'replace') [profile] = addProfiles(s, [{ ...emb, id: local.id }], { replace: true, normalize: ST.normalizeProfile });
+    if (mode === 'replace') [profile] = addProfiles(s, [{ ...emb, id: local.id, wardrobe: local.wardrobe }], { replace: true, normalize: ST.normalizeProfile });
     else if (mode !== 'keep') [profile] = addProfiles(s, [emb], { normalize: ST.normalizeProfile });
     s.bindings[owner.key] = profile.id;
     s.embeds ||= {};
@@ -58,7 +58,8 @@ export async function checkEmbed(app, { manual = false } = {}) {
     if (!raw) return false;
     const s = app.settings, stamp = embedStamp(raw);
     if (!manual && s.embeds?.[owner.key] === stamp) return false;
-    const emb = ST.normalizeProfile(structuredClone(raw));
+    const { wardrobe, ...shared } = structuredClone(raw); // 皮肤是玩家自己的，不接受角色卡带来的
+    const emb = ST.normalizeProfile(shared);
     let { action, local } = planEmbed(s, owner.key, emb, stamp);
     if (manual) {
         local = localMatch(s, emb);

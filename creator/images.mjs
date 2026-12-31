@@ -16,13 +16,17 @@ function mimeOf(buf) {
     return at(4, 'ftypavif') ? 'avif' : '';
 }
 
+/** 有图片字段的对象：单位和它的其他立绘。返回 [对象, 位置, 文件名] */
+const pictures = design => (Array.isArray(design?.units) ? design.units : []).filter(u => u && typeof u === 'object').flatMap(u => [[u, `units[${u.name}]`, `${u.name}`],
+    ...(Array.isArray(u.looks) ? u.looks : []).filter(l => l && typeof l === 'object').map(l => [l, `units[${u.name}].looks[${l.name}]`, `${u.name}-${l.name}`])]);
+
 /** 把设计里的本地立绘与头像换成内嵌图片（返回副本）；路径相对于设计文件 */
 export function embedPortraits(raw, file) {
     const design = structuredClone(raw), errors = [], hints = [];
-    for (const u of Array.isArray(design?.units) ? design.units : []) for (const key of ['portrait', 'avatar']) {
+    for (const [u, label] of pictures(design)) for (const key of ['portrait', 'avatar']) {
         const v = typeof u?.[key] === 'string' ? u[key].trim() : '';
         if (!v || ['none', 'user', 'char'].includes(v) || isImageUrl(v) && !v.startsWith('/') && !v.startsWith('user/')) continue;
-        const at = `units[${u.name}].${key}`;
+        const at = `${label}.${key}`;
         delete u[key];
         let buf;
         try { buf = readFileSync(resolve(dirname(file), v)); } catch { errors.push(`${at}：找不到图片「${v}」（路径相对于设计文件）`); continue; }
@@ -40,10 +44,10 @@ export function embedPortraits(raw, file) {
 /** 把内嵌立绘与头像拆成文件：直接把设计里的地址改成相对路径，返回要写的 [相对路径, 内容] */
 export function extractPortraits(design, out) {
     const dir = `${out.replace(/^.*[\\/]/, '').slice(0, -extname(out).length || undefined)}-images`, used = new Set();
-    return design.units.flatMap(u => ['portrait', 'avatar'].map(key => [u, key])).flatMap(([u, key]) => {
+    return pictures(design).flatMap(([u, , file]) => ['portrait', 'avatar'].map(key => [u, key, file])).flatMap(([u, key, file]) => {
         const m = /^data:image\/(\w+);base64,(.+)$/s.exec(u[key] || '');
         if (!m) return [];
-        const base = `${u.name.replace(/[\\/:*?"<>|.\s]+/g, '_') || 'unit'}${key === 'avatar' ? '-avatar' : ''}`;
+        const base = `${file.replace(/[\\/:*?"<>|.\s]+/g, '_') || 'unit'}${key === 'avatar' ? '-avatar' : ''}`;
         let name = base;
         for (let i = 2; used.has(name); i++) name = `${base}_${i}`;
         used.add(name);

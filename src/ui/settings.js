@@ -199,6 +199,7 @@ export function renderSettingsTab(app, root) {
             checkbox('棋子显示头像', s.ui.faces !== false, on(s.ui, 'faces', () => app.render()), '单位设置了立绘时，棋子显示裁剪后的头像；关闭后显示文字'),
             sizeSlider(app, 'standSize', '立绘大小', '棋盘角落角色面板上的立绘；太大时下半身会藏到面板后面，最大与棋盘同高'),
             sizeSlider(app, 'cardSize', '角色面板大小', '面板的宽度和文字；默认已随窗口大小变化'),
+            checkbox('关卡和剧情指定的立绘优先', s.ui.stageLooks !== false, on(s.ui, 'stageLooks', () => app.render()), '关闭后始终显示你给角色选的皮肤'),
             checkbox('释放技能时显示立绘特写', s.ui.cutin !== false, on(s.ui, 'cutin'), '需要单位有立绘，并开启「显示移动和攻击过程」'),
             checkbox('显示移动和攻击过程', s.ui.animate !== false, on(s.ui, 'animate')),
             checkbox('受攻击时手动选择反击 / 防御', s.ui.confirmDefense !== false, on(s.ui, 'confirmDefense'), '关闭时自动选择可用的反击，否则防御'),

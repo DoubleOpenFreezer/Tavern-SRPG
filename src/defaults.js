@@ -479,6 +479,7 @@ export function defaultSettings() {
             faces: true, // 棋子显示头像
             standSize: 100, // 棋盘上立绘的大小（%，50–200）
             cardSize: 100, // 棋盘上角色面板的大小（%，50–200）
+            stageLooks: true, // 关卡和剧情指定的立绘优先于玩家选的皮肤
             cutin: true, // 释放技能时显示立绘特写
             animate: true,
             actionDelay: 260,

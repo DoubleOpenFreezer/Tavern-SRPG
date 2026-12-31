@@ -150,7 +150,8 @@ function unitBlock(b, u, labels, opts) {
         const sight = b.fog?.enabled && visionRange(b, u) ? `｜视野 ${visionRange(b, u)}` : '';
         lines.push(`  ${st}｜${extra}${sight}`);
     }
-    for (const t of u.traits || []) lines.push(`  常驻特质【${t.name}】：${traitSummary(t)}${t.desc ? `；${t.desc}` : ''}`);
+    if (u.skinName) lines.push(`  现在的模样：${u.skinName}`);
+    for (const t of u.traits || []) lines.push(`  ${t.temp ? `临时强化${t.turns ? `（剩 ${t.turns} 回合）` : '（本场战斗）'}` : '常驻特质'}【${t.name}】：${traitSummary(t)}${t.desc ? `；${t.desc}` : ''}`);
     const sts = (u.statuses || []).map(s => `${effectLabel(s)}（${EFFECTS[s.type]?.debuff ? '减益' : '增益'}，剩 ${s.turns} 回合）`);
     if (sts.length) lines.push(`  状态：${sts.join('、')}`);
     if (!u.object && b.phase === u.side && !b.result) {

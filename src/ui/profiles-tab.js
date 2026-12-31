@@ -13,8 +13,9 @@ import { resetCleared } from '../campaign.js';
 import { checkEmbed, markEmbed, storeImported } from './embed-flow.js';
 
 /** 打包成可以分享的内容：本机图片改为内嵌 */
-async function shareable(p) {
+async function shareable(p, { personal = true } = {}) {
     const data = profilePayload(p);
+    if (!personal) { resetCleared(data.profile); delete data.profile.wardrobe; } // 自己的通过记录和皮肤不带给别人
     const failed = await inlineImages([data.profile]);
     if (failed.length) toast('warning', `这些单位的立绘文件读取失败，没有带上：${failed.join('、')}`);
     return data;
@@ -67,8 +68,7 @@ function cardSection(app, owner) {
         if (emb && emb.id !== p.id && !confirm(`角色卡里已经有资料卡「${emb.name}」，要用「${p.name}」替换吗？`)) return;
         try {
             p.updatedAt = Date.now();
-            const data = await shareable(p);
-            resetCleared(data.profile); // 自己的通过记录不带给别人
+            const data = await shareable(p, { personal: false });
             await ST.writeCardExtension(owner.characterId, data);
             markEmbed(app, owner.key, data.profile);
             s.bindings[owner.key] = p.id;

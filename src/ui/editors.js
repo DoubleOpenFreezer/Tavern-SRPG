@@ -1,13 +1,15 @@
 // 单位 / 地形 / 地图 编辑器
 import { previewMarks, h, clear, toast, button, select, field, numInput, textInput, textArea, checkbox, renderBoard, renderToken, paintTerrain, terrainAt, terrainSwatch, contrast, groupSections } from './dom.js';
 import { makeUnit, makeTrait, makeSkill, makeMap, makeWave, makeUnitType, unitTypePreset, uid } from '../defaults.js';
-import { actionsOf, MAX_ACTIONS, MISSION_NAMES, ZONE_MISSIONS, LOOKS, LOOK_NAMES, usesZone, guardSettings, EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, traitSummary, normalizeSkill, MATCHUP_EFFECTS, matchup, matchupLabel, isNeutralMatchup, battleUnitTypes, blocksSight, DEFAULT_VISION } from '../engine.js';
+import { actionsOf, MAX_ACTIONS, MISSION_NAMES, ZONE_MISSIONS, LOOKS, LOOK_NAMES, usesZone, guardSettings, EFFECTS, TERRAIN_EFFECTS, traitSummary, normalizeSkill, MATCHUP_EFFECTS, matchup, matchupLabel, isNeutralMatchup, battleUnitTypes, blocksSight, DEFAULT_VISION } from '../engine.js';
 import { GROWTH_STATS, GROWTH_FOCUS, XP_TRIGGERS, growthConfig, canJoinSquad, inSquad, isGrowing, gainsPerLevel, projectStats, xpToNext, resetGrowth, gainText, canSetLevel, boostText, removeBoosts, cleanLevel, levelConfig, levelBonus, mapLevel } from '../growth.js';
 import { TILES, TILE_REGIONS, addRegionTerrains } from '../tiles.js';
+import { setRole, setWardrobe } from '../roles.js';
 import { gaugesFor } from '../gauges.js';
 import { portraitSection } from './portrait-editor.js';
 import { stageLabel, stageNo, lockedBy, clearOf, clearedCount, isSkipped, skippedCount, markCleared, resetCleared, setReward, rewardLines } from '../campaign.js';
 import { zoneParts, setZone } from '../zone.js';
+import { effectRows, rolesEditor } from './roles-editor.js';
 import { scriptEditor, storyTarget } from './script-editor.js';
 import { cleanDo, setScript } from '../script.js';
 import * as ST from '../st.js';
@@ -82,7 +84,9 @@ function unitForm(app, u) {
                     m.placements = m.placements.filter(p => p.unitId !== u.id);
                     m.reinforcements = (m.reinforcements || []).filter(w => w.unitId !== u.id);
                     for (const e of m.script || []) e.do = e.do.filter(a => a.unit !== u.id);
+                    setRole(m, u.id, null);
                 });
+                setWardrobe(app.data, u.id, {});
                 app.save(); app.render();
             }, { icon: 'fa-trash', cls: 'danger' }),
         ),
@@ -250,17 +254,7 @@ function traitEditor(app, u) {
             field('特质名称', textInput(t.name, v => { t.name = v; save(); })),
             field('特质描述', textArea(t.desc, v => { t.desc = v; save(); }, 2, '写下特质的表现与设定')),
             h('div.tsrpg-muted', traitSummary(t) || '尚未配置效果'),
-            (t.effects || []).map(e => {
-                const d = TRAIT_EFFECTS[e.type] || {};
-                return h('div.tsrpg-effect',
-                    select(Object.entries(TRAIT_EFFECTS).map(([id, def]) => [id, def.name]), e.type, type => {
-                        e.type = type; e.value = TRAIT_EFFECTS[type].value; e.flat = false; save(); app.render();
-                    }),
-                    h('label.tsrpg-inline', numInput(e.value, v => { e.value = v; save(); }, { min: 0 }),
-                        h('small', d.stat && e.flat ? '固定值' : d.unit || '')),
-                    d.stat && !d.flat ? checkbox('固定数值加成', e.flat, v => { e.flat = v; save(); app.render(); }) : h('small.tsrpg-muted', e.type === 'attract' ? '优先攻击，无法攻击时可选其他目标' : d.stat ? '常驻' : '自己阵营回合开始触发'),
-                    button('', () => { t.effects.splice(t.effects.indexOf(e), 1); save(); app.render(); }, { icon: 'fa-xmark', cls: 'danger', title: '移除特质效果' }));
-            }),
+            effectRows(t, save, () => { save(); app.render(); }),
             h('div.tsrpg-row',
                 button('添加特质效果', () => { (t.effects ||= []).push({ type: 'atk_up', value: 10 }); save(); app.render(); }, { icon: 'fa-plus' }),
                 button('删除特质', () => { u.traits.splice(u.traits.indexOf(t), 1); save(); app.render(); }, { icon: 'fa-trash', cls: 'danger' })))
@@ -1013,7 +1007,7 @@ function mapForm(app, m) {
 
     const board = renderBoard({
         w: m.w, h: m.h, tiles: m.tiles, terrain: terr, cell: Math.min(48, app.cellFor(m.w, 192)), marks,
-        units: m.placements.filter(p => unitDefs.has(p.unitId)).map((p, i) => ({ ...unitDefs.get(p.unitId), x: p.x, y: p.y, maxHp: 0, look: looks[i], badge: mapLevel(m.levels, unitDefs.get(p.unitId), p.level) })),
+        units: m.placements.filter(p => unitDefs.has(p.unitId)).map((p, i) => ({ ...unitDefs.get(p.unitId), defId: p.unitId, skin: m.roles?.[p.unitId]?.look, x: p.x, y: p.y, maxHp: 0, look: looks[i], badge: mapLevel(m.levels, unitDefs.get(p.unitId), p.level) })),
         onCell: (x, y, e) => {
             painting = drags;
             zoneAdd = !((story ? story.part.zone : m.zone) || []).some(p => p.x === x && p.y === y);
@@ -1088,6 +1082,7 @@ function mapForm(app, m) {
             : '提示：按住鼠标拖动可连续绘制地形；右键格子可移除单位。同一单位可放置多次（自动编号 A、B、C…）。'),
         h('div.tsrpg-board-wrap', board),
         missionEditor(app, m),
+        rolesEditor(app, m),
         scriptEditor(app, m),
     ));
 }

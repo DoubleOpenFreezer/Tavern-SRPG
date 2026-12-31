@@ -138,7 +138,7 @@ function mapUpdate(r, map, profile, design, warnings) {
     if (Array.isArray(r.script)) {
         const terrainRef = n => (profile.terrains || []).find(t => t.name === n);
         setScript(after, scriptFrom(r.script, { w: map.w, h: map.h, unitRef: n => unitRef({ unit: n }), terrainRef, warn: s => warnings.push(`${label}的${s}`) }));
-        const key = m => JSON.stringify(scriptOut(m, nameOf, id => (profile.terrains || []).find(t => t.id === id)?.name));
+        const key = m => JSON.stringify(scriptOut(m, nameOf, id => (profile.terrains || []).find(t => t.id === id)?.name, (id, look) => units.find(u => u.id === id)?.looks?.find(l => l.id === look)?.name));
         if (key(after) === key(map)) { if (map.script) after.script = structuredClone(map.script); }
         else {
             lines.push(`剧情：${(after.script || []).map((e, i) => e.name || `第 ${i + 1} 个`).join('、') || '取消'}`);

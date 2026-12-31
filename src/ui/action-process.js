@@ -37,6 +37,13 @@ export function* actionFrames(before, after, events, { cutin } = {}) {
         const delta = r.hpAfter - r.hpBefore - (r.absorbed || 0);
         return delta ? `${delta > 0 ? '+' : '−'}${Math.abs(delta)}` : '';
     };
+    // 换立绘、临时强化：先更新显示副本，再播放
+    const transform = (u, e) => {
+        if (e.cmd === 'look') { if (e.skin) u.skin = e.skin; else delete u.skin; return; }
+        const t = after.units.find(x => x.uid === u.uid)?.traits?.find(x => x.temp && x.name === e.label);
+        u.maxHp = e.maxHp; u.hp = e.hpAfter;
+        if (t) u.traits = [...(u.traits || []).filter(x => !x.temp || x.name !== t.name), structuredClone(t)];
+    };
     const frame = (label, effects = [], area = [], duration = 1) => ({ battle: structuredClone(state), label, effects: effects.filter(Boolean), area, duration });
     function* hit(actorId, targetId, result, label) {
         const actor = unit(actorId), target = unit(targetId);
@@ -74,6 +81,8 @@ export function* actionFrames(before, after, events, { cutin } = {}) {
     for (const e of events.filter(Boolean)) {
         const actor = unit(e.actor?.uid);
         if (e.type === 'statusEnd' && e.tempLost) setTemp(actor, 0);
+        if (e.type === 'statusEnd' && e.maxHp && actor) { actor.maxHp = e.maxHp; actor.hp = e.hpAfter; actor.traits = (actor.traits || []).filter(t => !t.temp || !e.effects.includes(t.name)); }
+        if (e.type === 'plot' && actor && ['look', 'boost'].includes(e.cmd)) transform(actor, e);
         if (e.fog) {
             if (e.type === 'plot' && actor) { if (e.cmd === 'side') actor.side = e.to; if (e.cmd === 'retreat') actor.retreated = true; if (e.hpAfter != null) actor.hp = e.hpAfter; }
             if (e.type === 'look' && actor) actor.look = e.look;
@@ -191,6 +200,10 @@ export function* actionFrames(before, after, events, { cutin } = {}) {
                 if (!actor) break;
                 if (e.cmd === 'side') { actor.side = e.to; delete actor.look; yield frame(`${actor.name} 改变立场`, [effect(actor, 'm-acting', '倒戈')], [], 2); }
                 else if (e.cmd === 'retreat') { yield frame(`${actor.name} 离开战场`, [effect(actor, 'm-acting', '离场', { ko: true })], [], 2); actor.retreated = true; }
+                else if (e.cmd === 'look' || e.cmd === 'boost') {
+                    const label = e.label || '恢复原样', f = frame(`${actor.name}：${label}`, [effect(actor, 'm-acting', label)], [], 2);
+                    yield cutin?.(actor.uid) ? { ...f, cutin: { uid: actor.uid, text: label }, duration: 5 } : f;
+                }
                 else if (e.cmd === 'status') yield frame(`${actor.name}：${e.label}`, [effect(actor, 'm-acting', e.label)], [], 2);
                 else {
                     const from = actor.hp;

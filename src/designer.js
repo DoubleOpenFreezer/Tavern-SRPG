@@ -1,5 +1,6 @@
 // AI 设计助手（纯逻辑）：生成提示词、解析回复、校验并转换成资料卡数据、导入资料卡
 import { setZone, zoneFromRects } from './zone.js';
+import { cleanLooks, setRole } from './roles.js';
 import { setScript, scriptFrom, scriptRefs, scriptProblems, storyEffects } from './script.js';
 import { makeUnit, makeSkill, makeMap, makeWave, makeUnitType, makeTrait, uid } from './defaults.js';
 import { actionsOf, MAX_ACTIONS, MATCHUP_EFFECTS, isNeutralMatchup, EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, terrainEffectSummary, MISSION_NAMES, usesZone, guardSettings, normalizeSkill, enterCost, validateMission, DEFAULT_VISION } from './engine.js';
@@ -51,7 +52,7 @@ function unitLine(u, types) {
     const stats = u.kind === 'object' ? `HP${u.hp} DEF${u.def} MDEF${u.mdef}` : `HP${u.hp} ATK${u.atk} MATK${u.matk} DEF${u.def} MDEF${u.mdef} AGI${u.agi} MOV${u.mov} 射程${u.rangeMin}-${u.rangeMax}`;
     const skills = (u.skills || []).map(s => s.name).join('、');
     const air = [u.flying && '飞行', u.antiAir && '普通攻击可对空'].filter(Boolean).join('、');
-    return `- ${u.name}｜${{ player: '我方', enemy: '敌方', ally: '友军' }[u.side]}${u.kind === 'object' ? '｜建筑' : ''}${type ? `｜兵种：${type}` : ''}${isGrowing(u) ? `｜小队 Lv.${growthConfig(u.growth).level}` : ''}｜${stats}${air ? `｜${air}` : ''}${actionsOf(u) > 1 ? `｜每回合行动${actionsOf(u)}次` : ''}${skills ? `｜技能：${skills}` : ''}`;
+    return `- ${u.name}｜${{ player: '我方', enemy: '敌方', ally: '友军' }[u.side]}${u.kind === 'object' ? '｜建筑' : ''}${type ? `｜兵种：${type}` : ''}${isGrowing(u) ? `｜小队 Lv.${growthConfig(u.growth).level}` : ''}｜${stats}${air ? `｜${air}` : ''}${actionsOf(u) > 1 ? `｜每回合行动${actionsOf(u)}次` : ''}${skills ? `｜技能：${skills}` : ''}${u.looks?.length ? `｜立绘：${u.looks.map(l => l.name).join('、')}` : ''}`;
 }
 
 /** 数值的参考范围：按防御基准换算，玩家改过基准的资料卡也适用 */
@@ -73,8 +74,9 @@ export function designRules(rules = {}) {
         '- 次要目标 mission.fallback（可省略）：主要任务失败、但我方还有人时，不判负而是转入它，完成了仍算胜利。字段与 mission 相同，turns 从转入时算起；类型要与主要任务不同，且不能是 stealth。适合苛刻的任务，例如潜入被发现后转 annihilate 或 escape，追击让目标逃脱后转 annihilate，守城失守后转 escape。noReward=true 时靠次要目标获胜不发通过奖励。没有合理的后备就省略，不要每关都加。',
         '- 关卡剧情 script（可省略）：when 满足时，do 里的效果依次发生，每个剧情一场只触发一次。只写该类型用到的字段。who 写单位名，或用 player、ally、enemy 代表阵营。',
         '  - when.type：start 战斗开始；turn 第 turn 回合开始；down：who 倒下累计 count 名；hp：who 的 HP 降到 pct% 以下；reach：who 停在 zone 的任一格（show=true 时在战场上标出，埋伏就不要标）；meet：who 与 with 相邻；shift 转入次要目标；victory 胜利；defeat 失败（后两种只能用 talk 和 note）。',
-        `  - do.type：talk 台词（who 是说话的单位，省略＝旁白；text 每条一两句）；note 只告诉叙述 AI 的提示；spawn 让 unit 在 x、y 登场 count 名；leave 让 who 离场（不算倒下）；side 让 who 改投 side；hp 按最大 HP 的 amount% 增减（负数为受伤，不会致死）；status 给 who 附加 effect（value、turns），可选 ${storyEffects().map(([k, n]) => `${k} ${n}`).join('、')}；terrain 把 zone 变成 terrain；mission 改变任务（turns 从这一回合算起）；end 直接以 result 结束，text 写原因。`,
+        `  - do.type：talk 台词（who 是说话的单位，省略＝旁白；text 每条一两句；look 可以指定这一句显示的立绘名）；note 只告诉叙述 AI 的提示；spawn 让 unit 在 x、y 登场 count 名；leave 让 who 离场（不算倒下）；side 让 who 改投 side；hp 按最大 HP 的 amount% 增减（负数为受伤，不会致死）；status 给 who 附加 effect（value、turns），可选 ${storyEffects().map(([k, n]) => `${k} ${n}`).join('、')}；look 把 who 的立绘换成 look（单位已有的立绘名，省略＝恢复；没有列出立绘的单位不要用）；boost 给 who 临时强化（name 名称、desc 表现、hp 最大 HP 提高 %、effects 特质效果，turns 0＝到战斗结束），适合觉醒、暴走、受到祝福的时刻，不写回角色资料；terrain 把 zone 变成 terrain；mission 改变任务（turns 从这一回合算起）；end 直接以 result 结束，text 写原因。`,
         '  - 剧情先于胜负判定：最后的敌人倒下时触发的援军会让战斗继续。剧情里登场的单位也要写在 units 里，不必放进 placements。每张地图 2–5 个就够，让开场、转折和结局各有一段，不要打断太多次。',
+        '- 关卡角色设定 roles（可省略）：某个单位只在这一关使用的立绘 look（单位已有的立绘名）和临时强化 boost（写法同剧情的 boost），登场时就生效，不影响其他关卡和角色资料。',
         '- 潜入战：被发现之前，敌人不会攻击，只看得见面前 3 格宽、深度等于 vision 的矩形，不看背后和两侧；墙挡住视线，conceal 地形只在近处被看见。placements 里的敌人用 look 写初始朝向，patrol 写行动规律：still 不动，turn 每回合顺时针转 90 度，walk 每回合沿朝向走最多 2 格，走到 leg 格（0＝遇到障碍为止）或被挡住时用一回合掉头。我方行动结束时站在警戒范围里、或攻击敌人却没有击倒就会被发现。设计时用墙和树丛留出能躲的地方，让守卫的范围有空档，起始位置不能在警戒范围内，守卫 vision 3–4 为宜；一般都要写 fallback。look、patrol、leg 只在潜入战里有效，其他任务省略。',
         '- AI 行为 ai：aggressive 主动出击、defensive 原地迎击、stationary 固守不动、ranged 远程游击、flee 逃跑。',
         '- 技能 kind=support 为辅助，target 决定作用对象（tile＝传送到空地）；伤害技能的 power 为威力百分比。cooldown 为冷却回合。',
@@ -131,10 +133,12 @@ export const SCHEMA = `{
     "zone": [{ "x": 12, "y": 3, "w": 1, "h": 3 }],
     "fog": { "enabled": false, "ai": true },
     "reinforcements": [{ "unit": "单位名", "x": 12, "y": 4, "count": 1, "startTurn": 2, "every": 0, "times": 0, "level": 0 }],
+    "roles": [{ "unit": "单位名", "look": "立绘名", "boost": { "name": "强化名", "desc": "说明", "hp": 0, "effects": [{ "type": "特质效果 id", "value": 30, "flat": false }] } }],
     "script": [{ "name": "剧情名",
       "when": { "type": "start|turn|down|hp|reach|meet|shift|victory|defeat", "who": "单位名或阵营", "with": "单位名或阵营", "turn": 2, "count": 1, "pct": 50, "zone": [{ "x": 6, "y": 3, "w": 1, "h": 3 }], "show": false },
-      "do": [{ "type": "talk|note|spawn|leave|side|hp|status|terrain|mission|end", "who": "单位名或阵营", "text": "台词", "unit": "单位名", "x": 12, "y": 4, "count": 1, "level": 0,
-        "side": "player|ally|enemy", "amount": -30, "effect": "状态 id", "value": 30, "turns": 2, "terrain": "地形名", "zone": [{ "x": 6, "y": 3, "w": 1, "h": 1 }],
+      "do": [{ "type": "talk|note|spawn|leave|side|hp|status|look|boost|terrain|mission|end", "who": "单位名或阵营", "text": "台词", "look": "立绘名", "unit": "单位名", "x": 12, "y": 4, "count": 1, "level": 0,
+        "side": "player|ally|enemy", "amount": -30, "effect": "状态 id", "value": 30, "turns": 2, "name": "强化名", "desc": "说明", "hp": 0, "effects": [{ "type": "特质效果 id", "value": 30, "flat": false }],
+        "terrain": "地形名", "zone": [{ "x": 6, "y": 3, "w": 1, "h": 1 }],
         "mission": { "type": "annihilate|defend|assault|escape|escort|capture|chase", "turns": 0, "lossLimit": 1, "need": 1, "hold": 2 }, "result": "victory|defeat" }] }] }]
 }`;
 
@@ -369,6 +373,8 @@ export function normalizeDesign(raw, profile, { entries = [] } = {}) {
         if (object) Object.assign(u, { atk: 0, matk: 0, agi: 0, mov: 0, tough: 0 });
         u.traits = arr(r.traits).map(t => traitFrom(t, u, warnings));
         u.skills = object ? [] : arr(r.skills).map(s => skillFrom(s, u, warnings, typeRef)).filter(Boolean);
+        const looks = cleanLooks(arr(r.looks).filter(l => str(l?.name)).map(l => ({ name: str(l.name), hidden: bool(l.hidden) }))); // 图片只有写卡工具能提供，见 creator.js
+        if (looks.length) u.looks = looks;
         u.mapReckless = bool(r.mapReckless, true);
         if (bool(r.hero) && u.side !== 'enemy' && !object) u.hero = true;
         if (bool(r.squad)) {
@@ -544,6 +550,13 @@ function mapFrom(r, profile, out, { terrainRef, unitRef, warnings }) {
     });
     if (usesZone(map.mission)) setZone(map, zoneFromRects(r.zone, w, h));
     setScript(map, scriptFrom(r.script, { w, h, unitRef, terrainRef, warn: s => warnings.push(`${label}的${s}`) }));
+    for (const v of arr(r.roles)) {
+        const unit = unitRef(v?.unit), name = str(v?.look), look = name && unit?.looks?.find(l => l.name === name);
+        if (!unit) { warnings.push(`${label}的 roles 中的单位「${str(v?.unit)}」不存在，已跳过`); continue; }
+        if (name && !look) warnings.push(`${label}的 roles 中「${unit.name}」没有立绘「${name}」`);
+        const boost = v.boost && typeof v.boost === 'object' ? { ...v.boost, effects: traitFrom({ effects: v.boost.effects }, unit, warnings).effects } : null;
+        setRole(map, unit.id, { look: look?.id, boost });
+    }
     const units = [...(profile.units || []), ...out.units];
     const problems = [...validateMission(map, units, terrains), ...scriptProblems(map, units, Object.values(terrains))];
     problems.forEach(p => warnings.push(`${label}：${p}`));
@@ -558,6 +571,7 @@ function dependencies(design, item) {
     if (item.tiles) {
         item.tiles.forEach(id => ids.add(id));
         [...item.placements, ...item.reinforcements].forEach(p => ids.add(p.unitId));
+        Object.keys(item.roles || {}).forEach(id => ids.add(id));
         const refs = scriptRefs(item.script);
         [...refs.units, ...refs.terrains].forEach(id => ids.add(id));
     }

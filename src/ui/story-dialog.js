@@ -26,7 +26,7 @@ export function storyDialog(app, battle, story) {
         }, box);
         const draw = () => {
             const { who, text } = parts[i];
-            const def = who && (app.data.units.find(u => u.id === who.defId) || who), art = def && portraitImg(def, 'tall');
+            const art = who && portraitImg(who, 'tall');
             box.replaceChildren(...[
                 art ? h('div.tsrpg-story-art', art) : null,
                 h(`div.tsrpg-story-text${who ? `.side-${who.side}` : '.narrate'}`, { 'aria-live': 'polite' },

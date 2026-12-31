@@ -3,8 +3,9 @@
 // 战斗中 b.script 是开战时的副本，b.scriptDone 记录已触发的事件 id，所以撤销和回溯会一并恢复。
 import {
     EFFECTS, MISSION_NAMES, dist, effectLabel, enterCost, fogTag, grantTempHp, guardFields, loseHp, ref, settled, sneaking,
-    spawnWave, changeMission, terrainAt, unitAt,
+    spawnWave, changeMission, terrainAt, traitSummary, unitAt,
 } from './engine.js';
+import { cleanBoost, cleanEffects, grantBoost, wear } from './roles.js';
 import { cleanZone, inZone, zoneRects, zoneFromRects, zoneText } from './zone.js';
 import { uid } from './defaults.js';
 
@@ -23,13 +24,15 @@ export const WHEN = {
 
 /** 事件效果：名称与用到的字段 */
 export const DO = {
-    talk: { name: '台词 / 旁白', fields: ['who', 'text'] },
+    talk: { name: '台词 / 旁白', fields: ['who', 'text', 'look'] },
     note: { name: '写给 LLM 的提示', fields: ['text'] },
     spawn: { name: '援军登场', fields: ['unit', 'x', 'y', 'count', 'level'] },
     leave: { name: '单位离场', fields: ['who'] },
     side: { name: '改变阵营', fields: ['who', 'side'] },
     hp: { name: '增减 HP', fields: ['who', 'amount'] },
     status: { name: '附加状态', fields: ['who', 'effect', 'value', 'turns'] },
+    look: { name: '切换立绘', fields: ['who', 'look'] },
+    boost: { name: '临时强化', fields: ['who', 'name', 'desc', 'hp', 'effects', 'turns'] },
     terrain: { name: '改变地形', fields: ['terrain', 'zone'] },
     mission: { name: '改变任务', fields: ['mission'] },
     end: { name: '结束战斗', fields: ['result', 'text'] },
@@ -56,11 +59,15 @@ function clean(raw, defs, w, h) {
     const out = { type: raw.type }, text = v => typeof v === 'string' ? v : '';
     for (const f of defs[raw.type].fields) {
         const v = raw[f];
-        if (['who', 'with', 'unit', 'terrain', 'text'].includes(f)) out[f] = raw.type === 'talk' && SIDES.includes(v) ? '' : text(v);
+        if (['who', 'with', 'unit', 'terrain', 'text', 'name', 'desc'].includes(f)) out[f] = ['talk', 'look'].includes(raw.type) && SIDES.includes(v) ? '' : text(v);
         else if (f === 'turn') out[f] = int(v, 2, 1, 99);
         else if (f === 'count') out[f] = int(v, 1, 1, 20);
         else if (f === 'pct') out[f] = int(v, 50, 1, 99);
         else if (f === 'amount') out[f] = int(v, -30, -100, 100);
+        else if (f === 'look') { if (raw.type === 'look' || text(v)) out[f] = text(v); }
+        else if (f === 'hp') out[f] = cleanBoost({ hp: v }).hp;
+        else if (f === 'effects') out[f] = cleanEffects(v);
+        else if (f === 'turns' && raw.type === 'boost') out[f] = int(v, 0, 0, 20);
         else if (f === 'turns') out[f] = int(v, 2, 1, 20);
         else if (f === 'value') out[f] = int(v, EFFECTS[raw.effect]?.value ?? 0, -999, 999);
         else if (f === 'x') out[f] = int(v, 0, 0, w - 1);
@@ -132,6 +139,8 @@ export function scriptProblems(map, units, terrains) {
             if (a.type === 'talk' && a.who && !has(units, a.who)) out.push(`${at}：说话的单位不存在`);
             else if ('who' in a && a.type !== 'talk') who(a.who, `「${name}」`);
             if (QUIET.includes(a.type) && !a.text.trim()) out.push(`${at}：「${name}」还没有内容`);
+            if (a.look && has(units, a.who) && !units.find(u => u.id === a.who).looks?.some(l => l.id === a.look)) out.push(`${at}：「${name}」选的立绘不存在，会显示原来的立绘`);
+            if (a.type === 'boost' && !a.hp && !a.effects.length) out.push(`${at}：「${name}」还没有设置效果`);
             if (a.type === 'spawn' && !has(units, a.unit)) out.push(`${at}：登场的单位不存在或还没有选择`);
             if (a.type === 'terrain' && !has(terrains, a.terrain)) out.push(`${at}：地形不存在或还没有选择`);
             if (a.type === 'terrain' && !a.zone.length) out.push(`${at}：「${name}」还没有画出范围`);
@@ -142,9 +151,9 @@ export function scriptProblems(map, units, terrains) {
 
 // ---------------------------------------------------------------- 设计格式：单位、地形写名字，坐标从 1 开始，范围写成矩形
 
-export function scriptOut(map, unitName, terrainName) {
+export function scriptOut(map, unitName, terrainName, lookName = () => '') {
     const conv = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k,
-        ['who', 'with', 'unit'].includes(k) ? SIDES.includes(v) ? v : unitName(v) || '' : k === 'terrain' ? terrainName(v) || '' : k === 'zone' ? zoneRects(v) : k === 'x' || k === 'y' ? v + 1 : v]));
+        ['who', 'with', 'unit'].includes(k) ? SIDES.includes(v) ? v : unitName(v) || '' : k === 'terrain' ? terrainName(v) || '' : k === 'look' ? lookName(o.who, v) || '' : k === 'zone' ? zoneRects(v) : k === 'x' || k === 'y' ? v + 1 : v]));
     return (map.script || []).map(e => ({ name: e.name, when: conv(e.when), do: e.do.map(conv) }));
 }
 
@@ -162,6 +171,10 @@ export function scriptFrom(list, { w, h, unitRef, terrainRef, warn }) {
                     if (k !== 'unit' && SIDES.includes(v)) { if (o.type === 'talk') r[k] = ''; continue; }
                     r[k] = v ? unitRef(v)?.id || '' : '';
                     if (!r[k] && (v || o.type !== 'talk')) { warn(`${at}中的单位「${v}」不存在，已跳过这一项`); return null; }
+                } else if (k === 'look') {
+                    const n = String(o[k] || '').trim();
+                    r[k] = n ? unitRef(String(o.who || '').trim())?.looks?.find(l => l.name === n)?.id || '' : '';
+                    if (n && !r[k]) { warn(`${at}中「${o.who || '旁白'}」没有立绘「${n}」`); if (o.type === 'look') return null; }
                 } else if (k === 'terrain') {
                     r[k] = terrainRef(String(o[k] || ''))?.id || '';
                     if (!r[k]) { warn(`${at}中的地形「${o[k] || ''}」不存在，已跳过这一项`); return null; }
@@ -228,6 +241,14 @@ function perform(b, a) {
             else u.statuses = [...(u.statuses || []).filter(s => s.type !== a.effect), { type: a.effect, value, turns: a.turns, srcSide: 'player' }];
             return plot('status', u, { label, turns: a.turns, debuff: !!EFFECTS[a.effect].debuff });
         });
+        case 'look': return present(b, a.who).flatMap(u => {
+            const name = b.unitDefs?.[a.who]?.looks?.find(l => l.id === a.look)?.name || '';
+            return wear(u, a.look, name) ? [plot('look', u, { skin: a.look, label: name })] : [];
+        });
+        case 'boost': return present(b, a.who).map(u => {
+            const before = u.hp, t = grantBoost(u, a, a.turns);
+            return plot('boost', u, { label: t.name, summary: traitSummary(t), ...(t.desc ? { desc: t.desc } : {}), turns: a.turns, hpBefore: before, hpAfter: u.hp, maxHp: u.maxHp });
+        });
         case 'terrain': {
             const to = b.terrains[a.terrain], tiles = [];
             if (!to) return [];
@@ -266,7 +287,8 @@ export function runScript(b, events) {
             if (!a.text.trim()) continue;
             if (!story) events.push(story = { type: 'story', turn: b.turn, title: e.name, parts: [] });
             const u = a.who && (present(b, a.who)[0] || matches(b, a.who)[0]), def = a.who && b.unitDefs?.[a.who];
-            story.parts.push(a.type === 'note' ? { note: true, text: a.text } : { who: u ? { name: u.name, side: u.side, defId: a.who } : def ? { name: def.name, side: def.side, defId: a.who } : null, text: a.text });
+            const skin = a.look || u?.skin;
+            story.parts.push(a.type === 'note' ? { note: true, text: a.text } : { who: u ? { name: u.name, side: u.side, defId: a.who, ...(skin ? { skin } : {}) } : def ? { name: def.name, side: def.side, defId: a.who, ...(skin ? { skin } : {}) } : null, text: a.text });
         }
     }
     return n;

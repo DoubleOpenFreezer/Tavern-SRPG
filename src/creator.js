@@ -37,6 +37,7 @@ export const CREATOR_SCHEMA = (() => {
     Object.assign(s.units[0], {
         portrait: '', avatar: '',
         face: { ...DEFAULT_FACE }, pose: { ...DEFAULT_FACE },
+        looks: [{ name: '立绘名', portrait: '', avatar: '', face: { ...DEFAULT_FACE }, pose: { ...DEFAULT_FACE }, hidden: false }],
         mapReckless: true,
         growth: {
             enabled: true, level: 1, maxLevel: 20, baseXp: 100, stepXp: 20, xpRate: 100, rate: 100,
@@ -301,6 +302,28 @@ function buildGauges(raw, errors, profile) {
     return gauges;
 }
 
+/** 图片地址与取景：单位自己的，或它的某套立绘 */
+function picturesFrom(r, to, at, errors) {
+    for (const k of ['portrait', 'avatar']) {
+        const v = str(r[k]);
+        if (k === 'avatar' && !v) continue;
+        if (['', 'none', 'user', 'char'].includes(v) || (isImageUrl(v) && !isLocalImage(v))) to[k] = v;
+        else errors.push(`${at}.${k} 应为 user、char、none，或 http(s) / data:image 图片地址；写本地文件时要用命令行工具处理`);
+    }
+    for (const [k, clean] of [['face', () => faceOf(r)], ['pose', () => cleanFrame(r.pose)]]) if (r[k] && typeof r[k] === 'object') {
+        to[k] = clean();
+        lintChanged(r[k], to[k], `${at}.${k}`, errors);
+    }
+}
+
+/** 图片还原成设计；只在本机有效的地址去掉 */
+function picturesOut(u, r) {
+    for (const k of ['portrait', 'avatar']) if (isLocalImage(r[k]) || r[k]?.startsWith('char:')) delete r[k];
+    if ((r.avatar || (r.portrait && !u.avatar)) && u.face) r.face = faceOf(u);
+    if (r.portrait && u.pose) r.pose = cleanFrame(u.pose);
+    return r;
+}
+
 /** 由内容决定的 id：同一份设计反复生成得到相同的 id，更新角色卡时不会打乱已有的绑定和存档 */
 function hashId(prefix, text) {
     let a = 0x811c9dc5, b = 0x9e3779b9;
@@ -317,6 +340,7 @@ function stableIds(profile) {
     profile.units.forEach(u => {
         name(u, 'unit', u.name);
         u.traits.forEach((t, i) => name(t, 'trait', `${u.name}/${i}/${t.name}`));
+        u.looks?.forEach(l => name(l, 'look', `${u.name}/${l.name}`));
         u.skills.forEach((s, i) => name(s, 'sk', `${u.name}/${i}/${s.name}`));
     });
     profile.maps.forEach(m => { name(m, 'map', m.name); m.reinforcements.forEach((w, i) => name(w, 'wave', `${m.name}/${i}`)); m.script?.forEach((e, i) => name(e, 'ev', `${m.name}/${i}`)); });
@@ -359,20 +383,15 @@ export function buildFromDesign(raw, { id, entries = null } = {}) {
         lintChanged(r, u, at, errors, ['squad', 'mapReckless', ...(u.kind === 'object' ? ['atk', 'matk', 'agi', 'mov', 'tough', 'flying', 'antiAir', 'actions'] : [])]);
         if (u.kind !== 'object' && r.actions != null && r.actions !== actionsOf(u)) errors.push(`${at}.actions 应为 1–${MAX_ACTIONS} 的整数`);
         if (u.kind !== 'object') for (const sk of arr(r.skills)) { const got = u.skills.find(x => x.name === str(sk?.name)); if (got) lintChanged(sk, got, `${at}.skills[${sk.name}]`, errors); }
-        for (const k of ['portrait', 'avatar']) {
-            const v = str(r[k]);
-            if (k === 'avatar' && !v) continue;
-            if (['', 'none', 'user', 'char'].includes(v) || (isImageUrl(v) && !isLocalImage(v))) u[k] = v;
-            else errors.push(`${at}.${k} 应为 user、char、none，或 http(s) / data:image 图片地址；写本地文件时要用命令行工具处理`);
-        }
-        if (r.face && typeof r.face === 'object') {
-            u.face = faceOf(r);
-            lintChanged(r.face, u.face, `${at}.face`, errors);
-        }
-        if (r.pose && typeof r.pose === 'object') {
-            u.pose = cleanFrame(r.pose);
-            lintChanged(r.pose, u.pose, `${at}.pose`, errors);
-        }
+        picturesFrom(r, u, at, errors);
+        const looks = arr(r.looks), names = looks.map(l => str(l?.name));
+        looks.forEach((l, j) => {
+            const where = `${at}.looks[${names[j] || j + 1}]`;
+            if (!names[j]) return errors.push(`${where} 缺少 name`);
+            if (names.indexOf(names[j]) !== j) return errors.push(`${where} 重复，同一单位的立绘不能同名`);
+            if (!str(l.portrait) && !str(l.avatar)) errors.push(`${where} 没有图片（写 portrait）`);
+            picturesFrom(l, u.looks.find(x => x.name === names[j]), where, errors);
+        });
         if (r.growth && typeof r.growth === 'object') lintChanged(r.growth, growthFrom(r.growth), `${at}.growth`, errors); // squad 与 growth 的冲突由 normalizeDesign 报告
     });
 
@@ -466,6 +485,7 @@ export function designFromProfile(p) {
     const same = (a, b) => JSON.stringify(pickKeys(a, S.terrains[0])) === JSON.stringify(pickKeys(b, S.terrains[0])) && !(a.effects || []).length;
     const changesOut = x => { const l = (x.gauges || []).map(c => ({ gauge: name(p.gauges || [], c.gauge), value: c.value })).filter(c => c.gauge); return l.length ? { gauges: l } : {}; };
     const typeOut = s => s.typeId && name(p.unitTypes || [], s.typeId) ? { type: name(p.unitTypes, s.typeId) } : {};
+    const lookName = (id, look) => look && out.units.find(u => u.name === name(p.units, id))?.looks?.find(l => l.name === name(p.units.find(u => u.id === id).looks || [], look))?.name || '';
     const mapChars = '.#~^=*+%&@oxabcdefghijklmnpqrstuvwyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
     const out = { format: DESIGN_FORMAT, name: p.name, desc: p.desc || '' };
     const rules = Object.fromEntries(Object.entries(defaultRules()).filter(([k, d]) => p.rules?.[k] != null && p.rules[k] !== d).map(([k]) => [k, p.rules[k]]));
@@ -477,9 +497,9 @@ export function designFromProfile(p) {
         const r = pickKeys(u, S.units[0], { mapReckless: true, squad: false, hero: false, actions: 1 });
         if (u.kind === 'object') for (const k of ['atk', 'matk', 'agi', 'mov', 'tough', 'flying', 'antiAir', 'ai']) delete r[k];
         if (u.typeId && name(p.unitTypes || [], u.typeId)) r.type = name(p.unitTypes, u.typeId);
-        for (const k of ['portrait', 'avatar']) if (isLocalImage(r[k]) || r[k]?.startsWith('char:')) delete r[k]; // 只在本机有效
-        if ((r.avatar || (r.portrait && !u.avatar)) && u.face) r.face = faceOf(u);
-        if (r.portrait && u.pose) r.pose = cleanFrame(u.pose);
+        picturesOut(u, r);
+        const looks = (u.looks || []).map(l => picturesOut(l, pickKeys(l, S.units[0].looks[0]))).filter(l => l.portrait || l.avatar);
+        if (looks.length) r.looks = looks;
         if (u.wb?.label) r.wbEntry = u.wb.label;
         if (u.traits?.length) r.traits = u.traits.map(t => ({ name: t.name, desc: t.desc || '', effects: effectsOut(t.effects) }));
         if (u.skills?.length) r.skills = u.skills.map(s => ({ ...pickKeys(s, S.units[0].skills[0]), ...typeOut(s), effects: effectsOut(s.effects), ...changesOut(s), ...(s.cost && name(p.gauges || [], s.cost.gauge) && p.gauges.find(g => g.id === s.cost.gauge).units.includes(u.id) ? { cost: { gauge: name(p.gauges, s.cost.gauge), amount: s.cost.amount } } : {}) }));
@@ -504,7 +524,8 @@ export function designFromProfile(p) {
             placements: m.placements.filter(alive).map(q => ({ ...spot(q), ...guardSettings(q) })),
             mission: { ...pickKeys(rest, S.maps[0].mission), ...(fallback ? { fallback: pickKeys(fallback, S.maps[0].mission.fallback) } : {}) },
             ...(m.zone && usesZone(m.mission) ? { zone: zoneRects(m.zone) } : {}),
-            ...(m.script ? { script: scriptOut(m, id => name(p.units, id), id => name(p.terrains, id)) } : {}),
+            ...(m.script ? { script: scriptOut(m, id => name(p.units, id), id => name(p.terrains, id), lookName) } : {}),
+            ...(m.roles ? { roles: Object.entries(m.roles).filter(([id]) => name(p.units, id)).map(([id, x]) => ({ unit: name(p.units, id), ...(lookName(id, x.look) ? { look: lookName(id, x.look) } : {}), ...(x.boost ? { boost: structuredClone(x.boost) } : {}) })) } : {}),
             fog: { enabled: !!m.fog?.enabled, ai: m.fog?.ai !== false },
             ...(m.levels ? { levels: { ...m.levels } } : {}),
             ...(m.free ? { free: true } : {}),
@@ -573,6 +594,7 @@ export function formatGuide() {
         '- 单位的 `portrait` 立绘：`http(s)://` 或 `data:image/…;base64,` 图片地址，或相对于设计文件的本地图片路径（如 `images/艾琳.png`，由命令行工具内嵌进角色卡），`char`＝当前角色卡头像，`user`＝用户头像，`none`＝不显示；省略时按 `{{char}}` / `{{user}}` 别名自动使用头像。没有现成图片就省略，不要编造地址。用在状态卡、交战确认和技能特写。',
         '- 单位的 `avatar` 头像：写法同 `portrait`，用在棋子上；省略时从立绘自动截取头部，通常不用写。',
         '- 单位的 `face` 头像取景：`x` / `y` 是横向 / 纵向位置（0–100，y 越小越靠上），`zoom` 是放大倍数（1–5）。`pose` 是立绘的取景，写法相同。两者省略时会按图片内容自动取景，通常不用写。',
+        '- 单位的 `looks` 其他立绘：`"looks": [{ "name": "黑化", "portrait": "images/艾琳-黑化.png", "hidden": true }]`。图片写法同 `portrait`，也可以写 `avatar`、`face`、`pose`。玩家可以把它当皮肤换上；`hidden: true` 则玩家选不到，只由关卡的 `roles` 和剧情的 look、talk 使用（避免剧透）。没有图片就不要写。',
         '- 单位的 `mapReckless: false`：AI 使用 MAP 攻击时会避免误伤同伴。',
         `- \`rules\` 战斗规则，只写要改的：\`${JSON.stringify(defaultRules())}\`。可选值：${Object.entries(RULE_ENUMS).map(([k, v]) => `${k} = ${v}`).join('；')}。`,
         '- `aliases` 可以写 `{{user}}` 和 `{{char}}`，会替换成真实名字。',
