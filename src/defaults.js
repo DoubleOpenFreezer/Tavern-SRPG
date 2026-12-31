@@ -14,6 +14,9 @@ export const DEFAULT_TERRAINS = [
     { id: 'mountain', tile: 'mountain', name: '山地', symbol: '▲', color: '#8d6e63', moveCost: 3, passable: true, flyable: true, avoid: 20, defBonus: 30, healPct: 0, visionBonus: 2, desc: '崎岖的山岭，难以行进但易守难攻，登高望远' },
     { id: 'river', tile: 'river', name: '河流', symbol: '≈', color: '#42a5f5', moveCost: 1, passable: false, flyable: true, avoid: 0, defBonus: 0, healPct: 0, desc: '湍急的河水，步行无法通过，飞行单位可越过' },
     { id: 'canyon', tile: 'canyon', name: '峡谷', symbol: '▼', color: '#5d4037', moveCost: 1, passable: false, flyable: true, avoid: 0, defBonus: 0, healPct: 0, desc: '深不见底的裂谷，只有飞行单位能跨越' },
+    { id: 'cliff', tile: 'cliff', name: '岩壁', symbol: '◣', color: '#8a7a69', moveCost: 1, passable: false, flyable: true, avoid: 0, defBonus: 0, healPct: 0, blockSight: true, desc: '陡直的岩壁，无法攀登，也挡住视线，只有飞行单位能越过' },
+    { id: 'slope', tile: 'slope', name: '陡坡', symbol: '◢', color: '#7c7a48', moveCost: 1, passable: false, flyable: true, avoid: 0, defBonus: 0, healPct: 0, desc: '满是碎石的陡峭山坡，站不住脚，步行无法通过，但不挡视线' },
+    { id: 'thicket', tile: 'thicket', name: '密林', symbol: '♠', color: '#235c30', moveCost: 1, passable: false, flyable: true, avoid: 0, defBonus: 0, healPct: 0, blockSight: true, desc: '树干与灌木纠缠的密林，步行无法穿过，也挡住视线' },
     { id: 'bridge', tile: 'bridge', name: '桥梁', symbol: '=', color: '#bcaaa4', moveCost: 1, passable: true, flyable: true, avoid: 0, defBonus: 0, healPct: 0, desc: '横跨河流的木桥，兵家必争之地' },
     { id: 'desert', tile: 'dune', name: '沙地', symbol: '∴', color: '#ffe082', moveCost: 2, passable: true, flyable: true, avoid: -10, defBonus: 0, healPct: 0, desc: '松软的沙地，拖慢行军，难以闪避' },
     { id: 'fort', tile: 'fort', name: '堡垒', symbol: '⌂', color: '#b0bec5', moveCost: 1, passable: true, flyable: true, avoid: 10, defBonus: 30, healPct: 10, visionBonus: 1, desc: '坚固的据点，回合开始时恢复10%生命' },
@@ -157,7 +160,9 @@ function sampleData() {
     for (let y = 0; y < h; y++) set(6, y, 'river');
     set(6, 3, 'bridge'); set(6, 4, 'bridge');
     [[2, 1], [3, 1], [2, 2], [8, 6], [9, 6], [9, 5]].forEach(([x, y]) => set(x, y, 'forest'));
-    [[10, 0], [11, 0], [11, 1]].forEach(([x, y]) => set(x, y, 'mountain'));
+    [[9, 1], [10, 1]].forEach(([x, y]) => set(x, y, 'mountain'));
+    [[8, 0], [9, 0], [10, 0], [11, 0], [11, 1], [0, 7], [1, 7], [2, 7], [0, 6]].forEach(([x, y]) => set(x, y, 'cliff'));
+    [[0, 0], [1, 0], [2, 0], [3, 0], [0, 1], [10, 7], [11, 7], [11, 6]].forEach(([x, y]) => set(x, y, 'thicket'));
     set(10, 4, 'fort');
     const map = makeMap({ id: 'map_sample', name: '河畔之战', w, h, tiles, desc: '一条河流将平原一分为二，唯一的木桥位于中央。敌人占据了东岸的堡垒。',
         placements: [
@@ -176,6 +181,7 @@ function sampleData() {
     for (let y = 0; y < dh; y++) if (y !== 4) dset(2, y, 'wall');
     dset(2, 4, 'fort');
     [[6, 1], [7, 1], [6, 7], [7, 7], [8, 6]].forEach(([x, y]) => dset(x, y, 'forest'));
+    [[8, 0], [9, 0], [10, 0], [11, 0], [10, 1], [11, 1], [11, 2], [9, 8], [10, 8], [11, 8], [11, 7]].forEach(([x, y]) => dset(x, y, 'cliff'));
     const defend = makeMap({ id: 'map_sample_defend', name: '死守城门', w: dw, h: dh, tiles: dtiles,
         desc: '城墙由北向南贯穿战场，唯一的城门是敌人的目标。只要城门不倒，援军就会在第 5 回合后赶到。',
         mission: { type: 'defend', turns: 5 },
@@ -194,7 +200,8 @@ function sampleData() {
     const atiles = new Array(aw * ah).fill('plain');
     const aset = (x, y, t) => { atiles[y * aw + x] = t; };
     [[4, 0], [4, 1], [4, 2], [4, 5], [4, 6], [4, 7]].forEach(([x, y]) => aset(x, y, 'canyon'));
-    [[7, 2], [7, 5], [8, 2], [8, 5]].forEach(([x, y]) => aset(x, y, 'mountain'));
+    [[7, 2], [7, 5]].forEach(([x, y]) => aset(x, y, 'mountain'));
+    [[8, 2], [8, 5], [9, 0], [10, 0], [11, 0], [11, 1], [9, 7], [10, 7], [11, 7], [11, 6]].forEach(([x, y]) => aset(x, y, 'cliff'));
     aset(10, 3, 'fort'); aset(10, 4, 'fort');
     const assault = makeMap({ id: 'map_sample_assault', name: '破坏水晶', w: aw, h: ah, tiles: atiles,
         desc: '峡谷中间只有一条通路，魔法水晶被安置在敌阵后方的堡垒里，源源不断地召唤着援兵。',
@@ -217,6 +224,8 @@ function sampleData() {
     const fset = (x, y, t) => { ftiles[y * fw + x] = t; };
     [[4, 1], [5, 1], [4, 2], [7, 2], [8, 2], [8, 3], [5, 5], [6, 5], [6, 6], [9, 5], [9, 6], [10, 6], [3, 6]].forEach(([x, y]) => fset(x, y, 'forest'));
     [[10, 1], [11, 1], [11, 2]].forEach(([x, y]) => fset(x, y, 'mountain'));
+    [[0, 0], [1, 0], [2, 0], [3, 0], [0, 1], [6, 3], [6, 4], [7, 4], [5, 7], [6, 7], [7, 7], [0, 7], [1, 7]].forEach(([x, y]) => fset(x, y, 'thicket'));
+    [[9, 0], [10, 0], [11, 0]].forEach(([x, y]) => fset(x, y, 'cliff'));
     const fogMap = makeMap({ id: 'map_sample_fog', name: '夜袭森林', w: fw, h: fh, tiles: ftiles,
         desc: '深夜的森林里伸手不见五指，哥布林埋伏在树丛之间，弓手占据了东北的山头。',
         fog: { enabled: true, ai: true },
@@ -234,8 +243,9 @@ function sampleData() {
     const ew = 14, eh = 7;
     const etiles = new Array(ew * eh).fill('plain');
     const eset = (x, y, t) => { etiles[y * ew + x] = t; };
-    for (let x = 0; x < ew; x++) { eset(x, 0, 'mountain'); eset(x, eh - 1, 'mountain'); }
-    [[4, 1], [4, 2], [8, 4], [8, 5], [12, 1], [12, 5]].forEach(([x, y]) => eset(x, y, 'mountain'));
+    for (let x = 0; x < ew; x++) { eset(x, 0, 'cliff'); eset(x, eh - 1, 'cliff'); }
+    [[4, 1], [5, 1], [4, 2], [7, 5], [8, 5], [8, 4], [12, 1], [13, 1], [12, 5], [13, 5]].forEach(([x, y]) => eset(x, y, 'cliff'));
+    eset(5, 2, 'mountain'); eset(9, 5, 'mountain');
     [[3, 4], [6, 2], [6, 3], [10, 3], [10, 4]].forEach(([x, y]) => eset(x, y, 'forest'));
     const escape = makeMap({ id: 'map_sample_escape', name: '冲出峡谷', w: ew, h: eh, tiles: etiles,
         desc: '小队在峡谷中遭到围堵，追兵正从西边不断涌来。只要冲到东边的谷口就能脱身，不必恋战。',
@@ -270,6 +280,7 @@ function sampleData() {
     const sset = (x, y, t) => { stiles[y * sw + x] = t; };
     [[6, 0], [6, 3], [6, 4], [6, 7], [9, 0], [9, 1]].forEach(([x, y]) => sset(x, y, 'wall'));
     [[2, 2], [2, 5], [5, 2], [5, 5], [7, 2], [7, 5], [10, 6]].forEach(([x, y]) => sset(x, y, 'forest'));
+    [[0, 0], [1, 0], [2, 0], [0, 1], [0, 7], [1, 7], [2, 7], [0, 6]].forEach(([x, y]) => sset(x, y, 'thicket'));
     const stealth = makeMap({ id: 'map_sample_stealth', name: '潜入营地', w: sw, h: sh, tiles: stiles,
         desc: '哥布林的营地里只有几名守卫在来回巡逻。趁夜色摸进东北角的仓库，尽量不要惊动他们。',
         mission: { type: 'stealth', turns: 0, need: 2, fallback: { type: 'annihilate', turns: 0 } },

@@ -59,9 +59,9 @@ test('状态、解除、移动、撤退、增援、地形', () => {
     assert.throws(() => run(b, 'move E2 7 1'), /无法站在 河流/);
     run(b, 'retreat 哥布林弓手 逃跑');
     assert.equal(E.alive(b).some(u => u.name === '哥布林弓手'), false);
-    const [sp] = run(b, 'spawn 哥布林 12 1 援军');
+    const [sp] = run(b, 'spawn 哥布林 12 3 援军');
     assert.equal(sp.actor.name, '哥布林·1');
-    assert.equal(E.unitAt(b, 11, 0).side, 'enemy');
+    assert.equal(E.unitAt(b, 11, 2).side, 'enemy');
     run(b, 'terrain 7 4 河流 桥被砍断');
     assert.equal(E.terrainAt(b, 6, 3).name, '河流');
     assert.throws(() => run(b, 'end victory'), /不允许/);

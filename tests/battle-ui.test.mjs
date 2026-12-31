@@ -371,7 +371,7 @@ for (const layout of ['float', 'compact']) {
         find(panel, n => n.tag === 'select').listeners.change({ target: { value: 'spawn' } });
         const newBoard = find(root, n => n.classes.has('tsrpg-board'));
         const count = b.units.length;
-        newBoard.listeners.mousedown({ button: 0, target: { closest: () => newBoard.children[0] } });
+        newBoard.listeners.mousedown({ button: 0, target: { closest: () => newBoard.children[b.w * 2] } });
         assert.equal(b.units.length, count + 1);
         click('退出手动修改');
         assert.equal(app.bs.cheat, false);

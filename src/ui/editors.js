@@ -971,9 +971,10 @@ function mapForm(app, m) {
             const t = terr(ed.brush);
             if (cell) {
                 cell.title = `(${x + 1},${y + 1}) ${t.name}`;
-                // 墙、悬崖、桥的样子取决于相邻格，一并重画
+                // 墙、悬崖、桥的样子取决于相邻格，家具脚下的地板取决于周围两格，一并重画
                 const at = terrainAt({ w: m.w, h: m.h, tiles: m.tiles, terrain: terr });
-                for (const [px, py] of [[x, y], [x, y - 1], [x, y + 1], [x - 1, y], [x + 1, y]]) {
+                for (let i = 0; i < 25; i++) {
+                    const px = x - 2 + i % 5, py = y - 2 + Math.floor(i / 5);
                     const el = at(px, py) && board.querySelector(`[data-x="${px}"][data-y="${py}"]`);
                     if (el) paintTerrain(el, at(px, py), px, py, at);
                 }

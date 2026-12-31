@@ -12,6 +12,7 @@ import { zoneRects } from './zone.js';
 import { WHEN, DO, cleanWhen, cleanDo, scriptOut, scriptRefs } from './script.js';
 import { setReward } from './campaign.js';
 import { TILES, terrainFromTile } from './tiles.js';
+import { mapAdvice } from './map-check.js';
 import { SPRITES, SPRITE_GROUPS, spriteId } from './sprites.js';
 import { isImageUrl, isLocalImage, faceOf, cleanFrame, cleanArtSize, DEFAULT_FACE } from './portraits.js';
 
@@ -445,7 +446,7 @@ export function buildFromDesign(raw, { id, entries = null } = {}) {
 /** 不算错误、但很可能不是本意的地方 */
 function adviceFor(p) {
     const out = [];
-    const terrains = Object.fromEntries(p.terrains.map(t => [t.id, t])), defs = new Map(p.units.map(u => [u.id, u]));
+    const defs = new Map(p.units.map(u => [u.id, u]));
     const used = new Set();
     for (const m of p.maps) {
         const at = `地图「${m.name}」`;
@@ -454,23 +455,7 @@ function adviceFor(p) {
         scriptRefs(m.script).units.forEach(id => used.add(id));
         for (const q of all) if (q.level && !canSetLevel(q.def)) out.push(`${at}：「${q.def.name}」是小队成员或建筑，关卡等级对它无效`);
         const mine = all.filter(q => q.def.side === 'player' && q.def.kind !== 'object');
-        // 我方能走到（或走到旁边）的格子；敌我都不当作障碍
-        const reach = new Set();
-        for (const s of mine) {
-            const queue = [[s.x, s.y]], seen = new Set([`${s.x},${s.y}`]);
-            for (let i = 0; i < queue.length; i++) {
-                const [x, y] = queue[i];
-                reach.add(`${x},${y}`);
-                for (const [dx, dy] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) {
-                    const nx = x + dx, ny = y + dy, key = `${nx},${ny}`;
-                    if (nx < 0 || ny < 0 || nx >= m.w || ny >= m.h || seen.has(key)) continue;
-                    seen.add(key); reach.add(key);
-                    if (Number.isFinite(enterCost({ ...m, terrains }, s.def, nx, ny))) queue.push([nx, ny]);
-                }
-            }
-        }
-        const cut = all.filter(q => q.def.side === 'enemy' && !q.def.flying && !reach.has(`${q.x},${q.y}`));
-        if (mine.length && cut.length) out.push(`${at}：我方走不到「${[...new Set(cut.map(q => q.def.name))].join('、')}」旁边，请确认有路可走，或这是有意的（例如只能远程攻击）`);
+        out.push(...mapAdvice(m, p.units, p.terrains).map(x => `${at}：${x}`));
         if (p.rules.airTarget === 'antiAir' && all.some(q => q.def.side === 'enemy' && q.def.flying) && !mine.some(q => q.def.flying || q.def.antiAir || q.def.skills.some(s => s.antiAir))) out.push(`${at}：有飞行敌人，但我方没有对空手段`);
     }
     if (!p.maps.length) out.push('还没有地图，玩家需要自己新建地图才能开战');

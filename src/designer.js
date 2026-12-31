@@ -5,7 +5,8 @@ import { kitIds, mapSkills } from './kit.js';
 import { setScript, scriptFrom, scriptRefs, scriptProblems, storyEffects } from './script.js';
 import { makeUnit, makeSkill, makeMap, makeWave, makeUnitType, makeTrait, uid } from './defaults.js';
 import { actionsOf, MAX_ACTIONS, MATCHUP_EFFECTS, isNeutralMatchup, EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, terrainEffectSummary, MISSION_NAMES, usesZone, guardSettings, normalizeSkill, enterCost, validateMission, DEFAULT_VISION } from './engine.js';
-import { TILES, findTile, tileCatalog, terrainFromTile } from './tiles.js';
+import { TILES, findTile, tileCatalog, barrierCatalog, terrainFromTile } from './tiles.js';
+import { mapAdvice } from './map-check.js';
 import { growthConfig, canJoinSquad, isGrowing, canSetLevel, cleanLevel, ENEMY_RATE, GROWTH_FOCUS, XP_TRIGGERS } from './growth.js';
 import { experienceLines } from './experience.js';
 
@@ -92,6 +93,9 @@ export function designRules(rules = {}) {
         '- 地图坐标 x、y 从 1 开始（x 列从左到右，y 行从上到下）。rows 的每个字符都必须出现在 legend 里，legend 的值是地形名（已有或本次新建的）。',
         '- 地形属性：moveCost 移动消耗；passable 步行可通过；flyable 飞行可通过；avoid 闪避加成%；defBonus 减伤%；healPct 回合回复%；visionBonus 视野加成；conceal 隐蔽距离（单位只能被这么近的敌人发现）；blockSight 遮挡视线。',
         `- 地形 tile 是格子的像素图，按外观选最接近的 id，没有合适的就省略（只显示颜色和符号）；数值仍要自己写。可选：${tileCatalog().join('；')}。`,
+        `- 地图不要做成全图可跑的空旷矩形。先定战场的轮廓，再放单位：用不可通过的自然地形勾出不规则的边界，并向场内伸出山脊、崖角、水面或密林，把战场分成 2–4 块，用 1–3 格宽的隘口、桥、浅滩相连。不可通过的格子一般占全图 15%–35%，成片摆放，不要零星撒点，也不要只沿四边围一圈。可用：${barrierCatalog().join('；')}。`,
+        '- 双方之间至少留两条长短或险易不同的路线（例如正面的隘口和绕远的林间小路），要紧处配上高地、掩体。每个地面单位、增援点和目标区域都要走得到；写完 rows 后逐行检查通路没有被封死。岩壁、密林会挡住视线，陡坡、湖泊、深谷不挡，远程单位可以隔着射击；飞行单位能越过它们，但越不过人造的墙和洞窟岩壁。',
+        '- 室内地图用墙隔出大小不一的房间和走廊，用门、窗连通，再按房间用途摆家具：柜台、沙发、木箱当掩体，衣柜、石柱、书架挡路又挡视线。家具会自动垫上周围的地板；相邻的同种床、沙发、柜台、桌子会连成一件。',
         '- 单位放在能站立的格子上，不要两个单位放在同一格；我方通常在一侧，敌方在另一侧，留出接敌的空间。',
         '- 玩家本人的单位 aliases 写 {{user}}，角色卡主角的单位写 {{char}}（可以再加其他称呼）：聊天 AI 靠它把棋子和人物对上，头像也会自动使用。hero=true 指定叙述时聚焦的主角，只有主角的 aliases 没写 {{user}} 时才需要，最多一个。',
         ...growthRules(),
@@ -281,11 +285,11 @@ function uniqueName(name, taken) {
  * @param {object} raw parseDesignReply 的结果
  * @param {object} profile 当前资料卡
  * @param {{entries?: {book:string, uid:number, label:string, keys:string[]}[]}} [opt] 世界书条目，用于绑定 wbEntry
- * @returns {{unitTypes:object[], terrains:object[], units:object[], maps:object[], warnings:string[]}}
+ * @returns {{unitTypes:object[], terrains:object[], units:object[], maps:object[], warnings:string[], tips:string[]}} tips：布局上的建议，内容没有被改动
  */
 export function normalizeDesign(raw, profile, { entries = [] } = {}) {
     const warnings = [];
-    const out = { unitTypes: [], terrains: [], units: [], maps: [], warnings };
+    const out = { unitTypes: [], terrains: [], units: [], maps: [], warnings, tips: [] };
     const findBy = (list, name) => list.find(x => x.name === name) || list.find(x => str(x.name).toLowerCase() === str(name).toLowerCase());
     // 新内容与已有内容重名时会改名；设计内的引用仍按模型给出的原名优先指向新内容
     const original = new Map();
@@ -568,6 +572,7 @@ function mapFrom(r, profile, out, { terrainRef, unitRef, typeRef, warnings }) {
     const units = [...(profile.units || []), ...out.units];
     const problems = [...validateMission(map, units, terrains), ...scriptProblems(map, units, Object.values(terrains))];
     problems.forEach(p => warnings.push(`${label}：${p}`));
+    out.tips.push(...mapAdvice(map, units, Object.values(terrains)).map(x => `${label}：${x}`));
     return map;
 }
 
