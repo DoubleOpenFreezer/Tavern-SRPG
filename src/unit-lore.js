@@ -28,7 +28,7 @@ export function unitLoreText(u, profile, { skills = true } = {}) {
     }
     for (const t of u.traits || []) lines.push(`  特质【${t.name}】${traitSummary(t)}${t.desc ? `：${t.desc}` : ''}`);
     if (skills && u.kind !== 'object' && u.skills?.length) {
-        lines.push(`  技能：${u.skills.map(s => `${s.name}（${skillSummary(s)}）${s.desc ? `——${s.desc}` : ''}`).join('；')}`);
+        lines.push(`  技能：${u.skills.map(s => `${s.name}（${skillSummary(s, profile.unitTypes)}）${s.desc ? `——${s.desc}` : ''}`).join('；')}`);
     }
     return lines.join('\n');
 }

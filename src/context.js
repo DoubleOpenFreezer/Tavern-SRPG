@@ -161,7 +161,7 @@ function unitBlock(b, u, labels, opts) {
         const sk = shownSkills(b, u).map(s => {
             const state = s.special ? specialReady(b, u, s) && skillUsable(s, u) ? '特殊行动，可用' : s.cdLeft > 0 ? '特殊行动，冷却中' : `特殊行动，${specialWhen(s.special.name, s.special)}时可用` : skillUsable(s, u) ? '可用' : s.cdLeft > 0 ? `冷却中，第 ${readyTurn(b, u, s)} 回合可用` : s.uses && !(s.usesLeft > 0) ? '次数已用尽' : `${gaugeCost(u, s).gauge.name}不足`;
             const cost = gaugeCost(u, s);
-            return `${s.name}〔${state}〕${skillSummary(s)}${cost ? ` 消耗${cost.gauge.name} ${cost.amount}` : ''}`;
+            return `${s.name}〔${state}〕${skillSummary(s, b.unitTypes)}${cost ? ` 消耗${cost.gauge.name} ${cost.amount}` : ''}`;
         });
         if (sk.length) lines.push(`  技能：${sk.join('；')}`);
     }
@@ -183,11 +183,13 @@ function unitBlock(b, u, labels, opts) {
 function matchupSection(b, units) {
     const types = b.unitTypes || {};
     const present = [...new Set(units.map(u => u.typeId).filter(id => types[id]))];
-    if (!present.length) return [];
+    // 技能可以按另一个兵种出手，它的克制关系也要列出
+    const strikes = [...new Set([...present, ...units.flatMap(u => (u.skills || []).map(s => s.typeId)).filter(id => types[id])])];
+    if (!strikes.length) return [];
     const lines = ['', '## 兵种'];
-    for (const id of present) if (types[id].desc) lines.push(`- ${types[id].name}：${types[id].desc}`);
+    for (const id of strikes) if (types[id].desc) lines.push(`- ${types[id].name}：${types[id].desc}`);
     const rules = [];
-    for (const a of present) for (const d of present) {
+    for (const a of strikes) for (const d of present) {
         const m = matchup(b, { typeId: a }, { typeId: d });
         if (!isNeutralMatchup(m)) rules.push(`- ${types[a].name} 攻击 ${types[d].name}：${matchupLabel(m)}`);
     }

@@ -957,9 +957,14 @@ button.tsrpg-chip:focus-visible { outline: 2px solid var(--tsrpg-accent); outlin
 /* 兵种与克制 */
 .tsrpg-type-badge { display: inline-block; font-size: 11.5px; font-weight: 600; line-height: 1.6; padding: 0 8px; border-radius: 999px; white-space: nowrap; }
 .tsrpg-vs-table { display: grid; gap: 4px; margin: 4px 0 8px; }
-.tsrpg-vs-row { display: grid; grid-template-columns: minmax(70px, 1.2fr) repeat(3, minmax(0, 1fr)) 34px; gap: 6px; align-items: center; padding: 3px 6px; border-radius: var(--tsrpg-radius-sm); }
+.tsrpg-vs-row { display: grid; grid-template-columns: minmax(64px, 1.2fr) repeat(3, minmax(0, 1fr)) 92px; gap: 6px; align-items: center; padding: 3px 6px; border-radius: var(--tsrpg-radius-sm); }
 .tsrpg-vs-row.head { font-size: 12px; color: var(--tsrpg-muted); }
 .tsrpg-vs-row.set { background: var(--tsrpg-accent-soft); }
+.tsrpg-vs-tools { display: flex; gap: 4px; }
+.tsrpg-vs-tools .tsrpg-btn { margin: 0; padding-inline: 8px; white-space: nowrap; }
+.tsrpg-vs-more { display: grid; gap: 6px; padding: 8px 10px; border-left: 2px solid var(--tsrpg-accent); margin: 0 0 6px 6px; }
+.tsrpg-vs-more .tsrpg-inline .text_pole { width: 64px; margin: 0; }
+.tsrpg-vs-note { color: var(--tsrpg-accent); padding: 0 6px 4px; }
 .tsrpg-vs-row .text_pole { margin: 0; min-width: 0; }
 .tsrpg-matrix-wrap { margin-top: 14px; overflow-x: auto; }
 .tsrpg-matrix { border-collapse: separate; border-spacing: 3px; font-size: 12.5px; }
@@ -1096,3 +1101,6 @@ button.tsrpg-chip:focus-visible { outline: 2px solid var(--tsrpg-accent); outlin
     .tsrpg-fbar-loss, .tsrpg-fbar-gain, .tsrpg-overlay, .tsrpg-dialog, .tsrpg-engage-shade, .tsrpg-engage-shade > .tsrpg-engagement, .tsrpg-cutin { animation: none; }
     .tsrpg-cell.m-ko .tsrpg-token { animation: none; opacity: 0.3; }
 }
+
+/* 开战准备：地图名至少留出几个字的宽度，放不下时进度换到下一行 */
+#tsrpg-panel .tsrpg-map-pick select { min-width: 10.5em; }

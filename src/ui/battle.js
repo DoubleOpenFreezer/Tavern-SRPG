@@ -14,7 +14,7 @@ import { inSquad, syncGrowth, awardGrowth, growthOf, growthReport, reportLine, c
 import { itemLeft, itemTiles, itemArea, itemAffected, itemDamage, itemSummary, itemIntoFog, useItem, battleItems, rollDrops, settleItems, commitItems } from '../items.js';
 import { gaugeBuffText, buffSummary, syncGauges, applyGauges, gainSummary, gaugeWord, gaugeNotice, shownSkills, specialWhen, itemGaugeLabels, itemGaugeChanges } from '../gauges.js';
 import { campPanel } from './camp.js';
-import { stageLabel, lockedBy, nextMap, clearOf, clearedCount, rewardFor, rewardLines, rewardNote, clearReport, commitClear } from '../campaign.js';
+import { stageLabel, lockedBy, nextMap, clearOf, clearedCount, isSkipped, skippedCount, skipTo, stageAfter, unskip, rewardFor, rewardLines, rewardNote, clearReport, commitClear } from '../campaign.js';
 import { shownPlaces } from '../script.js';
 import { recordCheckpoint, rewindBattle, checkpointTitle, onLine } from '../history.js';
 
@@ -93,7 +93,8 @@ function renderSetup(app, root) {
     const problems = E.validateMission(map, app.data.units, app.data.terrains);
     const lock = lockedBy(app.data, map), clear = clearOf(app.data, map), reward = rewardLines(app.data, rewardFor(app.data, map));
     if (lock) problems.unshift(`还没有解锁：需要先通过「${lock.name}」`);
-    const progress = app.data.ordered || clearedCount(app.data) ? `已通过 ${clearedCount(app.data)}/${app.data.maps.length}` : '';
+    const progress = app.data.ordered || clearedCount(app.data) ? `已通过 ${clearedCount(app.data)}/${app.data.maps.length}${skippedCount(app.data) ? `，跳过 ${skippedCount(app.data)}` : ''}` : '';
+    const skips = skipRow(app, map, lock);
     const clearText = clear ? `✓ 已通过${clear.minor ? '（次要目标）' : ''}${clear.times > 1 ? ` ${clear.times} 次` : ''}${clear.turn ? `，最快 ${clear.turn} 回合` : ''}` : '';
     const rewardText = reward.length ? `${clear ? '再次通过' : '通过'}奖励：${reward.join('、')}` : clear && map.reward ? '通过奖励已领取' : '';
     // 用一个临时战场生成任务说明与增援预告
@@ -110,6 +111,7 @@ function renderSetup(app, root) {
                 select(app.data.maps.map(m => [m.id, stageLabel(app.data, m)]), map.id, v => { ui.setupMap = v; app.render(); }),
                 button('开始战斗', () => startBattle(app, map), { icon: 'fa-flag', cls: 'primary', disabled: problems.length > 0 })),
             problems.map(p => h('div.tsrpg-warn', p)),
+            skips,
             clearText || rewardText ? h('div.tsrpg-muted', [clearText, rewardText].filter(Boolean).join('　')) : null,
             h('div.tsrpg-board-wrap', renderBoard({ w: map.w, h: map.h, tiles: map.tiles, terrain: terr, units, marks, cell: Math.min(48, app.cellFor(map.w)) })),
             campPanel(app),
@@ -120,13 +122,14 @@ function renderSetup(app, root) {
     add(root,
         h('div.tsrpg-row.tsrpg-muted', h('i.fa-solid.fa-address-card'), ` 资料卡：${app.data.name}`,
             h('a.tsrpg-link', { onclick: () => app.setTab('profiles') }, '切换 / 绑定')),
-        h('div.tsrpg-row',
+        h('div.tsrpg-row.tsrpg-map-pick',
             h('b', '选择地图：'),
             select(app.data.maps.map(m => [m.id, `${stageLabel(app.data, m)}（${m.w}×${m.h}）· ${E.MISSION_NAMES[m.mission?.type || 'annihilate']}`]), map.id, v => { ui.setupMap = v; app.render(); }),
             button('开始战斗', () => startBattle(app, map), { icon: 'fa-flag', cls: 'primary', disabled: problems.length > 0 }),
             progress ? h('span.tsrpg-muted', progress) : null,
         ),
         clearText ? h('div.tsrpg-cleared', clearText) : null,
+        skips,
         rewardText ? h('div', h('i.fa-solid.fa-gift'), ` ${rewardText}`) : null,
         h('div.tsrpg-mission', h('i.fa-solid.fa-bullseye'), ' ', missionText(preview)),
         preview.fog.enabled ? h('div.tsrpg-muted', h('i.fa-solid.fa-smog'), ` 战争迷雾：只能看到我方视野内的敌人${preview.fog.ai ? '，敌人同样只知道看得见的我方单位' : '，敌人知道我方所有单位的位置'}。`) : null,
@@ -137,6 +140,17 @@ function renderSetup(app, root) {
         problems.map(p => h('div.tsrpg-warn', h('i.fa-solid.fa-triangle-exclamation'), ` ${p}`)),
         h('div.tsrpg-board-wrap', renderBoard({ w: map.w, h: map.h, tiles: map.tiles, terrain: terr, units, marks, cell: Math.min(app.cellFor(map.w), 32) })),
     );
+}
+
+/** 按顺序挑战时的跳关：跳到还没解锁的关、跳过当前这关，或取消跳过 */
+function skipRow(app, map, lock) {
+    const p = app.data, go = m => { app.bs.setupMap = m.id; app.save(); app.render(); };
+    if (lock) return h('div.tsrpg-row', button('跳到这一关', () => { skipTo(p, map); go(map); }, { icon: 'fa-forward', title: '前面没通过的关标记为跳过' }),
+        h('small.tsrpg-muted', '前面没打的关算作跳过：不发奖励，之后还可以回来打。'));
+    if (isSkipped(p, map)) return h('div.tsrpg-row', button('取消跳过', () => { unskip(p, map); go(map); }, { icon: 'fa-rotate-left', title: '后面没通过的关会重新锁上' }),
+        h('small.tsrpg-muted', '这一关被跳过了，现在打通仍算首次通过，奖励照发。'));
+    const next = !clearOf(p, map) && stageAfter(p, map);
+    return next ? h('div.tsrpg-row', button('跳过这一关', () => { skipTo(p, next); go(next); }, { icon: 'fa-forward', title: `不打这一关，直接解锁「${next.name}」` })) : null;
 }
 
 export function startBattle(app, map) {
@@ -661,7 +675,7 @@ function unitCard(b, u, compact = false, rules = null, mini = false, art = true)
         })) : null,
         // 技能只列名字：完整说明在悬停提示和行动菜单里
         shownSkills(b, u).length ? h('div.tsrpg-statuses', shownSkills(b, u).map(sk =>
-            h(`span.tsrpg-chip.skill${sk.special ? '.special' : ''}${E.skillUsable(sk, u) && E.specialReady(b, u, sk) ? '' : '.off'}`, { title: `${skillInfo(u, sk)}${sk.desc ? `\n${sk.desc}` : ''}` }, `${sk.name}${sk.cdLeft > 0 ? ` ⏳${E.readyTurn(b, u, sk)}回合` : ''}`))) : null,
+            h(`span.tsrpg-chip.skill${sk.special ? '.special' : ''}${E.skillUsable(sk, u) && E.specialReady(b, u, sk) ? '' : '.off'}`, { title: `${skillInfo(b, u, sk)}${sk.desc ? `\n${sk.desc}` : ''}` }, `${sk.name}${sk.cdLeft > 0 ? ` ⏳${E.readyTurn(b, u, sk)}回合` : ''}`))) : null,
         compact ? null : h('div.tsrpg-muted', u.object
             ? `不会行动 · 位于${t.name}(${u.x + 1},${u.y + 1})`
             : `${KIND[u.atkType]}攻击${u.flying ? ' · 飞行' : ''}${u.side !== 'player' ? ` · ${AI_NAMES[u.ai] || u.ai}` : ''} · 位于${t.name}(${u.x + 1},${u.y + 1})`),
@@ -724,10 +738,10 @@ function buffShiftText(u, sk) {
 }
 
 /** 技能说明，附上变量消耗 */
-function skillInfo(u, sk) {
+function skillInfo(b, u, sk) {
     const cost = E.gaugeCost(u, sk);
     const sp = sk.special;
-    return `${sp ? `特殊行动（${sp.who === 'enemy' ? '敌对角色的' : sp.who === 'ally' ? '同伴的' : ''}${specialWhen(sp.name, sp)}时可用${sp.after ? `，使用后${sp.name} ${sp.after > 0 ? '+' : ''}${sp.after}` : ''}）` : ''}${skillSummary(sk)}${cost ? ` 消耗${cost.gauge.name} ${cost.amount}` : ''}${buffShiftText(u, sk) ? `（${buffShiftText(u, sk)}）` : ''}`;
+    return `${sp ? `特殊行动（${sp.who === 'enemy' ? '敌对角色的' : sp.who === 'ally' ? '同伴的' : ''}${specialWhen(sp.name, sp)}时可用${sp.after ? `，使用后${sp.name} ${sp.after > 0 ? '+' : ''}${sp.after}` : ''}）` : ''}${skillSummary(sk, b.unitTypes)}${cost ? ` 消耗${cost.gauge.name} ${cost.amount}` : ''}${buffShiftText(u, sk) ? `（${buffShiftText(u, sk)}）` : ''}`;
 }
 
 /** 经验条 */
@@ -782,10 +796,10 @@ function actionPanel(app, b, u) {
     const card = sk => {
         const block = skillBlock(b, u, sk), cost = E.gaugeCost(u, sk);
         return actionCard({
-            icon: skillIcon(sk), title: sk.name, note: skillBrief(sk), tags: block ? [] : [
+            icon: skillIcon(sk), title: sk.name, note: [skillType(b, sk), skillBrief(sk)].filter(Boolean).join(' · '), tags: block ? [] : [
                 cost ? `${cost.gauge.icon || `${cost.gauge.name} `}${cost.amount}` : null, sk.uses ? `剩 ${sk.usesLeft}/${sk.uses}` : null],
             block, special: !!sk.special && !block, active: ui.mode === 'skill' && ui.skillId === sk.id, onClick: () => pick(sk),
-            hint: `${skillInfo(u, sk)}${sk.desc ? `\n${sk.desc}` : ''}`,
+            hint: `${skillInfo(b, u, sk)}${sk.desc ? `\n${sk.desc}` : ''}`,
         });
     };
     const listed = shownSkills(b, u), special = listed.filter(sk => sk.special && !E.isQuick(sk));
@@ -796,7 +810,7 @@ function actionPanel(app, b, u) {
         ['速攻', quick, '不消耗行动，每回合一次'],
     ];
     const chosen = ui.mode === 'skill' && u.skills.find(sk => sk.id === ui.skillId);
-    const detail = chosen ? actionDetail(`【${chosen.name}】点击高亮的格子使用`, `${skillInfo(u, chosen)}${chosen.desc ? `。${chosen.desc}` : ''}`,
+    const detail = chosen ? actionDetail(`【${chosen.name}】点击高亮的格子使用`, `${skillInfo(b, u, chosen)}${chosen.desc ? `。${chosen.desc}` : ''}`,
         () => { ui.mode = ui.skillBack || 'action'; ui.skillId = null; ui.skillBack = null; app.render(); }) : null;
     if (ui.mode === 'move' || (ui.mode === 'skill' && ui.skillBack === 'move')) {
         return h('div.tsrpg-actions.tsrpg-command',
@@ -818,9 +832,9 @@ function actionPanel(app, b, u) {
     const row = sk => {
         const block = skillBlock(b, u, sk).replace(/^第 (\d+) 回合可用$/, '第$1回合'), cost = E.gaugeCost(u, sk);
         return actionCard({
-            icon: E.isQuick(sk) ? 'fa-bolt' : skillIcon(sk), title: sk.name, note: block ? '' : skillShort(sk), block, special: !!sk.special && !block, onClick: () => pick(sk),
+            icon: E.isQuick(sk) ? 'fa-bolt' : skillIcon(sk), title: sk.name, note: block ? '' : skillShort(b, sk), block, special: !!sk.special && !block, onClick: () => pick(sk),
             tags: [cost ? `${cost.gauge.icon || `${cost.gauge.name} `}${cost.amount}` : null, sk.uses ? `×${sk.usesLeft}` : null],
-            hint: `${E.isQuick(sk) ? '速攻：不消耗行动，每回合一次\n' : ''}${skillInfo(u, sk)}${sk.desc ? `\n${sk.desc}` : ''}`,
+            hint: `${E.isQuick(sk) ? '速攻：不消耗行动，每回合一次\n' : ''}${skillInfo(b, u, sk)}${sk.desc ? `\n${sk.desc}` : ''}`,
         });
     };
     const rows = [...special, ...groups.flatMap(([, list]) => list)];
@@ -935,7 +949,7 @@ function unitNotes(b, u) {
     const lines = [
         ...(u.traits || []).map(t => [`特质：${t.name}`, [t.desc, E.traitSummary(t)].filter(Boolean).join('　')]),
         ...(u.statuses || []).map(st => [`${E.effectLabel(st)} · ${st.turns}回合`, E.EFFECTS[st.type]?.help || '']),
-        ...shownSkills(b, u).map(sk => [sk.name, [skillInfo(u, sk), sk.desc].filter(Boolean).join('　')]),
+        ...shownSkills(b, u).map(sk => [sk.name, [skillInfo(b, u, sk), sk.desc].filter(Boolean).join('　')]),
     ];
     return lines.length ? h('dl.tsrpg-unit-notes', lines.map(([name, text]) => [h('dt', name), h('dd', text)])) : null;
 }
@@ -999,8 +1013,11 @@ function skillBrief(sk) {
     return [what, range, radius ? `范围 ${radius}` : null].filter(Boolean).join(' · ');
 }
 
+/** 技能指定的兵种名；没有指定时为空 */
+const skillType = (b, sk) => b.unitTypes?.[sk.typeId]?.name || '';
+
 /** 行动菜单里的一行说明：伤害技能写威力，辅助技能写第一个效果 */
-const skillShort = sk => sk.kind !== 'support' ? `${sk.power}%` : sk.effects.length ? effectBrief(sk.effects[0]) : E.skillTargetSide(sk) === 'tile' ? '传送' : '';
+const skillShort = (b, sk) => sk.kind !== 'support' ? `${skillType(b, sk) ? `${skillType(b, sk)} ` : ''}${sk.power}%` : sk.effects.length ? effectBrief(sk.effects[0]) : E.skillTargetSide(sk) === 'tile' ? '传送' : '';
 
 /** 效果的简短写法 */
 const effectBrief = e => e.type === 'heal_pct' ? `恢复 ${e.value}%HP` : e.type === 'heal' ? `恢复 MATK×${e.value}%` : E.effectLabel(e);
@@ -1397,9 +1414,9 @@ function duelForecast(b, actor, foe, skill, reaction, rules) {
     const p = exchangePreview(b, actor, foe, rules, skill, reaction);
     const dealt = p.hit > 0 ? p.damage : 0, foeAfter = E.hpAfterDamage(foe, dealt);
     const countered = p.responds && (p.firstStrike || foeAfter > 0), taken = countered ? p.counter : 0;
-    const edges = [[actor, foe], ...(p.responds ? [[foe, actor]] : [])].map(([x, d]) => {
-        const label = E.matchupLabel(E.matchup(b, x, d));
-        return label ? `${E.unitTypeName(b, x)}→${E.unitTypeName(b, d)}：${label}` : '';
+    const edges = [[actor, foe, skill], ...(p.responds ? [[foe, actor]] : [])].map(([x, d, sk]) => {
+        const label = E.matchupLabel(E.matchup(b, x, d, sk));
+        return label ? `${b.unitTypes[E.strikeType(b, x, sk)].name}${sk && b.unitTypes[sk.typeId] ? `（${sk.name}）` : ''}→${E.unitTypeName(b, d)}：${label}` : '';
     }).filter(Boolean);
     const changes = E.gaugeChanges(skill?.gauges, foe);
     return {
@@ -1408,6 +1425,7 @@ function duelForecast(b, actor, foe, skill, reaction, rules) {
         fate: p.hit > 0 ? koFate(p.range, foe) : '', counterFate: countered && p.counterHit > 0 ? koFate(p.counterRange, actor) : '',
         notes: [
             edges.length ? h('div.tsrpg-edge', h('i.fa-solid.fa-chess'), ` 兵种克制　${edges.join('；')}`) : null,
+            p.disarmed ? h('div.tsrpg-edge', h('i.fa-solid.fa-burst'), ` 命中后${foe.name}来不及反击${p.hit < 100 ? '；没打中时仍会反击' : ''}`) : null,
             changes.length ? h('div.tsrpg-edge', `命中后${changes.map(c => `${c.gauge.name} ${c.from}→${c.to}`).join('、')}`) : null],
     };
 }
@@ -1428,9 +1446,9 @@ function duelWay({ icon, title, note, hint, key, active, disabled, onClick }) {
     return h(`${onClick ? 'button.menu_button.tsrpg-btn' : 'div'}.tsrpg-way${active ? '.active' : ''}`, attrs,
         h(`i.fa-solid.${icon}`), h('span.tsrpg-way-name', title), note ? h('small', note) : null);
 }
-const attackWay = (u, sk, extra) => duelWay({
-    icon: sk ? skillIcon(sk) : 'fa-khanda', title: sk ? sk.name : u.weaponName || '普通攻击', note: sk ? skillShort(sk) : '',
-    hint: sk ? skillInfo(u, sk) : attackBrief(u), ...extra });
+const attackWay = (b, u, sk, extra) => duelWay({
+    icon: sk ? skillIcon(sk) : 'fa-khanda', title: sk ? sk.name : u.weaponName || '普通攻击', note: sk ? skillShort(b, sk) : '',
+    hint: sk ? skillInfo(b, u, sk) : attackBrief(u), ...extra });
 const duelWays = (label, ways) => h('div.tsrpg-ways', { role: 'group', 'aria-label': label, 'data-scroll': 'ways' }, ways);
 /** 中间一栏；off 为不能打开的原因 */
 function duelMiddle(app, onChange, off = '') {
@@ -1474,8 +1492,9 @@ function engagementPanel(app, b) {
         : foe.object ? ['fa-ban', '无法应对', '']
         : !E.isFoe(actor, foe) ? ['fa-triangle-exclamation', '误伤我方', '']
         : p.responds ? [p.firstStrike ? 'fa-bolt' : 'fa-reply', p.firstStrike ? '先攻' : '反击', p.countered ? '' : '被击败则无法反击']
+        : p.disarmed ? ['fa-reply', '反击', '被命中则来不及']
         : p.reaction === 'defend' ? ['fa-shield', cover ? '援护防御' : '防御', '伤害已减少']
-        : ['fa-heart-crack', '承受', E.canBrace(foe, rules) ? '无法反击' : '韧性耗尽'];
+        : ['fa-heart-crack', '承受', E.hasStatus(foe, 'break') ? '破防中' : E.canBrace(foe, rules) ? '无法反击' : '韧性耗尽'];
 
     return h('div.tsrpg-engagement', { role: 'dialog', 'aria-label': '战斗确认' },
         actor ? h('div.tsrpg-duel',
@@ -1487,9 +1506,9 @@ function engagementPanel(app, b) {
                 ways.length > 1
                     ? duelWays('攻击方式', ways.map(way => {
                         const key = `way-${way.skill?.id || 'attack'}`;
-                        return attackWay(actor, way.skill, { key, active: current(way), onClick: change(key, () => Object.assign(plan, way.plan)) });
+                        return attackWay(b, actor, way.skill, { key, active: current(way), onClick: change(key, () => Object.assign(plan, way.plan)) });
                     }))
-                    : attackWay(actor, skill)),
+                    : attackWay(b, actor, skill)),
             foe ? duelSide('.right', '应对方式',
                 [duelLife(foe, p.foeAfter, p.fate, p.foeTemp, rules), p.countered ? duelStrike(p.counterHit, p.counterRange, p.counterFate) : duelNoStrike()],
                 duelWay({ icon: response[0], title: response[1], note: response[2], hint: '由对手自动选择' })) : null) : null,
@@ -1603,10 +1622,11 @@ function askReaction(app, b, request, quiet = false) {
         const guard = braced && E.canDefend(target); // 封印防御时不能防御
         const responds = E.canRespond(b, attacker, target, rules, skill, !!cover);
         const cost = tough ? '韧性 −1' : '';
+        const pressed = E.matchup(b, attacker, target, skill).noCounter, late = responds && exchangePreview(b, attacker, target, rules, skill || null, 'counter').disarmed;
         const first = responds && exchangePreview(b, attacker, target, rules, skill || null, 'counter').firstStrike;
         const options = [
-            { id: 'counter', icon: first ? 'fa-bolt' : 'fa-reply', title: '反击', ok: responds, hint: first ? '后手武器：我方先攻一次' : '受击后存活才能还手',
-                note: responds ? [first ? '先攻' : '', cost].filter(Boolean).join(' · ') : !braced ? '韧性耗尽' : cover ? '援护时不能' : E.hasStatus(target, 'seal_counter') ? '被封印' : skill?.noCounter ? '此技不可反击' : '无法反击' },
+            { id: 'counter', icon: first ? 'fa-bolt' : 'fa-reply', title: '反击', ok: responds, hint: first ? '后手武器：我方先攻一次' : late ? '被命中就来不及反击，只有对手打空时才能还手' : '受击后存活才能还手',
+                note: responds ? [first ? '先攻' : late ? '被命中则来不及' : '', cost].filter(Boolean).join(' · ') : !braced ? '韧性耗尽' : cover ? '援护时不能' : E.hasStatus(target, 'break') ? '破防中' : E.hasStatus(target, 'seal_counter') ? '被封印' : pressed ? '兵种被克制' : skill?.noCounter ? '此技不可反击' : '无法反击' },
             { id: 'defend', icon: 'fa-shield', title: '防御', ok: guard, hint: '放弃反击，减少受到的伤害', note: guard ? cost : !braced ? '韧性耗尽' : '被封印' },
             { id: 'none', icon: 'fa-heart-crack', title: '承受', ok: true, hint: '不防御也不反击，承受全额伤害', note: braced && tough ? '保留韧性' : '' },
         ];
@@ -1622,7 +1642,7 @@ function askReaction(app, b, request, quiet = false) {
                 h('b', `${attacker.name}即将${skill ? `使用【${skill.name}】攻击` : '攻击'}${cover ? `${cover.name}，由${target.name}援护承受` : target.name}`),
                 h('div.tsrpg-duel',
                     duelPicture(attacker, 'left'), middle, duelPicture(target, 'right'),
-                    duelSide('', '攻击方式', [duelLife(attacker, p.actorAfter, p.counterFate, p.actorTemp, rules), duelStrike(p.hit, p.range, p.fate)], attackWay(attacker, skill)),
+                    duelSide('', '攻击方式', [duelLife(attacker, p.actorAfter, p.counterFate, p.actorTemp, rules), duelStrike(p.hit, p.range, p.fate)], attackWay(b, attacker, skill)),
                     duelSide('.right', '应对方式', [duelLife(target, p.foeAfter, p.fate, p.foeTemp, rules), p.countered ? duelStrike(p.counterHit, p.counterRange, p.counterFate) : duelNoStrike()], duelWays('应对方式', picks))),
                 p.notes,
                 p.responds && !p.countered ? h('div.tsrpg-warn', `${target.name}预计会先被击败，来不及还手。`) : null,

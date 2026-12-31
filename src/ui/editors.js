@@ -1,12 +1,12 @@
 // 单位 / 地形 / 地图 编辑器
 import { previewMarks, h, clear, toast, button, select, field, numInput, textInput, textArea, checkbox, renderBoard, renderToken, paintTerrain, terrainAt, terrainSwatch, contrast, groupSections } from './dom.js';
 import { makeUnit, makeTrait, makeSkill, makeMap, makeWave, makeUnitType, unitTypePreset, uid } from '../defaults.js';
-import { actionsOf, MAX_ACTIONS, MISSION_NAMES, ZONE_MISSIONS, LOOKS, LOOK_NAMES, usesZone, guardSettings, EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, traitSummary, normalizeSkill, matchup, matchupLabel, isNeutralMatchup, battleUnitTypes, blocksSight, DEFAULT_VISION } from '../engine.js';
+import { actionsOf, MAX_ACTIONS, MISSION_NAMES, ZONE_MISSIONS, LOOKS, LOOK_NAMES, usesZone, guardSettings, EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, traitSummary, normalizeSkill, MATCHUP_EFFECTS, matchup, matchupLabel, isNeutralMatchup, battleUnitTypes, blocksSight, DEFAULT_VISION } from '../engine.js';
 import { GROWTH_STATS, GROWTH_FOCUS, XP_TRIGGERS, growthConfig, canJoinSquad, inSquad, isGrowing, gainsPerLevel, projectStats, xpToNext, resetGrowth, gainText, canSetLevel, boostText, removeBoosts, cleanLevel, levelConfig, levelBonus, mapLevel } from '../growth.js';
 import { TILES, TILE_REGIONS, addRegionTerrains } from '../tiles.js';
 import { gaugesFor } from '../gauges.js';
 import { portraitSection } from './portrait-editor.js';
-import { stageLabel, stageNo, lockedBy, clearOf, clearedCount, markCleared, resetCleared, setReward, rewardLines } from '../campaign.js';
+import { stageLabel, stageNo, lockedBy, clearOf, clearedCount, isSkipped, skippedCount, markCleared, resetCleared, setReward, rewardLines } from '../campaign.js';
 import { zoneParts, setZone } from '../zone.js';
 import { scriptEditor, storyTarget } from './script-editor.js';
 import { cleanDo, setScript } from '../script.js';
@@ -338,6 +338,18 @@ export function gaugeRows(app, owner, save, title) {
 }
 
 /** onRemove：删除技能的方式；特殊行动没有所属单位（u 为 null） */
+/** 技能按哪个兵种计算克制，并列出它克制谁 */
+function skillTypeRow(app, u, sk, set) {
+    const types = app.data.unitTypes || [];
+    if (!types.length) return null;
+    const own = typeOf(app, u?.typeId), cur = typeOf(app, sk.typeId) || own, snapshot = { unitTypes: battleUnitTypes(types) };
+    const edges = cur ? types.map(d => [d, matchupLabel(matchup(snapshot, { typeId: cur.id }, { typeId: d.id }))]).filter(([, l]) => l).map(([d, l]) => `对${d.name} ${l}`) : [];
+    return h('div.tsrpg-row',
+        h('span.tsrpg-label', '克制按'),
+        select([['', u ? `单位的兵种（${own?.name || '无'}）` : '使用者的兵种'], ...types.map(t => [t.id, t.name])], typeOf(app, sk.typeId) ? sk.typeId : '', set),
+        h('small.tsrpg-muted', `${edges.join('；') || (cur ? `${cur.name}没有设置克制` : '没有克制')}。只影响用这个技能出手，挨打时仍按单位的兵种`));
+}
+
 export function skillForm(app, u, sk, onRemove = () => u.skills.splice(u.skills.indexOf(sk), 1)) {
     normalizeSkill(sk);
     const set = (k, rerender = false) => v => { sk[k] = v; app.save(); if (rerender) app.render(); };
@@ -378,6 +390,7 @@ export function skillForm(app, u, sk, onRemove = () => u.skills.splice(u.skills.
             field('冷却回合', numInput(sk.cooldown, set('cooldown'), { min: 0 }), '每 N 回合可用一次；0 或 1＝每回合可用'),
             field('次数', numInput(sk.uses, set('uses'), { min: 0 }), '每场战斗；0＝无限'),
         ),
+        support && sk.target !== 'enemy' ? null : skillTypeRow(app, u, sk, set('typeId', true)),
         gauges.length ? h('div.tsrpg-row',
             h('span.tsrpg-label', '消耗变量'),
             select([['', '不消耗'], ...gauges.map(g => [g.id, g.name])], cost?.id || '', v => {
@@ -506,14 +519,40 @@ function typeForm(app, t) {
         else t.vs[d.id] = vs;
         app.save(); app.render();
     };
+    // 没有内容的强力效果不留字段
+    const tidy = d => {
+        const vs = t.vs[d.id];
+        if (!vs) return;
+        if (!vs.noCounter) delete vs.noCounter;
+        if (!(vs.drain > 0)) delete vs.drain;
+        if (!vs.effects?.length) delete vs.effects;
+        if (isNeutralMatchup(matchup({ unitTypes: battleUnitTypes([t]) }, { typeId: t.id }, { typeId: d.id }))) delete t.vs[d.id];
+    };
+    const change = (d, key) => v => { edit(d, key)(v); tidy(d); app.save(); app.render(); };
+    /** 更强的克制效果：无法反击、削减韧性、命中附加减益 */
+    const strong = (d, m) => {
+        const list = t.vs[d.id]?.effects || [], add = type => change(d, 'effects')([...list, { type, value: EFFECTS[type].value ?? 0, turns: 1 }]);
+        const has = type => list.some(e => e.type === type);
+        return h('div.tsrpg-vs-more',
+            h('div.tsrpg-row',
+                checkbox('对方无法反击', !!m.noCounter, change(d, 'noCounter'), '攻击它时，对方只能防御或承受；后手武器也不会被它先攻'),
+                h('label.tsrpg-inline', '命中后削减韧性', numInput(m.drain || 0, change(d, 'drain'), { min: 0, max: 10 }), h('small', '点'))),
+            h('small.tsrpg-muted', '削减韧性不管对方有没有防御都生效；韧性归零后只能承受攻击，直到它的下一回合。'),
+            list.map(e => effectRow({ ...app, save: () => { tidy(d); app.save(); }, render: () => app.render() }, { effects: list }, e, MATCHUP_EFFECTS)),
+            h('div.tsrpg-row',
+                has('break') ? null : button('破防', () => add('break'), { icon: 'fa-burst', title: EFFECTS.break.help }),
+                button('添加命中效果', () => add(['def_down', 'atk_down', 'mov_down', 'poison'].find(x => !has(x)) || 'def_down'), { icon: 'fa-plus' }),
+                h('small.tsrpg-muted', '攻击命中且没有击败对方时附加，反击命中也算。')));
+    };
     const users = app.data.units.filter(u => u.typeId === t.id);
     return groupSections(h('div',
         h('div.tsrpg-row', h('b.tsrpg-form-title', t.name), h('div.tsrpg-spacer'),
             button('删除', () => {
-                if (!confirm(`删除兵种「${t.name}」？使用它的 ${users.length} 个单位会变为无兵种。`)) return;
+                if (!confirm(`删除兵种「${t.name}」？使用它的 ${users.length} 个单位会变为无兵种，按它计算克制的技能改回单位自己的兵种。`)) return;
                 types.splice(types.indexOf(t), 1);
                 for (const o of types) delete o.vs?.[t.id];
                 for (const u of users) u.typeId = '';
+                for (const s of [...app.data.units.flatMap(u => u.skills || []), ...app.data.gauges.flatMap(g => (g.specials || []).map(x => x.skill))]) if (s.typeId === t.id) delete s.typeId;
                 app.save(); app.render();
             }, { icon: 'fa-trash', cls: 'danger' })),
         h('div.tsrpg-section-title', h('i.fa-solid.fa-id-card'), ' 基本信息'),
@@ -524,15 +563,19 @@ function typeForm(app, t) {
                 button('', () => set('color', true)(''), { icon: 'fa-rotate-left', title: '默认颜色' })))),
         field('描述（会告诉 LLM）', textArea(t.desc, set('desc'), 2, '例如：轻装快速、视野开阔，擅长突袭射手')),
         h('div.tsrpg-section-title', h('i.fa-solid.fa-crosshairs'), ` 「${t.name}」攻击其他兵种时`),
-        h('small.tsrpg-muted', '伤害倍率：100＝不变，150＝伤害×1.5；命中修正：加在命中率上；韧性消耗倍数：对方每次防御或反击消耗的韧性（默认 1，0＝招架不消耗，2＝一次耗两点）。普通攻击、技能和反击都适用，未设置的组合不受影响。'),
+        h('small.tsrpg-muted', '伤害倍率：100＝不变，150＝伤害×1.5；命中修正：加在命中率上；韧性消耗倍数：对方每次防御或反击消耗的韧性（默认 1，0＝招架不消耗，2＝一次耗两点）。点每行右边的「效果」可以加上无法反击、破防、削减韧性等更强的克制。普通攻击、技能和反击都适用，未设置的组合不受影响。'),
         h('div.tsrpg-vs-table',
             h('div.tsrpg-vs-row.head', h('span', '防守方'), VS_FIELDS.map(([, label]) => h('span', label)), h('span', '')),
             types.map(d => {
                 const m = matchup(snapshot, { typeId: t.id }, { typeId: d.id });
-                return h(`div.tsrpg-vs-row${isNeutralMatchup(m) ? '' : '.set'}`,
+                const open = app.ed.vsOpen === `${t.id}/${d.id}`, extra = m.noCounter || m.drain || m.effects;
+                return [h(`div.tsrpg-vs-row${isNeutralMatchup(m) ? '' : '.set'}`,
                     h('span', typeBadge(d)),
                     VS_FIELDS.map(([key, , , opts]) => numInput(m[key], edit(d, key), opts)),
-                    isNeutralMatchup(m) ? h('small.tsrpg-muted', { title: '无克制' }, '—') : button('', () => { delete t.vs[d.id]; app.save(); app.render(); }, { icon: 'fa-rotate-left', title: '恢复为无克制' }));
+                    h('div.tsrpg-vs-tools',
+                        button(open ? '收起' : '效果', () => { app.ed.vsOpen = open ? null : `${t.id}/${d.id}`; app.render(); }, { cls: extra ? 'primary' : '', title: '更强的克制效果：无法反击、破防、削减韧性等' }),
+                        isNeutralMatchup(m) ? null : button('', () => { delete t.vs[d.id]; app.save(); app.render(); }, { icon: 'fa-rotate-left', title: '恢复为无克制' }))),
+                    open ? strong(d, m) : extra ? h('small.tsrpg-vs-note', matchupLabel({ ...m, dmg: 100, hit: 0, tough: 1 })) : null];
             })),
         h('div.tsrpg-section-title', h('i.fa-solid.fa-shield-halved'), ` 其他兵种攻击「${t.name}」时`),
         types.map(a => {
@@ -551,7 +594,7 @@ function matchupMatrix(app) {
     const types = app.data.unitTypes;
     const snapshot = { unitTypes: battleUnitTypes(types) };
     return h('div.tsrpg-matrix-wrap',
-        h('div.tsrpg-section-title', '克制总览', h('small.tsrpg-muted', '（行＝攻击方，列＝防守方；点击切换编辑的兵种）')),
+        h('div.tsrpg-section-title', '克制总览', h('small.tsrpg-muted', '（行＝攻击方，列＝防守方；★＝有无法反击、破防等效果；点击切换编辑的兵种）')),
         h('table.tsrpg-matrix',
             h('tr', h('th', '攻 \ 守'), types.map(d => h('th', typeBadge(d)))),
             types.map(a => h('tr',
@@ -560,7 +603,7 @@ function matchupMatrix(app) {
                     const m = matchup(snapshot, { typeId: a.id }, { typeId: d.id });
                     const cls = m.dmg > 100 ? '.adv' : m.dmg < 100 ? '.dis' : '';
                     return h(`td${cls}${a.id === app.ed.typeId ? '.cur' : ''}`, { title: matchupLabel(m) || '无克制', onclick: () => { app.ed.typeId = a.id; app.render(); } },
-                        isNeutralMatchup(m) ? '·' : `${m.dmg}%${m.hit ? ` ${m.hit > 0 ? '+' : ''}${m.hit}` : ''}${m.tough !== 1 ? ` 🛡×${m.tough}` : ''}`);
+                        isNeutralMatchup(m) ? '·' : `${m.dmg}%${m.hit ? ` ${m.hit > 0 ? '+' : ''}${m.hit}` : ''}${m.tough !== 1 ? ` 🛡×${m.tough}` : ''}${m.noCounter || m.drain || m.effects ? ' ★' : ''}`);
                 })))));
 }
 
@@ -884,11 +927,11 @@ function campaignEditor(app, m) {
             p.ordered ? checkbox('这张地图不受顺序限制', m.free, on => { if (on) m.free = true; else delete m.free; done(); }, '例如支线或练习关：随时可以挑战，也不影响后面的关卡') : null),
         h('div.tsrpg-row',
             button('上移', move(-1), { icon: 'fa-arrow-up', disabled: i <= 0 }), button('下移', move(1), { icon: 'fa-arrow-down', disabled: i >= p.maps.length - 1 }),
-            h('span.tsrpg-muted', !p.ordered ? '目前可以任意选择地图；开启后按地图列表的顺序逐关解锁。' : no ? `第 ${no} 关${lock ? `，通过「${lock.name}」后解锁` : ''}` : '随时可以挑战')),
+            h('span.tsrpg-muted', !p.ordered ? '目前可以任意选择地图；开启后按地图列表的顺序逐关解锁。' : no ? `第 ${no} 关${lock ? `，通过「${lock.name}」后解锁` : isSkipped(p, m) ? '，已跳过' : ''}` : '随时可以挑战')),
         h('div.tsrpg-row',
             checkbox('已通过', clear, on => { markCleared(p, m.id, on); done(); }, '获胜并结束战斗后自动标记；手动勾选不会发放奖励'),
             clear?.turn ? h('span.tsrpg-muted', `${clear.minor ? '靠次要目标' : ''}通过 ${clear.times} 次，最快 ${clear.turn} 回合`) : null,
-            clearedCount(p) ? button('重置全部通过记录', () => { if (!confirm('清除所有地图的通过记录？已经得到的经验和道具不会收回，首次通过奖励可以再次领取。')) return; resetCleared(p); done(); }, { icon: 'fa-rotate-left' }) : null),
+            clearedCount(p) || skippedCount(p) ? button('重置全部通过记录', () => { if (!confirm('清除所有地图的通过记录和跳关？已经得到的经验和道具不会收回，首次通过奖励可以再次领取。')) return; resetCleared(p); done(); }, { icon: 'fa-rotate-left' }) : null),
         h('div.tsrpg-section-title', h('i.fa-solid.fa-gift'), ' 通过奖励'),
         h('div.tsrpg-muted', m.reward ? `${rewardLines(p, m.reward).join('、') || '（奖励的道具已删除）'}${r.repeat ? '；每次通过都发放' : '；只在首次通过时发放'}` : '还没有奖励。获胜并结束战斗时发放。'),
         h('div.tsrpg-grid3', field('经验值', numInput(r.xp, v => reward({ xp: v }), { min: 0 }), '小队里开启成长的角色每人获得，计入各自的经验倍率')),

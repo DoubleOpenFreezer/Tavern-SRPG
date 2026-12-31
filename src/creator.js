@@ -238,13 +238,13 @@ function buildItems(raw, errors, profile) {
 }
 
 /** 变量的特殊行动；技能写法同 units[].skills */
-function specialsFrom(r, at, unit, errors, known) {
+function specialsFrom(r, at, unit, errors, known, types) {
     return arr(r.specials).map((s, i) => {
         const where = `${at}.specials[${str(s?.skill?.name) || i}]`, warnings = [];
         const gauges = changesFrom(s?.skill, known, `${where}.skill`, errors);
         if (s?.skill?.kind === 'support' && !arr(s.skill.effects).length && !gauges.length) { errors.push(`${where} 没有任何效果（写 skill.effects，或用 skill.gauges 改变目标的变量）`); return null; }
         if (s?.after && s.who !== 'self') errors.push(`${where}.after 只能用于 who: self；要改变目标的变量请写 skill.gauges`);
-        const skill = skillFrom(s?.skill, { name: `${str(r.name)}的特殊行动` }, warnings);
+        const skill = skillFrom(s?.skill, { name: `${str(r.name)}的特殊行动` }, warnings, n => types.find(t => t.name === n));
         errors.push(...warnings);
         if (!skill) { if (!warnings.length) errors.push(`${where}.skill 缺少 name`); return null; }
         if (gauges.length) skill.gauges = gauges;
@@ -282,7 +282,7 @@ function buildGauges(raw, errors, profile) {
             else return u.id;
             return null;
         }).filter(Boolean);
-        const g = normalizeGauge({ ...structuredClone(r), id: hashId('gauge', str(r.name)), units, buffs: buffsFrom(r, at, errors), specials: specialsFrom(r, at, unit, errors, known) });
+        const g = normalizeGauge({ ...structuredClone(r), id: hashId('gauge', str(r.name)), units, buffs: buffsFrom(r, at, errors), specials: specialsFrom(r, at, unit, errors, known, profile.unitTypes) });
         lintChanged(r, g, at, errors);
         lintChanged(r.gains, g.gains, `${at}.gains`, errors);
         return g;
@@ -465,6 +465,7 @@ export function designFromProfile(p) {
     const S = CREATOR_SCHEMA, name = (list, id) => list.find(x => x.id === id)?.name;
     const same = (a, b) => JSON.stringify(pickKeys(a, S.terrains[0])) === JSON.stringify(pickKeys(b, S.terrains[0])) && !(a.effects || []).length;
     const changesOut = x => { const l = (x.gauges || []).map(c => ({ gauge: name(p.gauges || [], c.gauge), value: c.value })).filter(c => c.gauge); return l.length ? { gauges: l } : {}; };
+    const typeOut = s => s.typeId && name(p.unitTypes || [], s.typeId) ? { type: name(p.unitTypes, s.typeId) } : {};
     const mapChars = '.#~^=*+%&@oxabcdefghijklmnpqrstuvwyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
     const out = { format: DESIGN_FORMAT, name: p.name, desc: p.desc || '' };
     const rules = Object.fromEntries(Object.entries(defaultRules()).filter(([k, d]) => p.rules?.[k] != null && p.rules[k] !== d).map(([k]) => [k, p.rules[k]]));
@@ -481,7 +482,7 @@ export function designFromProfile(p) {
         if (r.portrait && u.pose) r.pose = cleanFrame(u.pose);
         if (u.wb?.label) r.wbEntry = u.wb.label;
         if (u.traits?.length) r.traits = u.traits.map(t => ({ name: t.name, desc: t.desc || '', effects: effectsOut(t.effects) }));
-        if (u.skills?.length) r.skills = u.skills.map(s => ({ ...pickKeys(s, S.units[0].skills[0]), effects: effectsOut(s.effects), ...changesOut(s), ...(s.cost && name(p.gauges || [], s.cost.gauge) && p.gauges.find(g => g.id === s.cost.gauge).units.includes(u.id) ? { cost: { gauge: name(p.gauges, s.cost.gauge), amount: s.cost.amount } } : {}) }));
+        if (u.skills?.length) r.skills = u.skills.map(s => ({ ...pickKeys(s, S.units[0].skills[0]), ...typeOut(s), effects: effectsOut(s.effects), ...changesOut(s), ...(s.cost && name(p.gauges || [], s.cost.gauge) && p.gauges.find(g => g.id === s.cost.gauge).units.includes(u.id) ? { cost: { gauge: name(p.gauges, s.cost.gauge), amount: s.cost.amount } } : {}) }));
         if (u.growth && canSetLevel(u)) {
             const g = growthConfig(u.growth);
             r.growth = { enabled: false, level: g.level, rate: g.rate, focus: g.focus, ...(g.focus === 'custom' ? { custom: { ...g.custom } } : {}) };
@@ -516,7 +517,7 @@ export function designFromProfile(p) {
         units: g.units.map(id => p.units.find(u => u.id === id)).filter(u => u && canUseGauge(u)).map(u => u.name),
         ...(g.buffs?.length ? { buffs: structuredClone(g.buffs) } : {}),
         ...(g.specials?.length ? { specials: g.specials.map(s => ({ who: s.who, at: s.at, ...(['gte', 'lte'].includes(s.at) ? { value: s.value } : {}), ...(s.after ? { after: s.after } : {}),
-            ...(s.units.some(id => name(p.units, id)) ? { units: s.units.map(id => name(p.units, id)).filter(Boolean) } : {}), skill: { ...pickKeys(s.skill, S.units[0].skills[0]), effects: effectsOut(s.skill.effects), ...changesOut(s.skill) } })) } : {}),
+            ...(s.units.some(id => name(p.units, id)) ? { units: s.units.map(id => name(p.units, id)).filter(Boolean) } : {}), skill: { ...pickKeys(s.skill, S.units[0].skills[0]), ...typeOut(s.skill), effects: effectsOut(s.skill.effects), ...changesOut(s.skill) } })) } : {}),
     }));
     const itemOut = i => { const r = pickKeys(i, ITEM_SCHEMA); return { ...r, ...(i.stats ? { stats: { ...i.stats } } : {}), effects: effectsOut(i.effects), ...changesOut(i), ...(i.drops?.length ? { drops: i.drops.map(d => ({ from: d.from === 'unit' ? name(p.units, d.id) : d.from === 'type' ? name(p.unitTypes || [], d.id) : d.from, chance: d.chance })).filter(d => d.from) } : {}) }; };
     if (JSON.stringify((p.items || []).map(itemOut)) !== JSON.stringify(defaultItems().map(itemOut))) out.items = (p.items || []).map(itemOut);

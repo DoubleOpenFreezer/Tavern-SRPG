@@ -9,6 +9,7 @@ import * as ST from '../st.js';
 import { downloadJson, pickJson, today } from './files.js';
 import { inlineImages } from './images.js';
 import { embeddedProfile, sameContent } from '../embed.js';
+import { resetCleared } from '../campaign.js';
 import { checkEmbed, markEmbed, storeImported } from './embed-flow.js';
 
 /** 打包成可以分享的内容：本机图片改为内嵌 */
@@ -67,7 +68,7 @@ function cardSection(app, owner) {
         try {
             p.updatedAt = Date.now();
             const data = await shareable(p);
-            delete data.profile.cleared; // 自己的通过记录不带给别人
+            resetCleared(data.profile); // 自己的通过记录不带给别人
             await ST.writeCardExtension(owner.characterId, data);
             markEmbed(app, owner.key, data.profile);
             s.bindings[owner.key] = p.id;

@@ -46,6 +46,8 @@ export function* actionFrames(before, after, events, { cutin } = {}) {
         target.hp = result.hpAfter;
         setTemp(target, result.tempAfter);
         yield frame(label, [effect(target, result.reaction === 'defend' ? 'm-guard' : 'm-impact', result.hit === false || result.missed ? 'MISS' : hpText(result) || '−0', hpFx(target, from))]);
+        const marks = [...(result.effects || []).filter(ef => !ef.failed).map(ef => ef.label), ...(result.drain ? ['韧性削减'] : [])];
+        if (marks.length && target.hp > 0) yield frame(`${target.name}：${marks.join('、')}`, [effect(target, 'm-impact', marks[0])]);
     }
     // 技能 / 道具对各目标的结果：更新显示副本，返回要播放的效果
     function land(results) {

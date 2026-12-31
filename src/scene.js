@@ -55,10 +55,15 @@ function effectWords(effects) {
         else if (ef.type === 'refresh') out.push('重新振作，可以再次行动');
         else if (ef.type === 'recall') out.push(`被召回到${ef.terrain}${landing(ef)}`);
         else if (ef.type === 'temp_hp') out.push('获得护盾');
+        else if (ef.type === 'break') out.push('架势被打破，露出破绽');
         else out.push(`${ef.debuff ? '陷入' : '获得'}【${plain(ef.label)}】`);
     }
     return out;
 }
+
+/** 兵种克制造成的后果，接在受伤描写后面 */
+const edgeWords = r => [...effectWords(r.effects), ...(r.drain ? ['招架的余力被削弱'] : []), ...(r.disarmed ? ['来不及还手'] : r.matchup?.noCounter ? ['被克制得无从还手'] : [])];
+const after = r => { const w = r.hit === false || r.missed || r.killed ? [] : edgeWords(r); return w.length ? `，${w.join('，')}` : ''; };
 
 /** 落脚地形的后果（移动、传送、召回） */
 function landing(e) {
@@ -80,11 +85,11 @@ function sceneAttack(b, e) {
     const A = who(e.actor), T = who(e.target);
     const how = e.atkType === 'magical' ? '以魔法攻击' : '攻击';
     const out = [];
-    if (e.firstStrike) out.push(e.firstStrike.hit === false ? `${T}抢先出手但落空` : `${T}抢先出手，${A}${hurt(b, e.actor, e.firstStrike)}`);
+    if (e.firstStrike) out.push(e.firstStrike.hit === false ? `${T}抢先出手但落空` : `${T}抢先出手，${A}${hurt(b, e.actor, e.firstStrike)}${after(e.firstStrike)}`);
     if (!e.cancelled) {
         const aim = e.coveredFor ? `${A}${how}${who(e.coveredFor)}，${T}挺身挡在前面` : `${A}${how}${T}`;
-        out.push(`${aim}，${bracing(e, e.target.name)}${e.hit === false ? `被${e.target.name}闪开` : `${e.target.name}${hurt(b, e.target, e)}`}`);
-        if (e.counter) out.push(e.counter.hit === false ? `${e.target.name}反击落空` : `${e.target.name}反击，${e.actor.name}${hurt(b, e.actor, e.counter)}`);
+        out.push(`${aim}，${bracing(e, e.target.name)}${e.hit === false ? `被${e.target.name}闪开` : `${e.target.name}${hurt(b, e.target, e)}${after(e)}`}`);
+        if (e.counter) out.push(e.counter.hit === false ? `${e.target.name}反击落空` : `${e.target.name}反击，${e.actor.name}${hurt(b, e.actor, e.counter)}${after(e.counter)}`);
     }
     return out.join('；');
 }
@@ -102,9 +107,9 @@ function sceneSkill(b, e) {
         else {
             if (r.damage != null) bits.push(`${bracing(r, '')}${hurt(b, r.target, r)}`);
             if (r.heal > 0) bits.push(`伤势${r.heal / maxHpOf(b, r.target, r) >= HEAVY ? '大为好转' : '有所缓解'}`);
-            bits.push(...effectWords(r.effects), ...gaugeWords(r));
+            bits.push(...(r.killed ? [] : edgeWords(r)), ...gaugeWords(r));
         }
-        if (r.counter) bits.push(r.counter.hit === false ? '反击落空' : `反击，${e.actor.name}${hurt(b, e.actor, r.counter)}`);
+        if (r.counter) bits.push(r.counter.hit === false ? '反击落空' : `反击，${e.actor.name}${hurt(b, e.actor, r.counter)}${after(r.counter)}`);
         if (bits.length) parts.push(`${T}${guard}${bits.join('，')}`);
     }
     const sp = e.skill.special;

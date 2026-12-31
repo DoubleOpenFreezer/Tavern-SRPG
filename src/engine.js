@@ -56,18 +56,26 @@ export function enterCost(b, unit, x, y) {
 
 // ---------------------------------------------------------------- 兵种克制
 // 攻击方兵种对防守方兵种：伤害倍率%、命中修正、防守方防御 / 反击时消耗的韧性倍数。
+// 可选的强力效果（没有时不带字段）：noCounter 对方无法反击；drain 命中后再削减的韧性；effects 命中后附加的减益 [{ type, value, turns }]。
 
 export const NEUTRAL_MATCHUP = Object.freeze({ dmg: 100, hit: 0, tough: 1 });
 
-export function matchup(b, attacker, defender) {
-    const vs = b?.unitTypes?.[attacker?.typeId]?.vs?.[defender?.typeId];
+/** 出手时按哪个兵种计算克制：技能指定了兵种（skill.typeId）就用它，否则用单位自己的 */
+export const strikeType = (b, attacker, skill = null) => skill?.typeId && b?.unitTypes?.[skill.typeId] ? skill.typeId : attacker?.typeId;
+
+export function matchup(b, attacker, defender, skill = null) {
+    const vs = b?.unitTypes?.[strikeType(b, attacker, skill)]?.vs?.[defender?.typeId];
     if (!vs) return NEUTRAL_MATCHUP;
     const num = (v, d) => v === '' || v == null || !Number.isFinite(Number(v)) ? d : Number(v);
-    return { dmg: Math.max(0, num(vs.dmg, 100)), hit: num(vs.hit, 0), tough: Math.max(0, Math.floor(num(vs.tough, 1))) };
+    const drain = Math.max(0, Math.floor(num(vs.drain, 0))), effects = (Array.isArray(vs.effects) ? vs.effects : []).filter(e => Object.hasOwn(MATCHUP_EFFECTS, e?.type));
+    return {
+        dmg: Math.max(0, num(vs.dmg, 100)), hit: num(vs.hit, 0), tough: Math.max(0, Math.floor(num(vs.tough, 1))),
+        ...(vs.noCounter ? { noCounter: true } : {}), ...(drain ? { drain } : {}), ...(effects.length ? { effects: effects.map(e => ({ ...e })) } : {}),
+    };
 }
 
 export function isNeutralMatchup(m) {
-    return !m || (m.dmg === 100 && !m.hit && m.tough === 1);
+    return !m || (m.dmg === 100 && !m.hit && m.tough === 1 && !m.noCounter && !m.drain && !m.effects?.length);
 }
 
 /** 例如「伤害150%、命中+10%、韧性消耗×2」 */
@@ -77,7 +85,19 @@ export function matchupLabel(m) {
     if (m.dmg !== 100) bits.push(`伤害${m.dmg}%`);
     if (m.hit) bits.push(`命中${m.hit > 0 ? '+' : ''}${m.hit}%`);
     if (m.tough !== 1) bits.push(m.tough ? `韧性消耗×${m.tough}` : '招架不消耗韧性');
+    if (m.noCounter) bits.push('无法反击');
+    if (m.drain) bits.push(`命中削减韧性${m.drain}`);
+    if (m.effects?.length) bits.push(`命中附加${m.effects.map(e => `${effectLabel(e)}（${Math.max(1, Number(e.turns) || 1)}回合）`).join('、')}`);
     return bits.join('、');
+}
+
+/** 命中后会让对方当场无法反击的减益 */
+const DISARMING = new Set(['break', 'seal_counter', 'stun']);
+
+/** 这一击命中后，对手是否来不及反击（兵种克制或技能附加了破防、封印反击、眩晕） */
+export function disarms(b, attacker, defender, skill = null) {
+    if (defender.object || !isFoe(attacker, defender)) return false;
+    return [...(matchup(b, attacker, defender, skill).effects || []), ...(skill?.effects || [])].some(e => DISARMING.has(e.type));
 }
 
 export function unitTypeName(b, u) {
@@ -450,7 +470,11 @@ export const EFFECTS = {
     stun: { name: '眩晕', group: '减益', noValue: true, debuff: true, help: '无法行动' },
     seal_defend: { name: '封印防御', group: '减益', noValue: true, debuff: true, help: '受到攻击时不能防御（仍可反击或承受）；援护他人时也只能承受' },
     seal_counter: { name: '封印反击', group: '减益', noValue: true, debuff: true, help: '受到攻击时不能反击，后手武器的对手也不会被它先攻（仍可防御或承受）' },
+    break: { name: '破防', group: '减益', noValue: true, debuff: true, help: '不能反击；再受到一次攻击（无论是否命中）后解除，解除前不会再次破防。命中时附加的话，对方当场就无法反击' },
 };
+
+/** 兵种克制命中后可以附加的效果：全部减益 */
+export const MATCHUP_EFFECTS = Object.fromEntries(Object.entries(EFFECTS).filter(([, d]) => d.debuff));
 
 // 地形落脚效果：需要施法者或另一个单位的效果不能用
 const NOT_TERRAIN = new Set(['heal', 'refresh', 'recall', 'cover', 'cover_area']);
@@ -549,6 +573,8 @@ export function normalizeSkill(sk) {
     if (!['all', 'enemy'].includes(sk.mapTargets)) sk.mapTargets = 'all';
     // 可选字段：没有时不保留，已有角色卡的指纹不变
     if (!sk.noCounter || sk.kind === 'support') delete sk.noCounter;
+    // 技能的兵种只在出手对付敌人时有意义
+    if (!sk.typeId || typeof sk.typeId !== 'string' || (sk.kind === 'support' && sk.target !== 'enemy')) delete sk.typeId;
     if (sk.gauges) sk.gauges = (Array.isArray(sk.gauges) ? sk.gauges : []).filter(c => c && typeof c.gauge === 'string').map(c => ({ ...c, value: Math.max(-9999, Math.min(9999, Math.round(Number(c.value) || 0))) }));
     if (!sk.gauges?.length) delete sk.gauges;
     return sk;
@@ -614,8 +640,9 @@ function roll(rules, rng) {
  * @param {'physical'|'magical'} kind
  * @param {number} power 百分比
  * @param {boolean} expected 为 true 时不计算随机浮动（用于预览和 AI）
+ * @param {object|null} skill 使用的技能（它可以指定兵种）；普通攻击为 null
  */
-export function calcDamage(b, attacker, defender, kind, power, rules, rng = Math.random, expected = false) {
+export function calcDamage(b, attacker, defender, kind, power, rules, rng = Math.random, expected = false, skill = null) {
     const atk = stat(attacker, kind === 'magical' ? 'matk' : 'atk') * (power / 100);
     const def = stat(defender, kind === 'magical' ? 'mdef' : 'def');
     let dmg;
@@ -628,7 +655,7 @@ export function calcDamage(b, attacker, defender, kind, power, rules, rng = Math
     } else {
         dmg = atk - def;
     }
-    dmg *= matchup(b, attacker, defender).dmg / 100;
+    dmg *= matchup(b, attacker, defender, skill).dmg / 100;
     const t = terrainAt(b, defender.x, defender.y);
     dmg *= 1 - (Number(t.defBonus) || 0) / 100;
     if (!expected) dmg *= roll(rules, rng);
@@ -646,19 +673,19 @@ export function calcHeal(caster, target, power, rules, rng = Math.random, expect
  * 命中率（0–100）：基础命中 + (攻方AGI − 守方AGI) × 系数 + 修正 − 守方地形闪避。
  * 对友方的行动、对建筑物的攻击、关闭命中系统时，必定命中。
  */
-export function hitChance(b, attacker, defender, rules, mod = 0) {
+export function hitChance(b, attacker, defender, rules, mod = 0, skill = null) {
     if (rules.hitEnabled === false || defender.object || !isFoe(attacker, defender)) return 100;
     const base = Number(rules.baseHit ?? 95);
     const k = Number(rules.agiFactor ?? 3);
     const avoid = Number(terrainAt(b, defender.x, defender.y).avoid) || 0;
-    const v = base + (stat(attacker, 'agi') - stat(defender, 'agi')) * k + (Number(mod) || 0) + matchup(b, attacker, defender).hit - avoid;
+    const v = base + (stat(attacker, 'agi') - stat(defender, 'agi')) * k + (Number(mod) || 0) + matchup(b, attacker, defender, skill).hit - avoid;
     return Math.max(0, Math.min(100, Math.round(v)));
 }
 
 /** 技能对某个目标的命中率 */
 export function skillHitChance(b, unit, skill, t, rules) {
     if (skill.sureHit || !isFoe(unit, t)) return 100;
-    return hitChance(b, unit, t, rules, skill.hitMod);
+    return hitChance(b, unit, t, rules, skill.hitMod, skill);
 }
 
 function rollHit(chance, rng) {
@@ -747,7 +774,7 @@ export function canEverHit(b, unit, target) {
 }
 
 export function canCounter(b, defender, attacker) {
-    if (defender.hp <= 0 || defender.object || defender.noCounter || isStunned(defender) || hasStatus(defender, 'seal_counter')) return false;
+    if (defender.hp <= 0 || defender.object || defender.noCounter || isStunned(defender) || hasStatus(defender, 'seal_counter') || hasStatus(defender, 'break')) return false;
     if (!canHit(b, defender, attacker)) return false;
     const d = dist(defender.x, defender.y, attacker.x, attacker.y);
     return d >= defender.rangeMin && d <= defender.rangeMax;
@@ -889,12 +916,18 @@ export function canRespond(b, attacker, defender, rules, skill = null, covering 
     if (covering) return false; // 援护者不反击
     if (!isFoe(attacker, defender) || !canBrace(defender, rules) || !canCounter(b, defender, attacker)) return false;
     if (skill && (skill.noCounter || skill.kind === 'support' || ['mapLine', 'mapArea'].includes(skill.attackMode))) return false;
+    if (matchup(b, attacker, defender, skill).noCounter) return false; // 被兵种克制，无法反击
     return !!rules.counter || (!skill && attacker.attackOrder === 'last' && defender.attackOrder !== 'last');
 }
 
 export function defaultReaction(b, attacker, defender, rules, skill = null, covering = false) {
     if (defender.object || !isFoe(attacker, defender) || !canBrace(defender, rules)) return 'none';
-    if (canRespond(b, attacker, defender, rules, skill, covering)) return 'counter';
+    if (canRespond(b, attacker, defender, rules, skill, covering)) {
+        // 多半会被打得来不及反击时，改为防御更划算（先攻不受影响）
+        const first = !skill && attacker.attackOrder === 'last' && defender.attackOrder !== 'last';
+        const hit = () => skill ? skillHitChance(b, attacker, skill, defender, rules) : hitChance(b, attacker, defender, rules);
+        if (first || !disarms(b, attacker, defender, skill) || hit() < 50 || !canDefend(defender) || !(toughApplies(defender, rules) || defender.side === 'player')) return 'counter';
+    }
     // 不受韧性系统约束的 AI 单位只在能反击时反击，不会防御（援护时总是防御）
     if (!canDefend(defender)) return 'none';
     return covering || toughApplies(defender, rules) || defender.side === 'player' ? 'defend' : 'none';
@@ -931,7 +964,7 @@ function useReaction(b, attacker, defender, rules, reaction, skill = null, cover
     if (!toughApplies(defender, rules)) return { reaction };
     // 兵种克制可以让一次招架消耗多点韧性（或不消耗）
     const before = toughLeft(defender);
-    defender.tough = Math.max(0, before - matchup(b, attacker, defender).tough);
+    defender.tough = Math.max(0, before - matchup(b, attacker, defender, skill).tough);
     return { reaction, tough: [before, defender.tough] };
 }
 
@@ -941,15 +974,18 @@ export function previewAttack(b, unit, target, rules, reaction = 'counter') {
     if (reaction === 'defend' && !target.object) dmg = defenseDamage(dmg, rules);
     const hit = hitChance(b, unit, target, rules);
     let counter = 0, counterHit = 0;
+    if (matchup(b, unit, target).noCounter && reaction === 'counter') reaction = 'none';
     const firstStrike = reaction === 'counter' && unit.attackOrder === 'last' && target.attackOrder !== 'last' && canCounter(b, target, unit);
-    const responds = reaction === 'counter' && (rules.counter || firstStrike) && canCounter(b, target, unit);
-    if (responds) {
+    const able = reaction === 'counter' && (rules.counter || firstStrike) && canCounter(b, target, unit);
+    // 命中就会让对手来不及反击：预测按命中计算，只有打空时才会被反击
+    const disarmed = able && !firstStrike && hit > 0 && disarms(b, unit, target), responds = able && !disarmed;
+    if (able) {
         counter = calcDamage(b, target, unit, target.atkType, 100, rules, Math.random, true);
         counterHit = hitChance(b, target, unit, rules);
     }
     const canSurviveFirst = firstStrike && counter >= effectiveHp(unit) ? 1 - counterHit / 100 : 1;
-    const canSurviveAttack = !firstStrike && dmg >= effectiveHp(target) ? 1 - hit / 100 : 1;
-    return { damage: dmg, hit, counter, counterHit, firstStrike, responds, expectedDamage: dmg * hit / 100 * canSurviveFirst, expectedCounter: counter * counterHit / 100 * canSurviveAttack };
+    const canSurviveAttack = disarmed || (!firstStrike && dmg >= effectiveHp(target)) ? 1 - hit / 100 : 1;
+    return { damage: dmg, hit, counter: responds ? counter : 0, counterHit: responds ? counterHit : 0, firstStrike, responds, ...(disarmed ? { disarmed } : {}), expectedDamage: dmg * hit / 100 * canSurviveFirst, expectedCounter: counter * counterHit / 100 * canSurviveAttack };
 }
 
 function strike(b, attacker, defender, kind, power, chance, rules, rng, defending = false) {
@@ -957,6 +993,34 @@ function strike(b, attacker, defender, kind, power, chance, rules, rng, defendin
     const raw = calcDamage(b, attacker, defender, kind, power, rules, rng);
     const damage = defending && !defender.object ? defenseDamage(raw, rules) : raw;
     return { hit: true, hitRate: chance, damage, ...applyDamage(defender, damage) };
+}
+
+/** 这次受到攻击之前就有的「破防」：受到攻击后解除，期间不会再次破防 */
+const brokenBy = u => (u.statuses || []).find(s => s.type === 'break') || null;
+
+/** 解除受到攻击之前就有的破防；返回写进事件的字段 */
+function endBreak(u, was) {
+    if (!was || !u.statuses.includes(was)) return {};
+    u.statuses = u.statuses.filter(s => s !== was);
+    return u.hp > 0 ? { recovered: true } : {};
+}
+
+/**
+ * 兵种克制命中后的强力效果：削减韧性、附加减益。返回写进事件的字段 { drain?, effects? }。
+ * 反击发生在对方的回合里，效果多算一回合，这样自己阵营行动时仍然有效。
+ */
+function edgeEffects(b, attacker, defender, skill, rules, rng, was = null) {
+    if (defender.hp <= 0 || defender.object || !isFoe(attacker, defender)) return {};
+    const m = matchup(b, attacker, defender, skill), out = {};
+    if (m.drain && toughApplies(defender, rules) && toughLeft(defender) > 0) {
+        const before = toughLeft(defender);
+        defender.tough = Math.max(0, before - m.drain);
+        out.drain = [before, defender.tough];
+    }
+    const late = attacker.side === b.phase ? 0 : 1;
+    const list = (m.effects || []).filter(e => !(was && e.type === 'break')).map(e => ({ ...e, turns: Math.max(1, Number(e.turns) || 1) + late }));
+    if (list.length) out.effects = applyEffects(b, attacker, defender, list, rules, rng);
+    return out;
 }
 
 export function doAttack(b, unit, target, rules, rng = Math.random, reaction = 'counter') {
@@ -974,7 +1038,7 @@ export function doAttack(b, unit, target, rules, rng = Math.random, reaction = '
     const covered = target;
     if (cover) target = cover.unit;
     reveal(b, unit, target);
-    const edge = matchup(b, unit, target);
+    const edge = matchup(b, unit, target), was = brokenBy(target);
     const used = useReaction(b, unit, target, rules, reaction, null, !!cover);
     reaction = used.reaction;
     const first = reaction === 'counter' && unit.attackOrder === 'last' && target.attackOrder !== 'last' && canCounter(b, target, unit)
@@ -995,9 +1059,15 @@ export function doAttack(b, unit, target, rules, rng = Math.random, reaction = '
         ...(used.sealed ? { sealed: true } : {}),
         ...(used.tough ? { tough: used.tough } : {}),
     };
+    if (ev.hit) Object.assign(ev, edgeEffects(b, unit, target, null, rules, rng, was));
+    if (reaction === 'counter' && !first && ev.hit && target.hp > 0 && !canCounter(b, target, unit)) ev.disarmed = true;
     if (reaction === 'counter' && !first && rules.counter && canCounter(b, target, unit)) {
         ev.counter = { atkType: target.atkType, ...strike(b, target, unit, target.atkType, 100, hitChance(b, target, unit, rules), rules, rng) };
     }
+    // 反击 / 先攻也有克制效果，在交战结束后才生效
+    const back = first || ev.counter;
+    if (back?.hit) Object.assign(back, edgeEffects(b, target, unit, null, rules, rng));
+    if (!ev.cancelled) Object.assign(ev, endBreak(target, was));
     if (endAction(b, unit)) ev.again = true; // 还能继续行动
     return ev;
 }
@@ -1182,10 +1252,12 @@ export function doSkill(b, unit, skill, tx, ty, rules, rng = Math.random, respon
     // 受击反应先于命中判定确定，未命中也已消耗韧性
     // 未提供反应视为无反应；明确传入 'none' 才算主动承受
     const used = Object.fromEntries(affected.map(t => [t.uid, skill.kind === 'support' ? { reaction: 'none' } : useReaction(b, unit, t, rules, responses[t.uid] || 'unset', skill, covers.has(t.uid))]));
+    // 已经破防的目标：受到这次攻击后解除
+    const broken = new Map(skill.kind === 'support' ? [] : affected.filter(t => isFoe(unit, t)).map(t => [t.uid, brokenBy(t)]));
     const results = affected.map(t => {
         const r = { target: ref(t), hpBefore: t.hp, terrain: terrainAt(b, t.x, t.y).name, killed: false };
         if (hostile && isFoe(unit, t)) reveal(b, unit, t);
-        const edge = skill.kind !== 'support' && isFoe(unit, t) ? matchup(b, unit, t) : null;
+        const edge = skill.kind !== 'support' && isFoe(unit, t) ? matchup(b, unit, t, skill) : null;
         if (!isNeutralMatchup(edge)) r.matchup = edge;
         if (used[t.uid].exhausted) r.exhausted = true;
         if (used[t.uid].endured) r.endured = true;
@@ -1198,14 +1270,19 @@ export function doSkill(b, unit, skill, tx, ty, rules, rng = Math.random, respon
             return r;
         }
         if (skill.kind !== 'support') {
-            r.damage = calcDamage(b, unit, t, skill.kind, skill.power, rules, rng);
+            r.damage = calcDamage(b, unit, t, skill.kind, skill.power, rules, rng, false, skill);
             r.reaction = used[t.uid].reaction;
             if (r.reaction === 'defend' && !t.object) r.damage = defenseDamage(r.damage, rules);
             const { hpBefore, hpAfter, ...dealt } = applyDamage(t, r.damage);
             Object.assign(r, dealt);
         }
         if (t.hp > 0) {
-            r.effects = applyEffects(b, unit, t, skill.effects, rules, rng);
+            const was = broken.get(t.uid);
+            r.effects = applyEffects(b, unit, t, was ? skill.effects.filter(e => e.type !== 'break') : skill.effects, rules, rng);
+            if (edge) {
+                const { effects = [], ...more } = edgeEffects(b, unit, t, skill, rules, rng, was);
+                r.effects.push(...effects); Object.assign(r, more);
+            }
             const healed = r.effects.reduce((n, e) => n + (e.heal || 0), 0);
             if (r.effects.some(e => e.heal != null)) r.heal = healed;
             const changes = applyGaugeChanges(skill.gauges, t);
@@ -1217,10 +1294,13 @@ export function doSkill(b, unit, skill, tx, ty, rules, rng = Math.random, respon
     for (let i = 0; i < affected.length && unit.hp > 0; i++) {
         const target = affected[i];
         // 反击已在 useReaction 中确认并扣除韧性，这里只检查目标是否还能出手
+        if (used[target.uid].reaction === 'counter' && !results[i].missed && target.hp > 0 && !canCounter(b, target, unit)) results[i].disarmed = true;
         if (used[target.uid].reaction === 'counter' && canCounter(b, target, unit)) {
             results[i].counter = { atkType: target.atkType, ...strike(b, target, unit, target.atkType, 100, hitChance(b, target, unit, rules), rules, rng) };
+            if (results[i].counter.hit) Object.assign(results[i].counter, edgeEffects(b, target, unit, null, rules, rng));
         }
     }
+    for (const [i, t] of affected.entries()) Object.assign(results[i], endBreak(t, broken.get(t.uid)));
     if (cost) cost.gauge.value -= cost.amount;
     let special = null;
     if (skill.special) {
@@ -1235,7 +1315,7 @@ export function doSkill(b, unit, skill, tx, ty, rules, rng = Math.random, respon
     const again = !quick && endAction(b, unit);
     return {
         type: 'skill', turn: b.turn, actor: ref(unit),
-        skill: { name: skill.name, kind: skill.kind, target: side, desc: skill.desc || '', attackMode: skill.attackMode, mapTargets: skill.mapTargets, ...(quick ? { quick: true } : {}), ...(skill.noCounter ? { noCounter: true } : {}), ...(special ? { special } : {}), ...(cost ? { cost: { name: cost.gauge.name, amount: cost.amount, left: cost.gauge.value, max: cost.gauge.max } } : {}) },
+        skill: { name: skill.name, kind: skill.kind, target: side, desc: skill.desc || '', attackMode: skill.attackMode, mapTargets: skill.mapTargets, ...(quick ? { quick: true } : {}), ...(skill.noCounter ? { noCounter: true } : {}), ...(b.unitTypes?.[skill.typeId] ? { unitType: b.unitTypes[skill.typeId].name } : {}), ...(special ? { special } : {}), ...(cost ? { cost: { name: cost.gauge.name, amount: cost.amount, left: cost.gauge.value, max: cost.gauge.max } } : {}) },
         area: skillAreaTiles(b, unit, skill, tx, ty),
         at: { x: tx, y: ty }, results,
         ...(again ? { again } : {}),
@@ -1641,11 +1721,13 @@ function candidatesAt(b, unit, x, y, rules, filter, mode) {
             if (!hit) continue; // 不会去打完全打不中的目标
             const life = effectiveHp(t);
             let score = 1 + (Math.min(dmg, life) / perHp + (dmg >= life ? 100 : 0)) * hit;
-            if (preview.counter) {
-                const survive = preview.firstStrike ? 1 : dmg >= life ? 1 - hit : 1;
+            if (preview.counter || (preview.disarmed && hit < 1)) {
+                const survive = preview.firstStrike ? 1 : preview.disarmed ? 1 - hit : dmg >= life ? 1 - hit : 1;
                 score -= calcDamage(b, t, unit, t.atkType, 100, rules, Math.random, true) * (hitChance(b, t, unit, rules) / 100) * survive * 0.3 / perHp;
                 if (preview.firstStrike && preview.counter >= effectiveHp(unit)) score *= 1 - preview.counterHit / 100;
             }
+            // 克制能附加减益时更值得打
+            if (dmg < life && !t.object) for (const e of matchup(b, unit, t).effects || []) score += effectScore(b, unit, t, e, rules) * 0.5 * hit;
             consider({ kind: 'attack', x, y, target: t, score: Math.max(0.5, score) + (preferred.includes(t) ? 10000 : 0) });
         }
     }
@@ -1670,13 +1752,13 @@ function candidatesAt(b, unit, x, y, rules, filter, mode) {
                 for (const t of aff) {
                     const foe = isFoe(t, unit);
                     if (!foe && reckless) continue;
-                    let dmg = calcDamage(b, unit, t, sk.kind, sk.power, rules, Math.random, true);
+                    let dmg = calcDamage(b, unit, t, sk.kind, sk.power, rules, Math.random, true, sk);
                     if (defaultReaction(b, unit, t, rules, sk) === 'defend' && !t.object) dmg = defenseDamage(dmg, rules);
                     const hit = skillHitChance(b, unit, sk, t, rules) / 100;
                     const life = effectiveHp(t);
                     const value = 1 + (Math.min(dmg, life) / perHp + (dmg >= life ? 100 : 0)) * hit;
                     score += foe ? value : -value * 2;
-                    if (foe && dmg < life) for (const e of sk.effects) score += effectScore(b, unit, t, e, rules) * 0.5 * hit;
+                    if (foe && dmg < life) for (const e of [...sk.effects, ...(matchup(b, unit, t, sk).effects || [])]) score += effectScore(b, unit, t, e, rules) * 0.5 * hit;
                     if (foe && dmg < life) score += gaugeScore(unit, t, sk) * 0.5 * hit;
                 }
             }
@@ -1878,7 +1960,7 @@ export function threatMap(b, unit, rules) {
         if (f.object || isStunned(f) || !canEverHit(b, f, unit)) continue; // 打不到飞行单位的敌人不构成威胁
         let hit = canHit(b, f, unit) ? calcDamage(b, f, unit, f.atkType, 100, rules, Math.random, true) : 0;
         for (const sk of f.skills || []) {
-            if (sk.kind !== 'support' && skillUsable(sk, f) && specialReady(b, f, sk) && specialHits(f, unit, sk) && canHit(b, f, unit, sk)) hit = Math.max(hit, calcDamage(b, f, unit, sk.kind, sk.power, rules, Math.random, true));
+            if (sk.kind !== 'support' && skillUsable(sk, f) && specialReady(b, f, sk) && specialHits(f, unit, sk) && canHit(b, f, unit, sk)) hit = Math.max(hit, calcDamage(b, f, unit, sk.kind, sk.power, rules, Math.random, true, sk));
         }
         hit *= actionsOf(f); // 一回合能出手几次
         const zone = new Set();

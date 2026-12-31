@@ -348,6 +348,7 @@ export function renderToken(u, selected = false, fx = {}) {
         if (st.some(x => x.type === 'stun')) icons.push(h('i.fa-solid.fa-face-dizzy', { title: '眩晕' }));
         if (st.some(x => x.type === 'poison')) icons.push(h('i.fa-solid.fa-skull-crossbones', { title: '中毒' }));
         if (st.some(x => x.type === 'seal_defend' || x.type === 'seal_counter')) icons.push(h('i.fa-solid.fa-lock', { title: st.filter(x => x.type.startsWith('seal_')).map(x => x.type === 'seal_defend' ? '封印防御' : '封印反击').join('、') }));
+        if (st.some(x => x.type === 'break')) icons.push(h('i.fa-solid.fa-burst', { title: '破防：不能反击' }));
         if (st.some(x => /_up$|regen|temp_hp/.test(x.type))) icons.push(h('span.up', '▲'));
         if (st.some(x => /_down$/.test(x.type))) icons.push(h('span.down', '▼'));
         el.append(h('span.tsrpg-status', icons));

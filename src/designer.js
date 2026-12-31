@@ -2,7 +2,7 @@
 import { setZone, zoneFromRects } from './zone.js';
 import { setScript, scriptFrom, scriptRefs, scriptProblems, storyEffects } from './script.js';
 import { makeUnit, makeSkill, makeMap, makeWave, makeUnitType, makeTrait, uid } from './defaults.js';
-import { actionsOf, MAX_ACTIONS, EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, terrainEffectSummary, MISSION_NAMES, usesZone, guardSettings, normalizeSkill, enterCost, validateMission, DEFAULT_VISION } from './engine.js';
+import { actionsOf, MAX_ACTIONS, MATCHUP_EFFECTS, isNeutralMatchup, EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, terrainEffectSummary, MISSION_NAMES, usesZone, guardSettings, normalizeSkill, enterCost, validateMission, DEFAULT_VISION } from './engine.js';
 import { TILES, findTile, tileCatalog, terrainFromTile } from './tiles.js';
 import { growthConfig, canJoinSquad, isGrowing, canSetLevel, cleanLevel, ENEMY_RATE, GROWTH_FOCUS, XP_TRIGGERS } from './growth.js';
 import { experienceLines } from './experience.js';
@@ -83,7 +83,8 @@ export function designRules(rules = {}) {
         `- 地形 effects 是单位落脚（移动终点、传送、召回）时获得的效果，type 只能从以下预设中选：${effectList(TERRAIN_EFFECTS)}；例如沼泽「封印防御」、圣泉「临时HP」。没有就省略。`,
         '- noCounter：伤害技能打出后目标无法反击（仍可防御），适合少数威力大或突袭类的招式，不要滥用。',
         `- 对空：单位的 antiAir＝普通攻击可以打到飞行单位（弓箭手等），技能的 antiAir＝该技能可以打到飞行单位（火球、箭雨等）。${rules.airTarget === 'antiAir' ? '当前规则：飞行单位只能被对空攻击或其他飞行单位打到，请给远程、对空类单位和技能设置 antiAir，并确保有飞行敌人时我方有对空手段。' : '当前规则下任何攻击都能打到飞行单位，antiAir 只在以后开启对空规则时生效。'}`,
-        '- 兵种克制 vs：dmg 伤害倍率%（100 不变），hit 命中修正%，tough 被攻击方招架时消耗的韧性倍数（默认 1）。',
+        '- 兵种克制 vs：dmg 伤害倍率%（100 不变），hit 命中修正%，tough 被攻击方招架时消耗的韧性倍数（默认 1）。还可以加强力效果，都可省略：noCounter 对方无法反击这次攻击；drain 命中后再削减几点韧性；effects 命中后附加的减益（只能用减益类效果 id，例如 break 破防：当场不能反击，下次受到攻击时也不能反击）。克制越强，站位越重要，不要每一组都加。',
+        '- 技能的 type：打敌人时改按这个兵种计算克制，省略＝用单位自己的兵种；只影响出手，挨打时仍按单位的兵种。适合让一个角色应对不同的敌人，例如弓兵游侠的匕首技能写刺客的兵种名，用来克制弓兵。少量使用。',
         '- 地图坐标 x、y 从 1 开始（x 列从左到右，y 行从上到下）。rows 的每个字符都必须出现在 legend 里，legend 的值是地形名（已有或本次新建的）。',
         '- 地形属性：moveCost 移动消耗；passable 步行可通过；flyable 飞行可通过；avoid 闪避加成%；defBonus 减伤%；healPct 回合回复%；visionBonus 视野加成；conceal 隐蔽距离（单位只能被这么近的敌人发现）；blockSight 遮挡视线。',
         `- 地形 tile 是格子的像素图，按外观选最接近的 id，没有合适的就省略（只显示颜色和符号）；数值仍要自己写。可选：${tileCatalog().join('；')}。`,
@@ -105,7 +106,7 @@ export function growthRules() {
 
 export const SCHEMA = `{
   "unitTypes": [{ "name": "兵种名", "desc": "说明", "color": "#rrggbb",
-    "vs": [{ "target": "被攻击的兵种名", "dmg": 150, "hit": 10, "tough": 2 }] }],
+    "vs": [{ "target": "被攻击的兵种名", "dmg": 150, "hit": 10, "tough": 2, "noCounter": false, "drain": 0, "effects": [{ "type": "减益效果 id", "value": 30, "turns": 1 }] }] }],
   "terrains": [{ "name": "地形名", "symbol": "一个字符", "color": "#rrggbb", "tile": "地块图 id 或省略", "moveCost": 1, "passable": true, "flyable": true,
     "avoid": 0, "defBonus": 0, "healPct": 0, "enterDamage": 0, "enterDamagePct": 0, "turnDamage": 0, "turnDamagePct": 0, "damageFlying": false,
     "visionBonus": 0, "conceal": 0, "blockSight": false, "effects": [{ "type": "效果 id", "value": 30, "turns": 1 }], "desc": "给叙事用的描述" }],
@@ -116,7 +117,7 @@ export const SCHEMA = `{
     "ai": "aggressive|defensive|stationary|ranged|flee", "squad": false, "hero": false,
     "growth": { "level": 1, "maxLevel": 20, "baseXp": 100, "stepXp": 20, "xpRate": 100, "rate": 100, "focus": "balanced|power|magic|guard|speed", "triggers": { "kill": 30, "victory": 50 } },
     "traits": [{ "name": "特质名", "desc": "说明", "effects": [{ "type": "特质效果 id", "value": 10, "flat": false }] }],
-    "skills": [{ "name": "技能名", "kind": "physical|magical|support", "target": "enemy|ally|self|tile", "power": 150,
+    "skills": [{ "name": "技能名", "type": "兵种名或省略", "kind": "physical|magical|support", "target": "enemy|ally|self|tile", "power": 150,
       "rangeMin": 1, "rangeMax": 1, "radius": 0, "attackMode": "normal|mapLine|mapArea", "lineLength": 3, "mapTargets": "all|enemy",
       "cooldown": 0, "uses": 0, "hitMod": 0, "sureHit": false, "quick": false, "antiAir": false, "noCounter": false,
       "effects": [{ "type": "效果 id", "value": 30, "turns": 2 }], "desc": "技能描述" }],
@@ -299,7 +300,16 @@ export function normalizeDesign(raw, profile, { entries = [] } = {}) {
             const target = typeRef(v?.target);
             if (!target) { warnings.push(`兵种「${t.name}」的克制对象「${str(v?.target)}」不存在，已忽略`); continue; }
             const m = { dmg: int(v.dmg, 100, 0, 1000), hit: int(v.hit, 0, -100, 100), tough: int(v.tough, 1, 0, 10) };
-            if (m.dmg !== 100 || m.hit || m.tough !== 1) t.vs[target.id] = m;
+            if (bool(v.noCounter)) m.noCounter = true;
+            if (int(v.drain, 0, 0, 10)) m.drain = int(v.drain, 0, 0, 10);
+            const effects = arr(v.effects).map(e => {
+                const type = effectId(MATCHUP_EFFECTS, e?.type);
+                if (!type) { warnings.push(`兵种「${t.name}」克制「${target.name}」的效果「${str(e?.type)}」不是减益类预设效果，已忽略`); return null; }
+                const def = EFFECTS[type];
+                return { type, value: def.noValue ? 0 : num(e.value, def.value ?? 0, 0, 999), turns: int(e.turns, 1, 1, 99) };
+            }).filter(Boolean);
+            if (effects.length) m.effects = effects;
+            if (!isNeutralMatchup(m)) t.vs[target.id] = m;
         }
     });
 
@@ -358,7 +368,7 @@ export function normalizeDesign(raw, profile, { entries = [] } = {}) {
         if (actions > 1 && !object) u.actions = actions; // 默认值不写进单位，已有角色卡的指纹不变
         if (object) Object.assign(u, { atk: 0, matk: 0, agi: 0, mov: 0, tough: 0 });
         u.traits = arr(r.traits).map(t => traitFrom(t, u, warnings));
-        u.skills = object ? [] : arr(r.skills).map(s => skillFrom(s, u, warnings)).filter(Boolean);
+        u.skills = object ? [] : arr(r.skills).map(s => skillFrom(s, u, warnings, typeRef)).filter(Boolean);
         u.mapReckless = bool(r.mapReckless, true);
         if (bool(r.hero) && u.side !== 'enemy' && !object) u.hero = true;
         if (bool(r.squad)) {
@@ -396,8 +406,8 @@ export function traitFrom(t, u, warnings) {
     });
 }
 
-/** 模型给出的技能 → 资料卡技能（数值校验、只保留预设效果）；无效时返回 null */
-export function skillFrom(s, u, warnings) {
+/** 模型给出的技能 → 资料卡技能（数值校验、只保留预设效果）；无效时返回 null。typeRef：兵种名 → 兵种 */
+export function skillFrom(s, u, warnings, typeRef = () => null) {
     const name = str(s?.name);
     if (!name) return null;
     const kind = pick(s.kind, ['physical', 'magical', 'support'], 'physical');
@@ -410,6 +420,11 @@ export function skillFrom(s, u, warnings) {
         hitMod: int(s.hitMod, 0, -100, 100), sureHit: bool(s.sureHit), quick: kind === 'support' && bool(s.quick), antiAir: bool(s.antiAir), noCounter: bool(s.noCounter),
     });
     sk.rangeMax = Math.max(sk.rangeMin, sk.rangeMax);
+    // 没写 type 时保留原技能的兵种（升级已有技能）；写空字符串表示改回单位自己的兵种
+    const typeName = str(s.type), type = typeName ? typeRef(typeName) : null;
+    if (typeName && !type) warnings.push(`「${u.name}」的技能「${name}」的兵种「${typeName}」不存在，已忽略`);
+    else if (typeName && kind === 'support' && sk.target !== 'enemy') warnings.push(`「${u.name}」的技能「${name}」不是对付敌人的，不能指定兵种，已忽略`);
+    sk.typeId = type?.id || (s.type === '' ? '' : str(s.typeId));
     if (sk.attackMode === 'mapArea') sk.radius = Math.max(1, sk.radius);
     sk.effects = arr(s.effects).map(e => {
         const type = effectId(EFFECTS, e?.type);
@@ -547,6 +562,7 @@ function dependencies(design, item) {
         [...refs.units, ...refs.terrains].forEach(id => ids.add(id));
     }
     if (item.typeId) ids.add(item.typeId);
+    for (const s of item.skills || []) if (s.typeId) ids.add(s.typeId);
     return KEYS.flatMap(k => design[k]).filter(x => ids.has(x.id));
 }
 

@@ -616,7 +616,7 @@ function itemBody(app, key, item, d, types) {
             isGrowing(item) ? h('small.tsrpg-muted', growthNote(growthConfig(item.growth))) : null,
             item.aliases ? h('small.tsrpg-muted', `又名：${item.aliases}`) : null,
             item.traits.map(t => h('small.tsrpg-muted', `特质【${t.name}】${t.desc || ''}`)),
-            item.skills.map(sk => h('small.tsrpg-muted', `技能【${sk.name}】${skillSummary(sk)}${sk.desc ? `｜${sk.desc}` : ''}`)),
+            item.skills.map(sk => h('small.tsrpg-muted', `技能【${sk.name}】${skillSummary(sk, types.unitTypes)}${sk.desc ? `｜${sk.desc}` : ''}`)),
         ];
     }
     const terrains = new Map([...app.data.terrains, ...d.terrains].map(t => [t.id, t]));

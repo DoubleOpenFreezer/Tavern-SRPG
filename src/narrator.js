@@ -36,6 +36,9 @@ function effectBits(effects) {
     return bits;
 }
 
+/** 克制效果的后果：削减韧性、来不及反击、破防解除 */
+const edgeBits = r => [...(r.drain ? [`韧性被削减 ${r.drain[0]}→${r.drain[1]}`] : []), ...(r.disarmed ? ['来不及反击'] : []), ...(r.recovered ? ['【破防】解除'] : [])];
+
 /** 事件属于哪个描写类别 */
 export function eventCategory(e) {
     switch (e.type) {
@@ -147,19 +150,23 @@ function formatEventBody(e) {
                 : `${who(e.actor)} 对 ${who(e.target)} 发动${KIND[e.atkType]}普通攻击，造成 ${e.damage} 点伤害（${e.target.name} ${hpChange(e)}）`;
             if (e.matchup) s += `（兵种${e.matchup.dmg >= 100 ? '克制' : '劣势'}：${matchupLabel(e.matchup)}）`;
             if (e.killed) s += `，${e.target.name} 被击败`;
+            const after = [...effectBits(e.effects), ...edgeBits(e)];
+            if (after.length) s += `，${e.target.name} ${after.join('，')}`;
             if (e.counter) {
                 s += e.counter.hit === false
                     ? `；${e.target.name} 反击，但被 ${e.actor.name} 躲开了（未命中）`
                     : `；${e.target.name} 反击，造成 ${e.counter.damage} 点${KIND[e.counter.atkType]}伤害（${e.actor.name} ${hpChange(e.counter)}）`;
                 if (e.counter.killed) s += `，${e.actor.name} 被击败`;
             }
+            const back = e.counter || e.firstStrike, hurt = back ? [...effectBits(back.effects), ...edgeBits(back)] : [];
+            if (hurt.length) s += `；${e.actor.name} ${hurt.join('，')}`;
             return lead + s + '。';
         }
         case 'skill': {
             const parts = e.results.map(r => {
-                const counter = r.counter ? r.counter.hit === false ? '；反击未命中' : `；反击造成 ${r.counter.damage} 点伤害（${e.actor.name} ${hpChange(r.counter)}）${r.counter.killed ? '，施法者被击败' : ''}` : '';
+                const counter = r.counter ? r.counter.hit === false ? '；反击未命中' : `；反击造成 ${r.counter.damage} 点伤害（${e.actor.name} ${hpChange(r.counter)}）${r.counter.killed ? '，施法者被击败' : ''}${[...effectBits(r.counter.effects), ...edgeBits(r.counter)].map(x => `，施法者${x}`).join('')}` : '';
                 const guard = r.coveredFor ? `挺身援护${r.coveredFor.name}，` : '';
-                if (r.missed) return `${who(r.target)} ${guard}闪避了（未命中）${counter}`;
+                if (r.missed) return `${who(r.target)} ${guard}闪避了（未命中）${edgeBits(r).map(x => `，${x}`).join('')}${counter}`;
                 const bits = [];
                 if (r.coveredFor) bits.push(`挺身援护${r.coveredFor.name}`);
                 if (r.exhausted) bits.push('韧性耗尽，无法防御');
@@ -168,7 +175,7 @@ function formatEventBody(e) {
                 if (r.reaction === 'defend') bits.push('选择防御');
                 if (r.damage != null) bits.push(`受到 ${r.damage} 点伤害${r.matchup ? `（兵种${r.matchup.dmg >= 100 ? '克制' : '劣势'}：${matchupLabel(r.matchup)}）` : ''}`);
                 if (r.heal != null) bits.push(`恢复 ${r.heal} 点生命`);
-                bits.push(...effectBits(r.effects), ...gaugeBits(r));
+                bits.push(...effectBits(r.effects), ...edgeBits(r), ...gaugeBits(r));
                 const hp = r.hpBefore !== r.hpAfter || r.absorbed > 0 ? `（${hpChange(r)}）` : '';
                 if (e.teleport && !bits.length && !hp) return ''; // 纯传送：只描述位移
                 return `${who(r.target)} ${bits.join('，') || '不受影响'}${hp}${r.killed ? '，被击败' : ''}${counter}`;
@@ -180,7 +187,7 @@ function formatEventBody(e) {
             const desc = e.skill.desc ? `（${e.skill.desc}）` : '';
             const mode = e.skill.attackMode === 'mapLine' ? 'MAP直线' : e.skill.attackMode === 'mapArea' ? 'MAP范围' : '';
             const sp = e.skill.special;
-            const quick = `${sp ? `（特殊行动：${sp.owner.name}的${specialWord(sp)}${sp.after ? `，之后${sp.name} ${sp.after > 0 ? '+' : ''}${sp.after}` : ''}）` : ''}${e.skill.noCounter ? '（无法被反击）' : ''}${e.skill.quick ? '（速攻，不消耗行动）' : ''}${e.skill.cost ? `（消耗${e.skill.cost.name} ${e.skill.cost.amount}，剩 ${e.skill.cost.left}/${e.skill.cost.max}）` : ''}`;
+            const quick = `${sp ? `（特殊行动：${sp.owner.name}的${specialWord(sp)}${sp.after ? `，之后${sp.name} ${sp.after > 0 ? '+' : ''}${sp.after}` : ''}）` : ''}${e.skill.unitType ? `（按${e.skill.unitType}计算克制）` : ''}${e.skill.noCounter ? '（无法被反击）' : ''}${e.skill.quick ? '（速攻，不消耗行动）' : ''}${e.skill.cost ? `（消耗${e.skill.cost.name} ${e.skill.cost.amount}，剩 ${e.skill.cost.left}/${e.skill.cost.max}）` : ''}`;
             return `${who(e.actor)} 释放${mode}${KIND[e.skill.kind]}技能【${e.skill.name}】${desc}${quick}：${parts.join('；') || '范围内没有目标'}。`;
         }
         case 'item': {
@@ -378,14 +385,16 @@ const TARGET_NAMES = { ally: '友方', enemy: '敌方', self: '自身', tile: '�
 
 const gaugeBits = r => (r.gauges || []).map(g => `${g.name} ${g.from}→${g.to}/${g.max}`);
 
-/** 技能的一行说明，例如「辅助·友方 射程0-2 范围1 冷却3回合｜防御力上升30%（2回合）」 */
-export function skillSummary(sk) {
+/** types：兵种列表或战场的 unitTypes，用来写出技能指定的兵种。技能的一行说明，例如「辅助·友方 射程0-2 范围1 冷却3回合｜防御力上升30%（2回合）」 */
+export function skillSummary(sk, types = null) {
     const side = sk.kind === 'support' ? (sk.target || 'ally') : 'enemy';
     const parts = [sk.kind === 'support' ? `辅助·${TARGET_NAMES[side]}` : `${KIND[sk.kind]} ${sk.power}%`];
     if (side !== 'self' && sk.attackMode !== 'mapLine') parts.push(`射程${sk.rangeMin}-${sk.rangeMax}`);
     if (side !== 'self' && Number(sk.radius) && !['mapLine', 'mapArea'].includes(sk.attackMode)) parts.push(`范围${sk.radius}`);
     if (sk.kind === 'support' && sk.quick) parts.push('速攻（不消耗行动，每回合一次）');
     if (Number(sk.cooldown) > 1) parts.push(`冷却${sk.cooldown}回合`);
+    const type = sk.typeId && (Array.isArray(types) ? types.find(t => t.id === sk.typeId) : types?.[sk.typeId]);
+    if (type) parts.push(`按${type.name}计算克制`);
     if (sk.antiAir && side === 'enemy') parts.push('可对空');
     if (side === 'enemy' && sk.sureHit) parts.push('必中');
     else if (side === 'enemy' && Number(sk.hitMod)) parts.push(`命中${sk.hitMod > 0 ? '+' : ''}${sk.hitMod}%`);

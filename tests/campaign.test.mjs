@@ -36,6 +36,23 @@ test('按顺序解锁；不受限制的地图随时可打；通过后默认选�
     assert.equal('cleared' in p, false);
 });
 
+test('跳关：解锁后面的关，不算通过也不发奖励；可以回来打或取消', () => {
+    const p = setup({ xp: 150, items: [], text: '' }), [a, b, , d] = p.maps, stamp = embedStamp(p);
+    C.skipTo(p, d);
+    assert.deepEqual(labels(p), ['⏭ 1. 甲', '⏭ 2. 乙', '支线', '3. 丙']);
+    assert.deepEqual([C.nextMap(p), C.clearedCount(p), C.skippedCount(p), p.units[0].growth.level], [d, 0, 2, 1]);
+    assert.equal(embedStamp(p), stamp, '不影响角色卡版本判断');
+    assert.deepEqual(normalizeProfile(structuredClone(p)).skipped, [a.id, b.id]);
+    assert.equal(C.commitClear(p, win(p, a)).got.length, 1, '回来打通仍有首次奖励');
+    assert.deepEqual(labels(p), ['✓ 1. 甲', '⏭ 2. 乙', '支线', '3. 丙']);
+    C.unskip(p, b);
+    assert.equal('skipped' in p, false);
+    assert.equal(C.lockedBy(p, d), b);
+    assert.deepEqual([C.stageAfter(p, b), C.stageAfter(p, d)], [d, null]);
+    C.skipTo(p, d); C.resetCleared(p);
+    assert.deepEqual(labels(p), ['1. 甲', '🔒 2. 乙', '支线', '🔒 3. 丙']);
+});
+
 test('奖励：经验、道具、文字；首次才发，或每次都发；战败和放弃不算', () => {
     const p = setup(), item = p.items[0], m = p.maps[0];
     C.setReward(m, { xp: 150, items: [{ item: item.id, count: 2 }, { item: 'gone', count: 1 }], text: '王国的信任' });

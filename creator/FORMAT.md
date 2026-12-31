@@ -9,7 +9,7 @@
   "name": "资料卡名", "desc": "一句话简介",
   "rules": {},
   "unitTypes": [{ "name": "兵种名", "desc": "说明", "color": "#rrggbb",
-    "vs": [{ "target": "被攻击的兵种名", "dmg": 150, "hit": 10, "tough": 2 }] }],
+    "vs": [{ "target": "被攻击的兵种名", "dmg": 150, "hit": 10, "tough": 2, "noCounter": false, "drain": 0, "effects": [{ "type": "减益效果 id", "value": 30, "turns": 1 }] }] }],
   "terrains": [{ "name": "地形名", "symbol": "一个字符", "color": "#rrggbb", "tile": "地块图 id 或省略", "moveCost": 1, "passable": true, "flyable": true,
     "avoid": 0, "defBonus": 0, "healPct": 0, "enterDamage": 0, "enterDamagePct": 0, "turnDamage": 0, "turnDamagePct": 0, "damageFlying": false,
     "visionBonus": 0, "conceal": 0, "blockSight": false, "effects": [{ "type": "效果 id", "value": 30, "turns": 1 }], "desc": "给叙事用的描述" }],
@@ -20,7 +20,7 @@
     "ai": "aggressive|defensive|stationary|ranged|flee", "squad": false, "hero": false,
     "growth": { "level": 1, "maxLevel": 20, "baseXp": 100, "stepXp": 20, "xpRate": 100, "rate": 100, "focus": "balanced|power|magic|guard|speed", "triggers": { "kill": 30, "victory": 50 } },
     "traits": [{ "name": "特质名", "desc": "说明", "effects": [{ "type": "特质效果 id", "value": 10, "flat": false }] }],
-    "skills": [{ "name": "技能名", "kind": "physical|magical|support", "target": "enemy|ally|self|tile", "power": 150,
+    "skills": [{ "name": "技能名", "type": "兵种名或省略", "kind": "physical|magical|support", "target": "enemy|ally|self|tile", "power": 150,
       "rangeMin": 1, "rangeMax": 1, "radius": 0, "attackMode": "normal|mapLine|mapArea", "lineLength": 3, "mapTargets": "all|enemy",
       "cooldown": 0, "uses": 0, "hitMod": 0, "sureHit": false, "quick": false, "antiAir": false, "noCounter": false,
       "effects": [{ "type": "效果 id", "value": 30, "turns": 2 }], "desc": "技能描述" }],
@@ -54,17 +54,18 @@
 - 次要目标 mission.fallback（可省略）：主要任务失败、但我方还有人时，不判负而是转入它，完成了仍算胜利。字段与 mission 相同，turns 从转入时算起；类型要与主要任务不同，且不能是 stealth。适合苛刻的任务，例如潜入被发现后转 annihilate 或 escape，追击让目标逃脱后转 annihilate，守城失守后转 escape。noReward=true 时靠次要目标获胜不发通过奖励。没有合理的后备就省略，不要每关都加。
 - 关卡剧情 script（可省略）：when 满足时，do 里的效果依次发生，每个剧情一场只触发一次。只写该类型用到的字段。who 写单位名，或用 player、ally、enemy 代表阵营。
   - when.type：start 战斗开始；turn 第 turn 回合开始；down：who 倒下累计 count 名；hp：who 的 HP 降到 pct% 以下；reach：who 停在 zone 的任一格（show=true 时在战场上标出，埋伏就不要标）；meet：who 与 with 相邻；shift 转入次要目标；victory 胜利；defeat 失败（后两种只能用 talk 和 note）。
-  - do.type：talk 台词（who 是说话的单位，省略＝旁白；text 每条一两句）；note 只告诉叙述 AI 的提示；spawn 让 unit 在 x、y 登场 count 名；leave 让 who 离场（不算倒下）；side 让 who 改投 side；hp 按最大 HP 的 amount% 增减（负数为受伤，不会致死）；status 给 who 附加 effect（value、turns），可选 atk_up 攻击力上升、matk_up 魔攻上升、def_up 防御力上升、mdef_up 魔防上升、agi_up 敏捷上升、mov_up 移动力上升、vision_up 视野上升、regen 持续恢复、temp_hp 临时HP、taunt 嘲讽、cover_area 范围援护、atk_down 攻击力下降、matk_down 魔攻下降、def_down 防御力下降、mdef_down 魔防下降、agi_down 敏捷下降、mov_down 移动力下降、vision_down 视野下降、reveal 暴露行踪、poison 中毒、stun 眩晕、seal_defend 封印防御、seal_counter 封印反击；terrain 把 zone 变成 terrain；mission 改变任务（turns 从这一回合算起）；end 直接以 result 结束，text 写原因。
+  - do.type：talk 台词（who 是说话的单位，省略＝旁白；text 每条一两句）；note 只告诉叙述 AI 的提示；spawn 让 unit 在 x、y 登场 count 名；leave 让 who 离场（不算倒下）；side 让 who 改投 side；hp 按最大 HP 的 amount% 增减（负数为受伤，不会致死）；status 给 who 附加 effect（value、turns），可选 atk_up 攻击力上升、matk_up 魔攻上升、def_up 防御力上升、mdef_up 魔防上升、agi_up 敏捷上升、mov_up 移动力上升、vision_up 视野上升、regen 持续恢复、temp_hp 临时HP、taunt 嘲讽、cover_area 范围援护、atk_down 攻击力下降、matk_down 魔攻下降、def_down 防御力下降、mdef_down 魔防下降、agi_down 敏捷下降、mov_down 移动力下降、vision_down 视野下降、reveal 暴露行踪、poison 中毒、stun 眩晕、seal_defend 封印防御、seal_counter 封印反击、break 破防；terrain 把 zone 变成 terrain；mission 改变任务（turns 从这一回合算起）；end 直接以 result 结束，text 写原因。
   - 剧情先于胜负判定：最后的敌人倒下时触发的援军会让战斗继续。剧情里登场的单位也要写在 units 里，不必放进 placements。每张地图 2–5 个就够，让开场、转折和结局各有一段，不要打断太多次。
 - 潜入战：被发现之前，敌人不会攻击，只看得见面前 3 格宽、深度等于 vision 的矩形，不看背后和两侧；墙挡住视线，conceal 地形只在近处被看见。placements 里的敌人用 look 写初始朝向，patrol 写行动规律：still 不动，turn 每回合顺时针转 90 度，walk 每回合沿朝向走最多 2 格，走到 leg 格（0＝遇到障碍为止）或被挡住时用一回合掉头。我方行动结束时站在警戒范围里、或攻击敌人却没有击倒就会被发现。设计时用墙和树丛留出能躲的地方，让守卫的范围有空档，起始位置不能在警戒范围内，守卫 vision 3–4 为宜；一般都要写 fallback。look、patrol、leg 只在潜入战里有效，其他任务省略。
 - AI 行为 ai：aggressive 主动出击、defensive 原地迎击、stationary 固守不动、ranged 远程游击、flee 逃跑。
 - 技能 kind=support 为辅助，target 决定作用对象（tile＝传送到空地）；伤害技能的 power 为威力百分比。cooldown 为冷却回合。
-- 技能效果 type 只能从以下预设中选：heal（恢复HP，数值单位：% MATK，立即生效）；heal_pct（恢复HP（按比例），数值单位：% 最大HP，立即生效）；cleanse（驱散减益，立即生效）；refresh（额外行动，立即生效）；recall（召回到身边，立即生效）；atk_up（攻击力上升，数值单位：%）；matk_up（魔攻上升，数值单位：%）；def_up（防御力上升，数值单位：%）；mdef_up（魔防上升，数值单位：%）；agi_up（敏捷上升，数值单位：%）；mov_up（移动力上升，数值单位：格）；vision_up（视野上升，数值单位：格）；regen（持续恢复，数值单位：% 最大HP / 回合）；temp_hp（临时HP，数值单位：% 最大HP）；taunt（嘲讽，数值单位：格（0＝全图））；cover（援护）；cover_area（范围援护，数值单位：格）；atk_down（攻击力下降，数值单位：%）；matk_down（魔攻下降，数值单位：%）；def_down（防御力下降，数值单位：%）；mdef_down（魔防下降，数值单位：%）；agi_down（敏捷下降，数值单位：%）；mov_down（移动力下降，数值单位：格）；vision_down（视野下降，数值单位：格）；reveal（暴露行踪）；poison（中毒，数值单位：% 最大HP / 回合）；stun（眩晕）；seal_defend（封印防御）；seal_counter（封印反击）。
+- 技能效果 type 只能从以下预设中选：heal（恢复HP，数值单位：% MATK，立即生效）；heal_pct（恢复HP（按比例），数值单位：% 最大HP，立即生效）；cleanse（驱散减益，立即生效）；refresh（额外行动，立即生效）；recall（召回到身边，立即生效）；atk_up（攻击力上升，数值单位：%）；matk_up（魔攻上升，数值单位：%）；def_up（防御力上升，数值单位：%）；mdef_up（魔防上升，数值单位：%）；agi_up（敏捷上升，数值单位：%）；mov_up（移动力上升，数值单位：格）；vision_up（视野上升，数值单位：格）；regen（持续恢复，数值单位：% 最大HP / 回合）；temp_hp（临时HP，数值单位：% 最大HP）；taunt（嘲讽，数值单位：格（0＝全图））；cover（援护）；cover_area（范围援护，数值单位：格）；atk_down（攻击力下降，数值单位：%）；matk_down（魔攻下降，数值单位：%）；def_down（防御力下降，数值单位：%）；mdef_down（魔防下降，数值单位：%）；agi_down（敏捷下降，数值单位：%）；mov_down（移动力下降，数值单位：格）；vision_down（视野下降，数值单位：格）；reveal（暴露行踪）；poison（中毒，数值单位：% 最大HP / 回合）；stun（眩晕）；seal_defend（封印防御）；seal_counter（封印反击）；break（破防）。
 - 特质效果 type 只能从以下预设中选：atk_up（攻击力上升，数值单位：%）；matk_up（魔攻上升，数值单位：%）；def_up（防御力上升，数值单位：%）；mdef_up（魔防上升，数值单位：%）；agi_up（敏捷上升，数值单位：%）；mov_up（移动力上升，数值单位：格）；vision_up（视野上升，数值单位：格）；atk_down（攻击力下降，数值单位：%）；matk_down（魔攻下降，数值单位：%）；def_down（防御力下降，数值单位：%）；mdef_down（魔防下降，数值单位：%）；agi_down（敏捷下降，数值单位：%）；mov_down（移动力下降，数值单位：格）；vision_down（视野下降，数值单位：格）；regen（回合开始恢复HP（比例），数值单位：% 最大HP）；regen_flat（回合开始恢复HP（固定），数值单位：HP）；attract（吸引敌人优先攻击，数值单位：格（0＝全图））；属性类效果 flat=true 时为固定值，否则为百分比。
-- 地形 effects 是单位落脚（移动终点、传送、召回）时获得的效果，type 只能从以下预设中选：heal_pct（恢复HP（按比例），数值单位：% 最大HP，立即生效）；cleanse（驱散减益，立即生效）；atk_up（攻击力上升，数值单位：%）；matk_up（魔攻上升，数值单位：%）；def_up（防御力上升，数值单位：%）；mdef_up（魔防上升，数值单位：%）；agi_up（敏捷上升，数值单位：%）；mov_up（移动力上升，数值单位：格）；vision_up（视野上升，数值单位：格）；regen（持续恢复，数值单位：% 最大HP / 回合）；temp_hp（临时HP，数值单位：% 最大HP）；taunt（嘲讽，数值单位：格（0＝全图））；atk_down（攻击力下降，数值单位：%）；matk_down（魔攻下降，数值单位：%）；def_down（防御力下降，数值单位：%）；mdef_down（魔防下降，数值单位：%）；agi_down（敏捷下降，数值单位：%）；mov_down（移动力下降，数值单位：格）；vision_down（视野下降，数值单位：格）；reveal（暴露行踪）；poison（中毒，数值单位：% 最大HP / 回合）；stun（眩晕）；seal_defend（封印防御）；seal_counter（封印反击）；例如沼泽「封印防御」、圣泉「临时HP」。没有就省略。
+- 地形 effects 是单位落脚（移动终点、传送、召回）时获得的效果，type 只能从以下预设中选：heal_pct（恢复HP（按比例），数值单位：% 最大HP，立即生效）；cleanse（驱散减益，立即生效）；atk_up（攻击力上升，数值单位：%）；matk_up（魔攻上升，数值单位：%）；def_up（防御力上升，数值单位：%）；mdef_up（魔防上升，数值单位：%）；agi_up（敏捷上升，数值单位：%）；mov_up（移动力上升，数值单位：格）；vision_up（视野上升，数值单位：格）；regen（持续恢复，数值单位：% 最大HP / 回合）；temp_hp（临时HP，数值单位：% 最大HP）；taunt（嘲讽，数值单位：格（0＝全图））；atk_down（攻击力下降，数值单位：%）；matk_down（魔攻下降，数值单位：%）；def_down（防御力下降，数值单位：%）；mdef_down（魔防下降，数值单位：%）；agi_down（敏捷下降，数值单位：%）；mov_down（移动力下降，数值单位：格）；vision_down（视野下降，数值单位：格）；reveal（暴露行踪）；poison（中毒，数值单位：% 最大HP / 回合）；stun（眩晕）；seal_defend（封印防御）；seal_counter（封印反击）；break（破防）；例如沼泽「封印防御」、圣泉「临时HP」。没有就省略。
 - noCounter：伤害技能打出后目标无法反击（仍可防御），适合少数威力大或突袭类的招式，不要滥用。
 - 对空：单位的 antiAir＝普通攻击可以打到飞行单位（弓箭手等），技能的 antiAir＝该技能可以打到飞行单位（火球、箭雨等）。当前规则下任何攻击都能打到飞行单位，antiAir 只在以后开启对空规则时生效。
-- 兵种克制 vs：dmg 伤害倍率%（100 不变），hit 命中修正%，tough 被攻击方招架时消耗的韧性倍数（默认 1）。
+- 兵种克制 vs：dmg 伤害倍率%（100 不变），hit 命中修正%，tough 被攻击方招架时消耗的韧性倍数（默认 1）。还可以加强力效果，都可省略：noCounter 对方无法反击这次攻击；drain 命中后再削减几点韧性；effects 命中后附加的减益（只能用减益类效果 id，例如 break 破防：当场不能反击，下次受到攻击时也不能反击）。克制越强，站位越重要，不要每一组都加。
+- 技能的 type：打敌人时改按这个兵种计算克制，省略＝用单位自己的兵种；只影响出手，挨打时仍按单位的兵种。适合让一个角色应对不同的敌人，例如弓兵游侠的匕首技能写刺客的兵种名，用来克制弓兵。少量使用。
 - 地图坐标 x、y 从 1 开始（x 列从左到右，y 行从上到下）。rows 的每个字符都必须出现在 legend 里，legend 的值是地形名（已有或本次新建的）。
 - 地形属性：moveCost 移动消耗；passable 步行可通过；flyable 飞行可通过；avoid 闪避加成%；defBonus 减伤%；healPct 回合回复%；visionBonus 视野加成；conceal 隐蔽距离（单位只能被这么近的敌人发现）；blockSight 遮挡视线。
 - 地形 tile 是格子的像素图，按外观选最接近的 id，没有合适的就省略（只显示颜色和符号）；数值仍要自己写。可选：草原：grass（平原）、flowers（花田）、tallgrass（草丛）、dirt（土路）、forest（森林）、mountain（山地）、river（河流）、bridge（桥梁）、canyon（峡谷）；城镇：cobble（石板路）、castle_wall（城墙）、fort（堡垒）、house（民居）、fence（木栅栏）；室内：wood_floor（木地板）、tile_floor（石砖地）、carpet（地毯）、indoor_wall（室内墙壁）、door（门）、table（桌子）、bookshelf（书架）；地下城：dungeon_floor（地牢地面）、dungeon_wall（地牢墙壁）、rubble（碎石堆）、spikes（尖刺陷阱）、pit（深坑）；火山：ash_ground（火山岩地）、ember_crack（灼热裂隙）、lava（熔岩）、volcanic_rock（黑曜岩丘）、volcano（火山口）；海滩：beach_sand（沙滩）、shallow（浅水）、sea（海面）、palm（椰树）、reef（礁石）；雪原：snow（雪地）、ice（冰面）、snow_forest（雪松林）、snow_mountain（雪山）、crevasse（冰裂隙）；沙漠：dune（沙地）、cactus（仙人掌）、oasis（绿洲）、quicksand（流沙）、ruins（沙岩遗迹）；沼泽：mud（泥地）、bog（泥沼）、reeds（芦苇）、dead_tree（枯树）、poison（毒沼）。
@@ -85,7 +86,7 @@
   `{ "name": "炸弹", "icon": "💣", "desc": "投掷后爆炸", "when": "battle", "target": "tile", "range": 4, "radius": 1, "affects": "enemy", "damagePct": 30, "uses": 2 }`
   - 可选值：when = battle|camp（战斗中 / 战斗外）；target = ally|enemy|tile（我方角色 / 敌人 / 地块）；affects = enemy|ally|all（选择地块时波及谁）。
   - `range`：目标离最近的友军几格以内，0 为不限；`radius` 只对地块有效。`damage` 是固定伤害，`damagePct` 是目标最大 HP 的百分比，都无视防御。
-  - `effects` 可用：heal_pct、cleanse、refresh、atk_up、matk_up、def_up、mdef_up、agi_up、mov_up、vision_up、regen、temp_hp、taunt、atk_down、matk_down、def_down、mdef_down、agi_down、mov_down、vision_down、reveal、poison、stun、seal_defend、seal_counter。
+  - `effects` 可用：heal_pct、cleanse、refresh、atk_up、matk_up、def_up、mdef_up、agi_up、mov_up、vision_up、regen、temp_hp、taunt、atk_down、matk_down、def_down、mdef_down、agi_down、mov_down、vision_down、reveal、poison、stun、seal_defend、seal_counter、break。
   - 战斗外道具可以写 `stats`（秘药：永久改变一名小队角色的数值，不需要开启成长），例如 `{ "name": "力量秘药", "icon": "💪", "when": "camp", "stats": { "atk": 30 }, "uses": 1 }`。可写 hp、atk、matk、def、mdef、agi、mov、tough、vision，负数为降低。
   - 战斗外道具的 `xp` 给小队中开启成长的角色加经验，可以和 `stats` 一起写。战斗外道具都是用完为止。战斗道具默认每场补满 `uses` 次，`refill: false` 则用完为止。
   - `drops` 掉落池：`[{ "from": "all", "chance": 15 }]`，击败敌人时按概率获得。from 可写 all（所有敌人）、magic（魔法攻击的敌人）、elite（强敌），或敌方单位名、兵种名；符合多条时取最高概率。

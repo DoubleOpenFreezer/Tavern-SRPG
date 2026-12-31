@@ -1,6 +1,6 @@
 // 剧情同步（纯逻辑）：插件 LLM 读取聊天记录的范围与提示词、角色成长的提示词 / 校验 / 差异 / 应用
 import { uid } from './defaults.js';
-import { normalizeSkill, SIDE_NAMES } from './engine.js';
+import { normalizeSkill, battleUnitTypes, SIDE_NAMES } from './engine.js';
 import { SCHEMA, designRules, existingContent, normalizeDesign, applyDesign, growthFrom, AIS, AI_NAMES, skillFrom, traitFrom, int, str, bool, pick, arr } from './designer.js';
 import { skillSummary } from './narrator.js';
 import { scriptRefs } from './script.js';
@@ -51,7 +51,7 @@ export const GROWTH_SCHEMA = `{
   "unitTypes": [ 需要的新兵种（可省略） ]
 }`;
 
-const SKILL_FIELDS = ['name', 'kind', 'target', 'power', 'rangeMin', 'rangeMax', 'radius', 'attackMode', 'lineLength', 'mapTargets', 'cooldown', 'uses', 'hitMod', 'sureHit', 'quick', 'antiAir', 'noCounter', 'desc'];
+const SKILL_FIELDS = ['name', 'kind', 'target', 'power', 'rangeMin', 'rangeMax', 'radius', 'attackMode', 'lineLength', 'mapTargets', 'cooldown', 'uses', 'hitMod', 'sureHit', 'quick', 'antiAir', 'noCounter', 'typeId', 'desc'];
 
 /** 比较技能是否真的有变化（旧技能可能缺少新版字段） */
 function skillKey(sk) {
@@ -75,7 +75,7 @@ export function unitSheet(u, types, full = false) {
         traits: (u.traits || []).map(t => ({ name: t.name, desc: t.desc, effects: t.effects })),
         skills: (u.skills || []).map(s => ({ name: s.name, kind: s.kind, target: s.kind === 'support' ? s.target : undefined, power: s.kind === 'support' ? undefined : s.power,
             rangeMin: s.rangeMin, rangeMax: s.rangeMax, radius: s.radius || undefined, attackMode: s.attackMode !== 'normal' ? s.attackMode : undefined,
-            cooldown: s.cooldown || undefined, uses: s.uses || undefined, effects: s.effects?.length ? s.effects : undefined, desc: s.desc || undefined })),
+            cooldown: s.cooldown || undefined, uses: s.uses || undefined, type: types.find(t => t.id === s.typeId)?.name, effects: s.effects?.length ? s.effects : undefined, desc: s.desc || undefined })),
     });
 }
 
@@ -209,6 +209,7 @@ export function normalizeGrowth(raw, profile, { entries = [], tune = false } = {
     const design = normalizeDesign({ units: raw.newUnits || raw.units, unitTypes: raw.unitTypes }, profile, { entries });
     warnings.push(...design.warnings);
     const types = [...(profile.unitTypes || []), ...design.unitTypes];
+    const typeRef = name => types.find(t => t.name === name);
     const updates = [];
     for (const r of arr(raw.updates)) {
         const u = findUnit(profile, r?.unit ?? r?.name);
@@ -255,7 +256,7 @@ export function normalizeGrowth(raw, profile, { entries = [], tune = false } = {
         const removeSkills = arr(r.removeSkills).map(n => u.skills.find(s => s.name === str(n?.name ?? n)) || (warnings.push(`「${u.name}」没有技能「${str(n?.name ?? n)}」，无法移除`), null)).filter(Boolean);
         const editSkills = [];
         const edit = (old, fields) => {
-            const merged = skillFrom({ ...structuredClone(old), ...fields, name: str(fields.newName) || old.name }, u, warnings);
+            const merged = skillFrom({ ...structuredClone(old), ...fields, name: str(fields.newName) || old.name }, u, warnings, typeRef);
             if (!merged) return;
             merged.id = old.id;
             for (const k of ['cost', 'gauges']) if (old[k]) merged[k] = structuredClone(old[k]); // 对变量的消耗与影响由玩家设定，AI 不修改
@@ -270,7 +271,7 @@ export function normalizeGrowth(raw, profile, { entries = [], tune = false } = {
         for (const sk of arr(r.addSkills)) {
             const same = u.skills.find(s => s.name === str(sk?.name));
             if (same) { edit(same, sk); continue; } // 同名技能视为升级
-            const made = skillFrom(sk, u, warnings);
+            const made = skillFrom(sk, u, warnings, typeRef);
             if (made) addSkills.push(made);
         }
         const removeTraits = arr(r.removeTraits).map(n => (u.traits || []).find(t => t.name === str(n?.name ?? n)) || (warnings.push(`「${u.name}」没有特质「${str(n?.name ?? n)}」，无法移除`), null)).filter(Boolean);
@@ -306,8 +307,8 @@ export function growthLines(update, unit, types = []) {
         else if (typeof v === 'boolean') lines.push(`${FIELD_LABELS[k]}：${v ? '是' : '否'}`);
         else lines.push(`${FIELD_LABELS[k]}：${unit[k] || '无'} → ${v || '无'}`);
     }
-    for (const s of update.addSkills) lines.push(`学会技能【${s.name}】${skillSummary(s)}${s.desc ? `｜${s.desc}` : ''}`);
-    for (const e of update.editSkills) lines.push(`技能【${e.before.name}】${e.after.name !== e.before.name ? `→【${e.after.name}】` : ''}：${skillSummary(e.before)}  ⇒  ${skillSummary(e.after)}`);
+    for (const s of update.addSkills) lines.push(`学会技能【${s.name}】${skillSummary(s, types)}${s.desc ? `｜${s.desc}` : ''}`);
+    for (const e of update.editSkills) lines.push(`技能【${e.before.name}】${e.after.name !== e.before.name ? `→【${e.after.name}】` : ''}：${skillSummary(e.before, types)}  ⇒  ${skillSummary(e.after, types)}`);
     for (const s of update.removeSkills) lines.push(`失去技能【${s.name}】`);
     for (const t of update.addTraits) lines.push(`获得特质【${t.name}】${t.desc ? `：${t.desc}` : ''}`);
     for (const t of update.removeTraits) lines.push(`失去特质【${t.name}】`);
@@ -367,7 +368,12 @@ export function applyGrowth(profile, growth, chosen, battle = null) {
         }
     }
     const newIds = new Set(growth.design.units.filter(x => chosen.has(x.id)).map(x => x.id));
-    const { ids } = newIds.size ? applyDesign(profile, growth.design, newIds) : { ids: [] };
+    // 单位或技能改用的新兵种也要一起加入
+    const used = new Set(growth.updates.filter(x => chosen.has(x.id)).flatMap(x => [x.patch.typeId, ...x.addSkills.map(s => s.typeId), ...x.editSkills.map(e => e.after.typeId)]));
+    const types = growth.design.unitTypes || [];
+    const take = new Set([...newIds, ...types.filter(t => used.has(t.id)).map(t => t.id)]);
+    const { ids } = take.size ? applyDesign(profile, growth.design, take) : { ids: [] };
+    if (battle?.unitTypes) battle.unitTypes = { ...battleUnitTypes(types.filter(t => ids.includes(t.id))), ...battle.unitTypes };
     for (const id of ids) {
         const n = growth.design.units.find(x => x.id === id);
         if (n) lines.push(`${n.name}加入了${SIDE_NAMES[n.side]}`);
