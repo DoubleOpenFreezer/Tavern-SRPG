@@ -164,7 +164,7 @@ function artOf(img) {
 export function portraitImg(u, shape = 'tall', onfail) {
     const p = portraitFor(u, shape === 'face' ? 'face' : 'portrait'), cls = shape === 'face' ? 'tsrpg-face' : 'tsrpg-portrait';
     if (!p?.url) return null;
-    const box = h(`div.${cls}`);
+    const box = h(`div.${cls}${p.sprite ? '.sprite' : ''}`);
     const img = h('img', { alt: '', draggable: 'false', decoding: 'sync', onerror: () => { box.remove(); onfail?.(); } });
     const fit = () => setFrame(img, p.frame || (arts.has(p.url) ? autoFrame(arts.get(p.url), shape) : DEFAULT_FACE));
     if (!p.frame && !arts.has(p.url)) img.onload = () => {

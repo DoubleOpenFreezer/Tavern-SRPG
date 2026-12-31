@@ -1,7 +1,10 @@
 // 立绘与头像：单位字段 → 图片地址，以及取景（纯逻辑）
 //   portrait 立绘：''＝自动（别名含 {{user}} / {{char}} 时用对应头像）| 'none' | 'user' | 'char' | 'char:<头像文件名>' | 图片地址
+//            | 'sprite:<id>' 自带的低清素材（src/sprites.js）
 //   avatar 头像：''（或没有这个字段）＝从立绘截取，其余写法同上
 //   face / pose：{ x, y, zoom } 头像 / 立绘的手动取景：横向、纵向位置（%）与放大倍数；没有时按图片内容自动取景
+
+import { spriteId, spriteUrl } from './sprites.js';
 
 export const DEFAULT_FACE = { x: 50, y: 12, zoom: 1 };
 export const IMAGE_FOLDER = 'Tavern-SRPG';
@@ -33,6 +36,7 @@ export function portraitUrl(def, who = {}) {
     if (v === 'user') return userUrl(who.user);
     if (v === 'char') return charUrl(who.char);
     if (v.startsWith('char:')) return charUrl(v.slice(5));
+    if (v.startsWith('sprite:')) return spriteId(v) ? spriteUrl(spriteId(v)) : '';
     if (v) return isImageUrl(v) ? (v.startsWith('user/') ? `/${v}` : v) : '';
     const text = `${def?.name || ''} ${def?.aliases || ''}`;
     if (/\{\{user\}\}/i.test(text)) return userUrl(who.user);
@@ -49,8 +53,14 @@ export function avatarUrl(def, who = {}) {
 /**
  * 某个用途要显示的图片与手动取景（frame 为 null＝自动）。只设了头像的单位，立绘的位置用头像代替。
  * @param {'face'|'portrait'} kind
+ * 自带素材（sprite）显示整只，不截取头部；立绘站在底边。
  */
 export function pictureOf(def, kind, who = {}) {
+    const own = kind === 'face' ? def?.avatar || def?.portrait : def?.portrait || def?.avatar;
+    if (spriteId(own)) {
+        const manual = kind === 'face' ? def.face : def.portrait ? def.pose : null;
+        return { url: spriteUrl(spriteId(own)), frame: manual ? cleanFrame(manual) : { x: 50, y: kind === 'face' ? 50 : 100, zoom: 1 }, sprite: true };
+    }
     if (kind === 'face') return { url: avatarUrl(def, who), frame: def?.face ? cleanFrame(def.face) : null };
     const url = portraitUrl(def, who);
     if (url || def?.portrait === 'none') return { url, frame: def?.pose ? cleanFrame(def.pose) : null };

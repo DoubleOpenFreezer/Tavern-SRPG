@@ -8,6 +8,7 @@ import { getBattle } from '../st.js';
 import * as ST from '../st.js';
 import { DEFAULT_HEADER, defaultSettings, headerFor } from '../defaults.js';
 import { LENGTHS, FOCUSES, findHeroes } from '../scene.js';
+import { THEMES, themeId } from './theme.js';
 import { allPayload, profilesFromPayload, addProfiles, GLOBAL_KEYS } from '../profiles.js';
 import { normalizeProfile } from '../st.js';
 import { downloadJson, pickJson, today } from './files.js';
@@ -193,6 +194,7 @@ export function renderSettingsTab(app, root) {
         h('div.tsrpg-section-title', h('i.fa-solid.fa-display'), ' ', '界面'),
         h('div.tsrpg-grid4',
             field('面板位置', select([['float', '完整窗口'], ['compact', '战斗小窗（地图、角色状态和操作）']], s.ui.layout, v => app.setLayout(v))),
+            field('外观', select(Object.entries(THEMES).map(([id, t]) => [id, t.name]), themeId(s.ui.theme), v => { s.ui.theme = v; app.save(); app.applyLayout(); app.render(); }), '只改变面板和悬浮按钮，不影响酒馆本身'),
             field('格子大小上限（像素）', numInput(s.ui.cell, on(s.ui, 'cell', () => app.render()), { min: 18, max: 120 }), '棋盘会按面板的宽度和高度自动缩放，最大不超过此值'),
             h('div', checkbox('显示悬浮按钮', s.ui.fab, on(s.ui, 'fab', () => app.placeFab())), h('small.tsrpg-muted', '可拖动；关闭后从魔杖菜单或 /srpg 打开')),
             checkbox('使用像素地块图', s.ui.tiles !== false, on(s.ui, 'tiles', () => app.render()), '关闭后格子只显示颜色和符号'),

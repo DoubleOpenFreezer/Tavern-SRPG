@@ -472,6 +472,7 @@ export function defaultSettings() {
         },
         ui: {
             layout: 'float', // float: 完整窗口 ; compact: 战斗小窗
+            theme: 'default', // 界面外观，见 src/ui/theme.js
             fab: true, // 显示悬浮按钮
             fabPos: { right: 20, bottom: 140 },
             cell: 96, // 格子大小上限（会根据面板大小自动缩小）

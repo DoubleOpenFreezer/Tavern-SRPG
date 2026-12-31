@@ -25,7 +25,7 @@ export function embedPortraits(raw, file) {
     const design = structuredClone(raw), errors = [], hints = [];
     for (const [u, label] of pictures(design)) for (const key of ['portrait', 'avatar']) {
         const v = typeof u?.[key] === 'string' ? u[key].trim() : '';
-        if (!v || ['none', 'user', 'char'].includes(v) || isImageUrl(v) && !v.startsWith('/') && !v.startsWith('user/')) continue;
+        if (!v || ['none', 'user', 'char'].includes(v) || v.startsWith('sprite:') || isImageUrl(v) && !v.startsWith('/') && !v.startsWith('user/')) continue;
         const at = `${label}.${key}`;
         delete u[key];
         let buf;

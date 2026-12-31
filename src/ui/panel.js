@@ -16,6 +16,7 @@ import { checkEmbed } from './embed-flow.js';
 import { renderItemsTab } from './items-tab.js';
 import { renderGaugesTab } from './gauges-tab.js';
 import { resumeStory, readyStoryCount, syncStory, syncInfo } from './story-flow.js';
+import { applyTheme } from './theme.js';
 import * as ST from '../st.js';
 
 const TABS = [
@@ -156,6 +157,7 @@ export class App {
         if (ui.layout === 'dock') { ui.layout = 'compact'; this.save(); }
         const compact = ui.layout === 'compact';
         const p = this.panel;
+        applyTheme(ui.theme, p, this.fab);
         p.classList.remove('dock');
         p.classList.toggle('float', !compact);
         p.classList.toggle('compact', compact);

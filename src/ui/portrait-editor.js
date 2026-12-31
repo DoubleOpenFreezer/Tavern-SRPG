@@ -2,6 +2,7 @@
 import { h, toast, button, select, field, textInput, checkbox, renderToken, portraitImg, setFrame, currentFrame } from './dom.js';
 import { cleanLooks, makeLook } from '../roles.js';
 import { pickImage, storeImage } from './images.js';
+import { SPRITE_GROUPS, spriteId } from '../sprites.js';
 import { lookTile } from './skin-dialog.js';
 import * as ST from '../st.js';
 
@@ -9,6 +10,23 @@ const KINDS = {
     portrait: { name: '立绘', icon: 'fa-image-portrait', shape: 'tall', frame: 'pose', auto: '自动（别名含 {{user}} / {{char}} 时用对应头像）', help: '用在状态卡、交战确认和技能特写。没有立绘时用头像代替。' },
     avatar: { name: '头像', icon: 'fa-circle-user', shape: 'face', frame: 'face', auto: '自动（从立绘截取）', help: '用在棋子和角色条。' },
 };
+
+/** 自带素材的选择窗口；选中后立即使用并关闭 */
+function spriteDialog(app, current, onpick) {
+    const close = () => overlay.remove();
+    const overlay = h('div.tsrpg-overlay', {
+        tabindex: '-1',
+        onmousedown: e => { if (e.target === overlay) close(); },
+        onkeydown: e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } },
+    }, h('div.tsrpg-dialog', { role: 'dialog', 'aria-modal': 'true', 'aria-label': '自带素材' },
+        h('div.tsrpg-section-title', '自带素材'),
+        SPRITE_GROUPS.map(([group, list]) => [h('div.tsrpg-label', group), h('div.tsrpg-sprite-list', Object.entries(list).map(([id, name]) =>
+            h(`button.tsrpg-sprite-tile${id === current ? '.active' : ''}`, { type: 'button', 'aria-pressed': String(id === current), onclick: () => { close(); onpick(`sprite:${id}`); } },
+                portraitImg({ portrait: `sprite:${id}` }), h('span', name))))]),
+        h('div.tsrpg-row', button('取消', close))));
+    app.panel.append(overlay);
+    overlay.focus();
+}
 
 /** 换图片：旧的手动取景不再适用 */
 function setImage(u, key, value, done) {
@@ -25,7 +43,7 @@ export function imageEditor(app, u, key, { base = null, done = () => { app.save(
     const k = KINDS[key], v = u[key] || '', auto = base && key === 'portrait' ? '未设置' : k.auto;
     const chars = ST.chatCharacters();
     const custom = !['', 'none', 'user', 'char', ...chars.map(([file]) => `char:${file}`)].includes(v);
-    const embedded = v.startsWith('data:');
+    const embedded = v.startsWith('data:'), sprite = v.startsWith('sprite:');
     const image = portraitImg(u, k.shape, () => toast('warning', `「${u.name}」的${k.name}载入失败，请检查图片`));
     const preview = h(`div.tsrpg-portrait-edit.${key}`, image || h('div.tsrpg-portrait.empty', `没有${k.name}`), key === 'avatar' ? renderToken({ ...(base ? { ...u, name: base.name, side: base.side, icon: base.icon, color: base.color } : u), maxHp: 0 }) : null);
     const manual = !!u[k.frame];
@@ -41,11 +59,12 @@ export function imageEditor(app, u, key, { base = null, done = () => { app.save(
         h('b', h(`i.fa-solid.${k.icon}`), ` ${k.name}`),
         h('div.tsrpg-portrait-row', preview, h('div.tsrpg-portrait-fields',
             h('div.tsrpg-row', button('上传图片', upload, { icon: 'fa-upload' }),
+                button('自带素材', () => spriteDialog(app, spriteId(v), x => setImage(u, key, x, done)), { icon: 'fa-ghost', title: '像素风的怪物、士兵和人物' }),
                 custom ? button('移除', () => setImage(u, key, '', done), { icon: 'fa-xmark' }) : null),
             field('图片来源', select([['', auto], ['none', '不使用'], ['user', '我的头像'], ['char', '当前角色卡的头像'],
                 ...(chars.length > 1 || v.startsWith('char:') ? chars.map(([file, name]) => [`char:${file}`, `角色：${name}`]) : []),
-                ...(custom ? [['custom', embedded ? '内嵌图片' : '自定义图片']] : [])], custom ? 'custom' : v, x => { if (x !== 'custom') setImage(u, key, x, done); })),
-            field('或填写图片地址', textInput(custom && !embedded ? v : '', x => setImage(u, key, x.trim(), done), 'https://…')),
+                ...(custom ? [['custom', sprite ? '自带素材' : embedded ? '内嵌图片' : '自定义图片']] : [])], custom ? 'custom' : v, x => { if (x !== 'custom') setImage(u, key, x, done); })),
+            field('或填写图片地址', textInput(custom && !embedded && !sprite ? v : '', x => setImage(u, key, x.trim(), done), 'https://…')),
             image ? h('div.tsrpg-row', h('small.tsrpg-muted', manual ? '取景：手动' : '取景：自动'),
                 manual ? button('恢复自动', () => { if (key === 'avatar') u.face = null; else delete u.pose; done(); }, { icon: 'fa-wand-magic-sparkles' })
                     : button('手动调整', () => { u[k.frame] = currentFrame(u, k.shape); done(); }, { icon: 'fa-crop-simple' })) : null,

@@ -11,6 +11,7 @@ import { zoneRects } from './zone.js';
 import { WHEN, DO, cleanWhen, cleanDo, scriptOut, scriptRefs } from './script.js';
 import { setReward } from './campaign.js';
 import { TILES, terrainFromTile } from './tiles.js';
+import { SPRITES, SPRITE_GROUPS, spriteId } from './sprites.js';
 import { isImageUrl, isLocalImage, faceOf, cleanFrame, DEFAULT_FACE } from './portraits.js';
 
 export const DESIGN_FORMAT = 'tavern-srpg-design';
@@ -307,8 +308,9 @@ function picturesFrom(r, to, at, errors) {
     for (const k of ['portrait', 'avatar']) {
         const v = str(r[k]);
         if (k === 'avatar' && !v) continue;
-        if (['', 'none', 'user', 'char'].includes(v) || (isImageUrl(v) && !isLocalImage(v))) to[k] = v;
-        else errors.push(`${at}.${k} 应为 user、char、none，或 http(s) / data:image 图片地址；写本地文件时要用命令行工具处理`);
+        if (['', 'none', 'user', 'char'].includes(v) || spriteId(v) || (isImageUrl(v) && !isLocalImage(v))) to[k] = v;
+        else if (v.startsWith('sprite:')) errors.push(`${at}.${k} 没有自带素材「${v.slice(7)}」，可用：${Object.keys(SPRITES).join('、')}`);
+        else errors.push(`${at}.${k} 应为 user、char、none、sprite:素材名，或 http(s) / data:image 图片地址；写本地文件时要用命令行工具处理`);
     }
     for (const [k, clean] of [['face', () => faceOf(r)], ['pose', () => cleanFrame(r.pose)]]) if (r[k] && typeof r[k] === 'object') {
         to[k] = clean();
@@ -592,6 +594,7 @@ export function formatGuide() {
         '- 顶层 `ordered: true`：按 maps 的先后顺序逐关挑战，通过前一关才解锁下一关；省略时可以任意选择。地图写 `free: true` 则不受限制（支线、练习关）。',
         '- 地图的 `reward` 通过奖励：`"reward": { "xp": 200, "items": [{ "item": "道具名", "count": 1 }], "text": "王国的信任" }`。xp 给小队里开启成长的每个角色；items 引用道具名（包括自带道具）；text 是没有数值效果的奖励，获胜时告诉 LLM 写进剧情。默认只在首次通过时发放，`"repeat": true` 则每次都发放。',
         '- 单位的 `portrait` 立绘：`http(s)://` 或 `data:image/…;base64,` 图片地址，或相对于设计文件的本地图片路径（如 `images/艾琳.png`，由命令行工具内嵌进角色卡），`char`＝当前角色卡头像，`user`＝用户头像，`none`＝不显示；省略时按 `{{char}}` / `{{user}}` 别名自动使用头像。没有现成图片就省略，不要编造地址。用在状态卡、交战确认和技能特写。',
+        `- 自带的像素素材：\`portrait\` 写 \`"sprite:slime"\` 就能直接使用，不占角色卡大小，适合杂兵和怪物；重要角色仍建议用自己的立绘。${SPRITE_GROUPS.map(([g, list]) => `${g}：${Object.entries(list).map(([id, n]) => `${id} ${n}`).join('、')}`).join('。')}。`,
         '- 单位的 `avatar` 头像：写法同 `portrait`，用在棋子上；省略时从立绘自动截取头部，通常不用写。',
         '- 单位的 `face` 头像取景：`x` / `y` 是横向 / 纵向位置（0–100，y 越小越靠上），`zoom` 是放大倍数（1–5）。`pose` 是立绘的取景，写法相同。两者省略时会按图片内容自动取景，通常不用写。',
         '- 单位的 `looks` 其他立绘：`"looks": [{ "name": "黑化", "portrait": "images/艾琳-黑化.png", "hidden": true }]`。图片写法同 `portrait`，也可以写 `avatar`、`face`、`pose`。玩家可以把它当皮肤换上；`hidden: true` 则玩家选不到，只由关卡的 `roles` 和剧情的 look、talk 使用（避免剧透）。没有图片就不要写。',

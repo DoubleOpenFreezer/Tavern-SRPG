@@ -1,0 +1,122 @@
+/* 奇幻 · 王家秘典：午夜蓝皮革、旧金镶边、蓝宝石主按钮，剧情对话用羊皮纸。
+ * 只写与 style.css 不同的部分。自带深色配色，不随酒馆主题变化。
+ * 按钮和边框用 border-image 九宫格：border-image-width 独立于 border，不改变原有尺寸。
+ */
+.tsrpg-panel.theme-fantasy {
+    --SmartThemeBodyColor: #ece3cf;
+    --SmartThemeQuoteColor: #d9b45f;
+    --SmartThemeBlurTintColor: #111727;
+    --SmartThemeBorderColor: rgba(217, 180, 95, 0.3);
+    --black30a: rgba(5, 8, 16, 0.45);
+    --tsrpg-muted: #aba691;
+    --tsrpg-border: rgba(217, 180, 95, 0.32);
+    --tsrpg-line: rgba(217, 180, 95, 0.2);
+    --tsrpg-surface: rgba(9, 13, 24, 0.6);
+    --tsrpg-surface-2: rgba(217, 180, 95, 0.1);
+    --tsrpg-hover: rgba(217, 180, 95, 0.17);
+    --tsrpg-danger: #f0736a;
+    --tsrpg-radius: 4px;
+    --tsrpg-radius-sm: 3px;
+    --serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", STSong, serif;
+    --leather: url("../assets/ui/fantasy/leather.webp");
+    --card-frame: url("../assets/ui/fantasy/card.webp") 21 / 14px stretch;
+    --unit-frame: url("../assets/ui/fantasy/unit.webp") 54 / 26px stretch;
+    --rim: 8px;
+    color-scheme: dark;
+    box-sizing: border-box; /* 面板尺寸会被记住，边框不能把它撑大 */
+    padding: var(--rim);
+    border: 0;
+    border-radius: 5px;
+    background: #0d111c var(--leather) 0 0 / 420px;
+    backdrop-filter: none;
+}
+/* 外框盖在最上层，不拦截点击 */
+.tsrpg-panel.theme-fantasy::after { content: ''; position: absolute; inset: 0; z-index: 11; pointer-events: none; border: 1px solid transparent; border-image: url("../assets/ui/fantasy/frame.webp") 63 / 44px stretch; }
+.tsrpg-panel.theme-fantasy.narrow { --rim: 5px; }
+.tsrpg-panel.theme-fantasy.narrow::after { border-image-width: 28px; }
+
+/* 标题栏 */
+.theme-fantasy .tsrpg-header { padding: 6px 12px 6px 16px; background: linear-gradient(180deg, rgba(217, 180, 95, 0.1), transparent); border-bottom: 1px solid transparent; border-image: linear-gradient(90deg, transparent, #b08a3e 12%, #e6c880 50%, #b08a3e 88%, transparent) 1; }
+.theme-fantasy .tsrpg-title { gap: 7px; font-family: var(--serif); font-size: 15px; color: #f0d797; }
+.theme-fantasy .tsrpg-title > i { width: 28px; height: 28px; font-size: 0; background: url("../assets/ui/fantasy/emblem.webp") center / contain no-repeat; }
+.theme-fantasy .tsrpg-tab { border-radius: 3px; }
+.theme-fantasy .tsrpg-tab.active { color: #f6e3b0; background: linear-gradient(180deg, transparent, rgba(217, 180, 95, 0.24)); box-shadow: inset 0 -2px 0 #d9b45f; }
+.theme-fantasy .tsrpg-sync-badge { color: #1a1408; }
+
+/* 内容区：远景压暗，保证文字清楚；战斗中只留皮革 */
+.theme-fantasy .tsrpg-body { background: linear-gradient(180deg, rgba(13, 17, 28, 0.97) 25%, rgba(13, 17, 28, 0.4)), url("../assets/ui/fantasy/backdrop.webp") right bottom / cover; }
+.theme-fantasy.in-battle .tsrpg-body, .tsrpg-panel.theme-fantasy.compact .tsrpg-body { background: none; }
+.theme-fantasy :is(.tsrpg-section-title, .tsrpg-form-title, .tsrpg-map-name) { font-family: var(--serif); font-size: 15.5px; color: #f0d797; }
+.theme-fantasy .tsrpg-section-title :is(small, .tsrpg-btn) { font-family: inherit; }
+.theme-fantasy .tsrpg-empty { background: var(--tsrpg-surface); }
+
+/* 按钮 */
+.tsrpg-panel.theme-fantasy .tsrpg-btn:not(.tsrpg-act) { border: 1px solid transparent; border-radius: 6px; background: none; border-image: url("../assets/ui/fantasy/button.webp") 10 fill / 7px stretch; color: #eddcb0; }
+.tsrpg-panel.theme-fantasy .tsrpg-btn:not(.tsrpg-act):hover { filter: brightness(1.3); }
+.tsrpg-panel.theme-fantasy .tsrpg-btn:not(.tsrpg-act):is(.primary, .active) { border-image-source: url("../assets/ui/fantasy/button-primary.webp"); color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); }
+.tsrpg-panel.theme-fantasy .tsrpg-btn.danger:not(.tsrpg-act) { color: var(--tsrpg-danger); }
+.tsrpg-panel.theme-fantasy .tsrpg-btn.notice:not(.tsrpg-act) { color: #ffd978; }
+.tsrpg-panel.theme-fantasy .text_pole { background-color: rgba(5, 8, 16, 0.6); }
+
+/* 浮层与卡片 */
+.theme-fantasy :is(.tsrpg-dialog, .tsrpg-engagement, .tsrpg-map-float, .tsrpg-board-stage > .tsrpg-act-menu, .tsrpg-map-bar > *) { border: 1px solid transparent; border-radius: 5px; border-image: var(--card-frame); background: #0f1524 var(--leather) 0 0 / 420px; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.theme-fantasy :is(.tsrpg-map-bar > *, .tsrpg-board-stage > .tsrpg-act-menu) { padding: 9px 11px; }
+.theme-fantasy .tsrpg-float-card:not(.small) { border-radius: 5px; }
+.theme-fantasy .tsrpg-info-name, .theme-fantasy .tsrpg-card-title > b { font-family: var(--serif); color: #f6e3b0; }
+.theme-fantasy .tsrpg-dialog > .tsrpg-section-title:first-child { justify-content: center; margin-bottom: 12px; padding-bottom: 32px; font-size: 17px; background: url("../assets/ui/fantasy/divider.webp") center bottom / min(100%, 340px) auto no-repeat; }
+.theme-fantasy .tsrpg-terrain-box { border: 1px solid var(--tsrpg-border); background: rgba(13, 18, 31, 0.94); }
+
+/* 角色卡片：卷叶双线框，底色带阵营色 */
+.theme-fantasy .tsrpg-card { --side: #2f6fd6; }
+.theme-fantasy .tsrpg-card.side-enemy { --side: #c62828; }
+.theme-fantasy .tsrpg-card.side-ally { --side: #2e9d4a; }
+.theme-fantasy .tsrpg-card.glance { background: linear-gradient(120deg, color-mix(in srgb, var(--side) 42%, transparent), transparent 55%), #0f1524 var(--leather) 0 0 / 420px; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.theme-fantasy .tsrpg-card.glance.info { padding: 0.95em 1.25em 1em; }
+.theme-fantasy .tsrpg-card.glance.info, .theme-fantasy .tsrpg-pinned-box, .theme-fantasy .tsrpg-unit-sheet > .tsrpg-card { border: 1px solid transparent; border-radius: 5px; border-image: var(--unit-frame); }
+.theme-fantasy :is(.tsrpg-pinned-box, .tsrpg-unit-sheet) > .tsrpg-card { padding: 16px 18px 12px; background: linear-gradient(160deg, color-mix(in srgb, var(--side) 38%, transparent), transparent 45%); }
+.theme-fantasy .tsrpg-pinned-box { background: #0f1524 var(--leather) 0 0 / 420px; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.theme-fantasy .tsrpg-pinned-box > :is(.tsrpg-unit-notes, .tsrpg-skin-row) { padding-inline: 18px; }
+.theme-fantasy .tsrpg-pinned-box > .tsrpg-unit-notes { padding-bottom: 16px; }
+.theme-fantasy :is(.tsrpg-card.glance.info, .tsrpg-pinned-box > .tsrpg-card, .tsrpg-unit-sheet > .tsrpg-card)::before { display: none; }
+.theme-fantasy .tsrpg-card > .tsrpg-portrait { border-radius: 3px; }
+.theme-fantasy .tsrpg-card > .tsrpg-portrait::after { content: ''; position: absolute; inset: 0; border: 1px solid transparent; border-image: var(--card-frame); }
+.theme-fantasy .tsrpg-stats > div, .theme-fantasy .tsrpg-card.info .tsrpg-stats > div { border: 1px solid transparent; border-radius: 6px; border-image: url("../assets/ui/fantasy/slot.webp") 12 fill / 7px stretch; background: none; }
+.theme-fantasy .tsrpg-stats b:not(.up, .down) { color: #f6e3b0; }
+
+/* 血条：两端宝石端帽，边线用细金线，不占血量的显示空间；--bar 是条的高度 */
+.theme-fantasy .tsrpg-hp, .theme-fantasy .tsrpg-fbar { --bar: 18px; --cap: calc(var(--bar) * 1.32); margin-inline: calc(var(--cap) * 0.86); overflow: visible; border-radius: 2px; background: #05070d; box-shadow: 0 0 0 1.5px #c39a4b, 0 0 0 2.5px #2a1d08; }
+.theme-fantasy .tsrpg-card.glance .tsrpg-hp { --bar: 14px; }
+.theme-fantasy .tsrpg-card.mini .tsrpg-hp { --bar: 16px; }
+.theme-fantasy .tsrpg-card.glance.info .tsrpg-hp, .theme-fantasy .tsrpg-pinned-box .tsrpg-hp { --bar: 1.6em; border-radius: 2px; }
+.theme-fantasy :is(.tsrpg-hp, .tsrpg-fbar)::after { content: ''; position: absolute; inset: -20% calc(var(--cap) * -0.86); pointer-events: none; border: 0 solid transparent; border-image: url("../assets/ui/fantasy/bar-caps.webp") 0 60 / 0 var(--cap) stretch; }
+.theme-fantasy .tsrpg-hp > div:not(.temp), .theme-fantasy .tsrpg-fbar-keep { background: linear-gradient(180deg, #a5e6a0, #43a04a 38%, #226b2c); }
+.theme-fantasy .tsrpg-card.side-enemy .tsrpg-hp > div:not(.temp), .theme-fantasy .tsrpg-fbar.side-enemy .tsrpg-fbar-keep { background: linear-gradient(180deg, #f59a90, #cc3530 38%, #821616); }
+.theme-fantasy .tsrpg-fbar-num { z-index: 1; }
+.theme-fantasy .tsrpg-fbar.ko { box-shadow: 0 0 0 1.5px #ff4a55, 0 0 8px 2px rgba(255, 23, 68, 0.65); }
+.theme-fantasy .tsrpg-xp { border-radius: 2px; box-shadow: 0 0 0 1px #8a6a30; }
+.theme-fantasy .tsrpg-token .tsrpg-hpbar { border-radius: 1px; box-shadow: 0 0 0 1px #c39a4b, 0 0 0 2px #0a0d15; }
+
+/* 棋盘与棋子：镶边盖在头像边缘，形状仍表示阵营 */
+.theme-fantasy .tsrpg-board { border-radius: 3px; box-shadow: 0 0 0 1px #0a0d15, 0 0 0 2px #a88440, 0 0 0 3px #0a0d15, 0 8px 22px rgba(0, 0, 0, 0.5); }
+.theme-fantasy .tsrpg-token:not(.object) { box-shadow: 0 2px 5px rgba(0, 0, 0, 0.65); }
+.theme-fantasy .tsrpg-token:not(.object)::after { content: ''; position: absolute; inset: -6%; z-index: 1; pointer-events: none; background: url("../assets/ui/fantasy/token-player.webp") center / 100% 100% no-repeat; }
+.theme-fantasy .tsrpg-token.side-enemy:not(.object) { border-radius: 10%; }
+.theme-fantasy .tsrpg-token.side-enemy:not(.object)::after { inset: -4%; background-image: url("../assets/ui/fantasy/token-enemy.webp"); }
+.theme-fantasy .tsrpg-token.side-ally:not(.object)::after { inset: -4%; background-image: url("../assets/ui/fantasy/token-ally.webp"); }
+.theme-fantasy .tsrpg-token.selected:not(.object) { box-shadow: 0 0 12px 7px #ffdf8a; }
+.theme-fantasy .tsrpg-cutin { border-block-color: #e6c880; }
+
+/* 剧情对话：羊皮纸；阵营色改用在名字上 */
+.theme-fantasy .tsrpg-story-text { padding: 20px 30px 42px; border: 1px solid transparent; border-radius: 0; border-image: url("../assets/ui/fantasy/parchment.webp") 23 fill / 22px stretch; background: none; box-shadow: none; filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.6)); color: #33250f; }
+.theme-fantasy .tsrpg-story-text > b { font-family: var(--serif); font-size: 17px; color: #4b3a1c; }
+.theme-fantasy .tsrpg-story-text.side-player > b { color: #1c478f; }
+.theme-fantasy .tsrpg-story-text.side-ally > b { color: #1d6233; }
+.theme-fantasy .tsrpg-story-text.side-enemy > b { color: #97241f; }
+.theme-fantasy .tsrpg-story-text.narrate > p { color: #4b3a1c; }
+.theme-fantasy .tsrpg-story-foot { right: 26px; bottom: 10px; left: 30px; color: #6b5835; }
+
+/* 悬浮按钮 */
+.tsrpg-fab.theme-fantasy { width: 54px; height: 54px; border: 0; background: url("../assets/ui/fantasy/emblem.webp") center / contain no-repeat; backdrop-filter: none; }
+.tsrpg-fab.theme-fantasy > i { display: none; }
+.tsrpg-fab.theme-fantasy.active { box-shadow: 0 0 0 3px rgba(255, 223, 138, 0.55), 0 0 16px rgba(255, 223, 138, 0.6); }
+.tsrpg-panel.theme-fantasy input[type="range"] { accent-color: var(--tsrpg-accent); }
