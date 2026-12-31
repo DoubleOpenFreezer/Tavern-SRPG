@@ -20,6 +20,7 @@ import { hasLessons, learnDialog } from './learn-dialog.js';
 import { skinDialog } from './skin-dialog.js';
 import { attackLocked, isLocked, kitText, lockText } from '../kit.js';
 import { shownPlaces } from '../script.js';
+import { DIFFICULTIES, battleDifficulty, difficultyId, difficultyName, difficultyText } from '../difficulty.js';
 import { recordCheckpoint, rewindBattle, checkpointTitle, onLine } from '../history.js';
 
 /** 战场上的地形；旧版本开始的战斗没有地块图，从资料卡里的同一地形借用 */
@@ -109,7 +110,7 @@ function renderSetup(app, root) {
     const pupils = ours.filter(hasLessons), learnBtn = pupils.length ? button('学习技能', () => learnDialog(app, pupils), { icon: 'fa-graduation-cap', title: '几级学会哪些技能，也可以直接解锁' }) : null;
     const rewardText = reward.length ? `${clear ? '再次通过' : '通过'}奖励：${reward.join('、')}` : clear && map.reward ? '通过奖励已领取' : '';
     // 用一个临时战场生成任务说明与增援预告
-    const preview = E.createBattle(map, app.data.units, app.data.terrains, app.data.unitTypes);
+    const preview = E.createBattle(map, app.data.units, app.data.terrains, app.data.unitTypes, battleDifficulty(s.difficulty));
     // 战争迷雾：开战前只显示我方视野内的敌人
     const units = preview.fog.enabled ? preview.units.filter(u => E.visibleTo(preview, 'P', u)).map(u => ({ ...u, badge: u.level })) : all.map((u, i) => ({ ...u, look: preview.units[i].look }));
     const marks = fogMarks(preview);
@@ -122,6 +123,7 @@ function renderSetup(app, root) {
                 select(app.data.maps.map(m => [m.id, stageLabel(app.data, m)]), map.id, v => { ui.setupMap = v; app.render(); }),
                 button('开始战斗', () => startBattle(app, map), { icon: 'fa-flag', cls: 'primary', disabled: problems.length > 0 }), skinBtn, learnBtn),
             problems.map(p => h('div.tsrpg-warn', p)),
+            difficultyRow(app),
             skips,
             kits ? h('div', h('i.fa-solid.fa-ban'), ` 本关技能：${kits}`) : null,
             clearText || rewardText ? h('div.tsrpg-muted', [clearText, rewardText].filter(Boolean).join('　')) : null,
@@ -141,6 +143,7 @@ function renderSetup(app, root) {
             skinBtn, learnBtn,
             progress ? h('span.tsrpg-muted', progress) : null,
         ),
+        difficultyRow(app),
         clearText ? h('div.tsrpg-cleared', clearText) : null,
         skips,
         rewardText ? h('div', h('i.fa-solid.fa-gift'), ` ${rewardText}`) : null,
@@ -155,6 +158,16 @@ function renderSetup(app, root) {
         problems.map(p => h('div.tsrpg-warn', h('i.fa-solid.fa-triangle-exclamation'), ` ${p}`)),
         h('div.tsrpg-board-wrap', renderBoard({ w: map.w, h: map.h, tiles: map.tiles, terrain: terr, units, marks, cell: Math.min(app.cellFor(map.w), 32) })),
     );
+}
+
+/** 选择难度；自定义的百分比在「设置」页调整 */
+function difficultyRow(app) {
+    const cfg = app.settings.difficulty;
+    return h('div.tsrpg-row.tsrpg-difficulty',
+        h('b', '难度：'),
+        select(Object.entries(DIFFICULTIES).map(([id, d]) => [id, d.name]), difficultyId(cfg), v => { cfg.level = v; app.save(); app.render(); }),
+        h('small.tsrpg-muted', difficultyText(battleDifficulty(cfg))),
+        difficultyId(cfg) === 'custom' ? button('调整', () => app.setTab('settings'), { icon: 'fa-sliders', title: '在「设置 → 难度」里填写百分比' }) : null);
 }
 
 /** 按顺序挑战时的跳关：跳到还没解锁的关、跳过当前这关，或取消跳过 */
@@ -173,7 +186,7 @@ export function startBattle(app, map) {
     const s = app.settings;
     const problems = E.validateMission(map, app.data.units, app.data.terrains);
     if (problems.length) return toast('warning', problems.join('；'));
-    const b = E.createBattle(map, app.data.units, app.data.terrains, app.data.unitTypes);
+    const b = E.createBattle(map, app.data.units, app.data.terrains, app.data.unitTypes, battleDifficulty(s.difficulty));
     b.airRule = app.data.rules.airTarget === 'antiAir';
     b.profileId = app.data.id;
     b.profileName = app.data.name;
@@ -286,10 +299,10 @@ function computeMarks(b, ui, item = null) {
     if (ui.mode === 'move' || ui.mode === 'inspect') {
         const reach = E.reachable(b, u, undefined, false, ui.mode === 'move' && fogView(b, ui));
         const reachCls = ui.mode === 'move' ? 'm-reach' : 'm-reach-foe';
-        const threat = new Set();
+        const threat = new Set(), spent = E.isSpent(b, u);
         for (const n of reach.values()) {
             add(n.x, n.y, reachCls);
-            for (const [tx, ty] of E.tilesInRange(b, n.x, n.y, u.rangeMin, u.rangeMax)) threat.add(`${tx},${ty}`);
+            if (!spent) for (const [tx, ty] of E.tilesInRange(b, n.x, n.y, u.rangeMin, u.rangeMax)) threat.add(`${tx},${ty}`);
         }
         for (const k of threat) {
             if (reach.has(k)) continue;
@@ -411,11 +424,11 @@ function afterAction(app, b, events, before) {
     return completed;
 }
 
-/** 释放辅助技能；速攻技能不消耗行动，结算后保持选中并回到原来的步骤（移动前 / 移动后） */
+/** 释放辅助技能；速攻技能不消耗行动，移动前可用的技能放完还能移动：结算后保持选中并回到原来的步骤（移动前 / 移动后） */
 function castSkill(app, b, u, sk, x, y) {
     const back = u.moved ? 'action' : 'move';
     const done = act(app, b, () => E.doSkill(b, u, sk, x, y, app.data.rules));
-    if (!E.isQuick(sk) || !done) return done;
+    if (!done || (!E.isQuick(sk) && !E.isSpent(b, u))) return done;
     const restore = events => {
         if (ST.getBattle() === b && !app.bs.busy && canControl(b, u)) {
             app.bs.sel = u.uid; app.bs.mode = back; app.bs.skillBack = null; app.render();
@@ -855,16 +868,18 @@ function actionPanel(app, b, u) {
         ['辅助技能', slow.filter(sk => sk.kind === 'support')],
         ['速攻', quick, '不消耗行动，每回合一次'],
     ];
+    const spent = E.isSpent(b, u);
+    const before = [['移动前可用', spent ? [] : listed.filter(E.isPreMove), '用掉本次行动，但之后还能移动'], groups[2]];
     const chosen = ui.mode === 'skill' && u.skills.find(sk => sk.id === ui.skillId);
     const detail = chosen ? actionDetail(`【${chosen.name}】点击高亮的格子使用`, `${skillInfo(b, u, chosen)}${chosen.desc ? `。${chosen.desc}` : ''}`,
         () => { ui.mode = ui.skillBack || 'action'; ui.skillId = null; ui.skillBack = null; app.render(); }) : null;
     if (ui.mode === 'move' || (ui.mode === 'skill' && ui.skillBack === 'move')) {
         return h('div.tsrpg-actions.tsrpg-command',
             detail || h('div.tsrpg-command-main',
-                button('原地行动', () => { pushUndo(app, b); ui.mode = 'action'; ui.skillBack = null; u.moved = true; app.render(); }, { icon: 'fa-hand' }),
+                spent ? button('不移动，结束行动', () => act(app, b, () => E.doWait(b, u)), { icon: 'fa-hourglass' }) : button('原地行动', () => { pushUndo(app, b); ui.mode = 'action'; ui.skillBack = null; u.moved = true; app.render(); }, { icon: 'fa-hand' }),
                 statusButton(app, b, u),
-                h('span.tsrpg-muted', '点击蓝色格子移动；再点一次角色也是原地行动')),
-            actionGroups(groups.slice(2), card));
+                h('span.tsrpg-muted', spent ? '技能已释放，还可以移动：点击蓝色格子' : '点击蓝色格子移动；再点一次角色也是原地行动')),
+            actionGroups(before, card));
     }
     if (detail) return h('div.tsrpg-actions.tsrpg-command', detail);
     if (ui.mode === 'attack') {
@@ -885,7 +900,7 @@ function actionPanel(app, b, u) {
     };
     const rows = [...special, ...groups.flatMap(([, list]) => list)];
     return h('div.tsrpg-command.tsrpg-act-menu', { role: 'menu', 'aria-label': `${u.name}的行动`, 'data-scroll': 'actions', oncontextmenu: e => { e.preventDefault(); stepBack(app, b); } },
-        actionCard({ icon: 'fa-khanda', title: '攻击', note: '', tags: [`${targets.length} 个目标`], block: attackLocked(u) ? '无法使用' : targets.length ? '' : '没有目标',
+        actionCard({ icon: 'fa-khanda', title: '攻击', note: '', tags: [`${targets.length} 个目标`], block: attackLocked(u) ? '无法使用' : spent ? '行动已用' : targets.length ? '' : '没有目标',
             onClick: () => { ui.mode = 'attack'; ui.skillId = null; ui.skillBack = null; app.render(); }, hint: attackLocked(u) ? lockText(u) : `${attackBrief(u)}\n${targets.length ? '也可以直接点击敌人' : '射程内没有敌人'}` }),
         rows.length ? h('div.tsrpg-act-grid', rows.map(row)) : null,
         h('div.tsrpg-menu-foot',
@@ -1107,6 +1122,7 @@ function placeMenu(app, b, u, stage, board, menu) {
 /** 技能现在不能用的原因；可以使用时为空 */
 function skillBlock(b, u, sk) {
     if (isLocked(u, sk)) return '无法使用';
+    if (E.isSpent(b, u) && !E.isQuick(sk)) return '行动已用';
     if (sk.cdLeft > 0) return E.isQuick(sk) && Number(sk.cooldown) <= 1 ? '本回合已用' : `第 ${E.readyTurn(b, u, sk)} 回合可用`;
     if (sk.uses && !(sk.usesLeft > 0)) return '次数用完';
     if (!E.specialReady(b, u, sk)) { const g = u.gauges?.find(x => x.id === sk.special.gauge); return sk.special.at === 'full' && g ? `${g.name} ${g.value}/${g.max}` : `需要${specialWhen(sk.special.name, sk.special)}`; }
@@ -1391,6 +1407,7 @@ function drawerPanel(app, b, shown, pending) {
             h('div.tsrpg-mission.slim',
                 h('i.fa-solid.fa-bullseye'), ' ', b.result ? `${b.result === 'victory' ? '胜利' : '战败'}：${b.resultReason || ''}` : missionText(b),
                 waves ? h('div.tsrpg-muted', h('i.fa-solid.fa-people-group'), ` 增援：${waves}`) : null,
+                b.difficulty ? h('div.tsrpg-muted', h('i.fa-solid.fa-gauge-high'), ` 难度：${difficultyName(b.difficulty)}（${difficultyText(b.difficulty)}）`) : null,
                 b.fog?.enabled ? h('div.tsrpg-muted', h('i.fa-solid.fa-smog'), E.fogOn(b, 'E') ? ' 战争迷雾：双方都只能看到视野内的敌人' : ' 战争迷雾：我方只能看到视野内的敌人') : null),
             roster(app, b, shown));
     }

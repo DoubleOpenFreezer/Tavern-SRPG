@@ -5,7 +5,7 @@ import { kitEventText } from './kit.js';
 import { headerFor } from './defaults.js';
 import { gaugeNotes, specialWord } from './gauges.js';
 import { sceneSections, sceneText, heroView, focusNote, duelNote, isClash } from './scene.js';
-import { SIDE_NAMES, MISSION_NAMES, missionOf, guardTargets, enemyKeyTargets, nextWaveTurn, effectLabel, defendLossLimit, matchupLabel, escapeState, LOOK_NAMES, escorts, runners, escapedRunners, pointStates, holdNeed, visibleTo } from './engine.js';
+import { isPreMove, SIDE_NAMES, MISSION_NAMES, missionOf, guardTargets, enemyKeyTargets, nextWaveTurn, effectLabel, defendLossLimit, matchupLabel, escapeState, LOOK_NAMES, escorts, runners, escapedRunners, pointStates, holdNeed, visibleTo } from './engine.js';
 
 const pos = p => `(${p.x + 1},${p.y + 1})`;
 const KIND = { physical: '物理', magical: '魔法', support: '辅助', heal: '治疗' };
@@ -191,7 +191,7 @@ function formatEventBody(e) {
             const desc = e.skill.desc ? `（${e.skill.desc}）` : '';
             const mode = e.skill.attackMode === 'mapLine' ? 'MAP直线' : e.skill.attackMode === 'mapArea' ? 'MAP范围' : '';
             const sp = e.skill.special;
-            const quick = `${sp ? `（特殊行动：${sp.owner.name}的${specialWord(sp)}${sp.after ? `，之后${sp.name} ${sp.after > 0 ? '+' : ''}${sp.after}` : ''}）` : ''}${e.skill.unitType ? `（按${e.skill.unitType}计算克制）` : ''}${e.skill.noCounter ? '（无法被反击）' : ''}${e.skill.quick ? '（速攻，不消耗行动）' : ''}${e.skill.cost ? `（消耗${e.skill.cost.name} ${e.skill.cost.amount}，剩 ${e.skill.cost.left}/${e.skill.cost.max}）` : ''}`;
+            const quick = `${sp ? `（特殊行动：${sp.owner.name}的${specialWord(sp)}${sp.after ? `，之后${sp.name} ${sp.after > 0 ? '+' : ''}${sp.after}` : ''}）` : ''}${e.skill.unitType ? `（按${e.skill.unitType}计算克制）` : ''}${e.skill.noCounter ? '（无法被反击）' : ''}${e.skill.quick ? '（速攻，不消耗行动）' : ''}${e.skill.first ? '（移动前释放，之后仍可移动）' : ''}${e.skill.cost ? `（消耗${e.skill.cost.name} ${e.skill.cost.amount}，剩 ${e.skill.cost.left}/${e.skill.cost.max}）` : ''}`;
             return `${who(e.actor)} 释放${mode}${KIND[e.skill.kind]}技能【${e.skill.name}】${desc}${quick}：${parts.join('；') || '范围内没有目标'}。`;
         }
         case 'item': {
@@ -396,6 +396,7 @@ export function skillSummary(sk, types = null) {
     if (side !== 'self' && sk.attackMode !== 'mapLine') parts.push(`射程${sk.rangeMin}-${sk.rangeMax}`);
     if (side !== 'self' && Number(sk.radius) && !['mapLine', 'mapArea'].includes(sk.attackMode)) parts.push(`范围${sk.radius}`);
     if (sk.kind === 'support' && sk.quick) parts.push('速攻（不消耗行动，每回合一次）');
+    if (isPreMove(sk)) parts.push('移动前可用（用完还能移动）');
     if (Number(sk.cooldown) > 1) parts.push(`冷却${sk.cooldown}回合`);
     const type = sk.typeId && (Array.isArray(types) ? types.find(t => t.id === sk.typeId) : types?.[sk.typeId]);
     if (type) parts.push(`按${type.name}计算克制`);

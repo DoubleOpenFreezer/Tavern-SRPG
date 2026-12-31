@@ -1,7 +1,7 @@
 // 单位 / 地形 / 地图 编辑器
 import { previewMarks, h, clear, toast, button, select, field, numInput, textInput, textArea, checkbox, renderBoard, renderToken, paintTerrain, terrainAt, terrainSwatch, contrast, groupSections } from './dom.js';
 import { makeUnit, makeTrait, makeSkill, makeMap, makeWave, makeUnitType, unitTypePreset, uid } from '../defaults.js';
-import { actionsOf, MAX_ACTIONS, MISSION_NAMES, ZONE_MISSIONS, LOOKS, LOOK_NAMES, usesZone, guardSettings, EFFECTS, TERRAIN_EFFECTS, traitSummary, normalizeSkill, MATCHUP_EFFECTS, matchup, matchupLabel, isNeutralMatchup, battleUnitTypes, blocksSight, DEFAULT_VISION } from '../engine.js';
+import { isPreMove, actionsOf, MAX_ACTIONS, MISSION_NAMES, ZONE_MISSIONS, LOOKS, LOOK_NAMES, usesZone, guardSettings, EFFECTS, TERRAIN_EFFECTS, traitSummary, normalizeSkill, MATCHUP_EFFECTS, matchup, matchupLabel, isNeutralMatchup, battleUnitTypes, blocksSight, DEFAULT_VISION } from '../engine.js';
 import { GROWTH_STATS, GROWTH_FOCUS, XP_TRIGGERS, growthConfig, canJoinSquad, inSquad, isGrowing, knows, skillLevel, gainsPerLevel, projectStats, xpToNext, resetGrowth, gainText, canSetLevel, boostText, removeBoosts, cleanLevel, levelConfig, levelBonus, mapLevel } from '../growth.js';
 import { TILES, TILE_REGIONS, addRegionTerrains } from '../tiles.js';
 import { setRole, setWardrobe } from '../roles.js';
@@ -384,7 +384,8 @@ export function skillForm(app, u, sk, onRemove = () => u.skills.splice(u.skills.
         tile ? h('small.tsrpg-muted', '传送：点击射程内的空地，施法者瞬间移动过去，无视路径和移动消耗（落脚地形伤害照常）。下方的效果作用于施法者自己，可以不添加。') : null,
         support ? h('div.tsrpg-row',
             checkbox('速攻', !!sk.quick, set('quick', true), '选中角色后随时使用（移动前后都可以），不消耗行动；每回合最多使用一次'),
-            h('small.tsrpg-muted', '速攻：不消耗行动和攻击机会，每回合一次；敌方 AI 会在行动前使用')) : null,
+            sk.quick ? null : checkbox('移动前可用', isPreMove(sk), v => { sk.preMove = v; normalizeSkill(sk); app.save(); app.render(); }, '还没移动时释放，会用掉本次的攻击 / 技能机会，但之后仍能移动；提高移动力的技能默认开启'),
+            h('small.tsrpg-muted', sk.quick ? '速攻：不消耗行动和攻击机会，每回合一次；敌方 AI 会在行动前使用' : isPreMove(sk) ? '移动前可用：用完还能移动，但不能再攻击或使用其他技能；移动后再用则直接结束行动' : '用完就结束行动，不能再移动')) : null,
         h('div.tsrpg-grid5',
             self || sk.attackMode === 'mapLine' ? null : field('射程最小', numInput(sk.rangeMin, set('rangeMin'), { min: 0 }), '0＝可以对自己所在格使用'),
             self || sk.attackMode === 'mapLine' ? null : field('射程最大', numInput(sk.rangeMax, set('rangeMax'), { min: 0 })),

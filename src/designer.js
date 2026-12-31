@@ -102,6 +102,7 @@ export function designRules(rules = {}) {
 /** 小队与成长的写法（设计助手与创作者工具共用） */
 export function growthRules() {
     return [
+        '- 技能的 preMove：辅助技能「移动前可用」。还没移动时释放，用掉本次的攻击 / 技能机会，但之后仍能移动；适合起步加速、先给同伴加增益再走位。省略时，提高移动力（mov_up）的己方技能自动为 true，其余为 false。想要完全不消耗行动时用 quick，两者不必同时写。',
         '- 技能的 learn：到几级学会，省略＝一开始就会，例如 "learn": 5。小队成员看成长的等级（要开启 growth），敌人和友军看关卡等级；还没学会的技能不能使用。给会成长的角色安排学习路线时，一开始留 1–2 个技能，其余每隔 3–5 级学会一个，越晚学会的越强，不要超过 maxLevel。只对 units 里的技能有效。',
         '- squad=true 表示编入小队，是属于玩家的角色，只有小队成员能成长；主要伙伴才写，一次性登场的友军不写，敌人和建筑不能编入。',
         `- 关卡等级：地图的 levels 设定本关敌人（enemy）与友军（ally）的等级，placements 与 reinforcements 里的 level 可以单独指定（例如头目高几级）；0 或省略＝使用单位本身的数值（视为 1 级）。每高一级，友军大约 HP +100、攻击 +35、防御 +15，敌人默认是它的 ${ENEMY_RATE}%。后期关卡想让已有的敌人或友军变强时用等级，不要另建一个同类单位；等级参考小队成员现在的等级。对小队成员和建筑无效。`,
@@ -447,6 +448,7 @@ export function skillFrom(s, u, warnings, typeRef = () => null) {
         warnings.push(`「${u.name}」的辅助技能「${name}」没有有效效果，已忽略`);
         return null;
     }
+    if (typeof s.preMove === 'boolean') sk.preMove = s.preMove;
     return normalizeSkill(sk);
 }
 

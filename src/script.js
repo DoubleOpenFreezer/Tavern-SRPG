@@ -5,6 +5,7 @@ import {
     EFFECTS, MISSION_NAMES, dist, effectLabel, enterCost, fogTag, grantTempHp, guardFields, loseHp, ref, settled, sneaking,
     spawnWave, changeMission, terrainAt, traitSummary, unitAt,
 } from './engine.js';
+import { fitDifficulty } from './difficulty.js';
 import { cleanBoost, cleanEffects, grantBoost, wear } from './roles.js';
 import { cleanKitAct, kitIds, learnSkills, lockKit, skillsOnMap, unlockKit } from './kit.js';
 import { cleanZone, inZone, zoneRects, zoneFromRects, zoneText } from './zone.js';
@@ -244,10 +245,11 @@ function perform(b, a) {
         case 'side': return present(b, a.who).filter(u => u.side !== a.side).map(u => {
             const from = u.side;
             u.side = a.side;
-            u.acted = !(a.side === 'player' && b.phase === 'player'); u.moved = u.acted;
+            fitDifficulty(b, u);
+            u.acted = !(a.side === 'player' && b.phase === 'player'); u.moved = u.acted; delete u.spentTurn;
             for (const k of ['look', 'patrol', 'leg', 'post', 'alarmed']) delete u[k];
             if (a.side === 'enemy' && sneaking(b) && !u.object) Object.assign(u, guardFields(u, b.w));
-            return plot('side', u, { from, to: a.side });
+            return plot('side', u, { from, to: a.side, ...(b.difficulty ? { life: { hp: u.hp, maxHp: u.maxHp } } : {}) });
         });
         case 'hp': return present(b, a.who).flatMap(u => {
             const before = u.hp, n = Math.max(1, Math.round(u.maxHp * Math.abs(a.amount) / 100));

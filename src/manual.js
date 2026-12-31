@@ -1,6 +1,7 @@
 // 用户手动调整战场：只改当前战斗，不改资料卡；所有参数先校验再写入。
 import { atLevel, mapLevel } from './growth.js';
 import { takeRole } from './roles.js';
+import { fitDifficulty } from './difficulty.js';
 import { getUnit, unitAt, inBounds, enterCost, makeBattleUnit, commit, SIDE_NAMES, toughMax, toughLeft, initFog, stat } from './engine.js';
 
 const NUMERIC = new Set(['hp', 'maxHp', 'atk', 'matk', 'def', 'mdef', 'agi', 'mov', 'rangeMin', 'rangeMax', 'tough', 'toughMax', 'vision']);
@@ -62,6 +63,7 @@ export function applyManualChange(b, change, data) {
                 : key === 'typeId' ? b.unitTypes?.[u.typeId]?.name || '无兵种' : u[key];
             if (key === 'toughMax') u.tough = Math.min(toughLeft(u), value);
             u[key] = value;
+            if (key === 'side') fitDifficulty(b, u);
             if (key === 'maxHp') u.hp = Math.min(u.hp, value);
             if (key === 'hp' && value > 0) u.retreated = false;
             if (key === 'rangeMin') u.rangeMax = Math.max(u.rangeMax, value);
@@ -79,7 +81,7 @@ export function applyManualChange(b, change, data) {
         }
         case 'restore':
             position(b, u.x, u.y, u);
-            u.hp = u.maxHp; u.retreated = false; u.acted = false; u.moved = false; u.statuses = []; u.tough = toughMax(u); delete u.actTurn; delete u.actDone;
+            u.hp = u.maxHp; u.retreated = false; u.acted = false; u.moved = false; u.statuses = []; u.tough = toughMax(u); delete u.actTurn; delete u.actDone; delete u.spentTurn;
             for (const sk of u.skills) { sk.cdLeft = 0; sk.usesLeft = Number(sk.uses) || 0; }
             text = `${u.name}已满血恢复、回满韧性、解除状态、重置行动和技能。`;
             break;

@@ -4,7 +4,7 @@ import { shownPlaces } from './script.js';
 import { zoneText } from './zone.js';
 import { gaugeBuffText, gaugeWord } from './gauges.js';
 import { missionOf, ZONE_MISSIONS, LOOK_NAMES,
-    actionsOf, SIDE_NAMES, EFFECTS, tempHp, terrainEffectSummary, traitSummary, alive, terrainAt, stat, effectLabel, attackTargets, skillUsable, specialReady, gaugeCost, readyTurn, dist, toughLeft, toughMax, toughApplies, extraActions,
+    actionsOf, SIDE_NAMES, EFFECTS, tempHp, terrainEffectSummary, traitSummary, alive, terrainAt, stat, effectLabel, attackTargets, isSpent, skillUsable, specialReady, gaugeCost, readyTurn, dist, toughLeft, toughMax, toughApplies, extraActions,
     fogOn, visibleTo, knownFoes, lastSeen, blocksSight, visionRange, unitTypeName, matchupLabel, isNeutralMatchup, matchup,
 } from './engine.js';
 import { shownSkills, specialWhen } from './gauges.js';
@@ -158,7 +158,7 @@ function unitBlock(b, u, labels, opts) {
     if (sts.length) lines.push(`  状态：${sts.join('、')}`);
     if (!u.object && b.phase === u.side && !b.result) {
         const extra = extraActions(b, u);
-        lines.push(`  本回合：${u.acted ? '已行动' : u.moved ? '已移动，尚未行动' : '尚未行动'}${extra ? `（还有 ${extra} 次额外行动）` : ''}`);
+        lines.push(`  本回合：${u.acted ? '已行动' : isSpent(b, u) ? (u.moved ? '已使用技能并移动，不能再攻击' : '已使用技能，还可以移动') : u.moved ? '已移动，尚未行动' : '尚未行动'}${extra ? `（还有 ${extra} 次额外行动）` : ''}`);
     }
     if (opts.skills && u.skills?.length) {
         const sk = shownSkills(b, u).map(s => {

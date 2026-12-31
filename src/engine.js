@@ -584,6 +584,8 @@ export function normalizeSkill(sk) {
     if (sk.learn != null) sk.learn = Math.max(0, Math.min(999, Math.round(Number(sk.learn) || 0)));
     if (!(sk.learn > 1)) delete sk.learn;
     if (!sk.early || !sk.learn) delete sk.early;
+    // 移动前可用：只记录与默认不同的选择
+    if (typeof sk.preMove !== 'boolean' || sk.kind !== 'support' || sk.quick || sk.preMove === givesMove(sk)) delete sk.preMove;
     return sk;
 }
 
@@ -630,6 +632,17 @@ export function skillTargetSide(skill) {
 export function isQuick(skill) {
     return !!skill.quick && skill.kind === 'support';
 }
+
+/** 提高己方移动力的技能：移动后才放就浪费了，默认可以在移动前使用 */
+const givesMove = sk => sk.kind === 'support' && sk.target !== 'enemy' && !!sk.effects?.some(e => e.type === 'mov_up');
+
+/** 移动前可用：还没移动时释放，用掉本次的攻击 / 技能机会，但之后仍能移动；移动后释放和普通技能一样 */
+export function isPreMove(skill) {
+    return skill.kind === 'support' && !isQuick(skill) && (typeof skill.preMove === 'boolean' ? skill.preMove : givesMove(skill));
+}
+
+/** 已经在移动前用掉了本次行动，只剩移动（速攻和道具仍可使用） */
+export const isSpent = (b, u) => !u.acted && u.spentTurn === b.turn;
 
 function healOnly(skill) {
     return skill.kind === 'support' && skill.effects?.length > 0 && skill.effects.every(e => e.type === 'heal' || e.type === 'heal_pct');
@@ -905,6 +918,7 @@ export function doMove(b, unit, x, y, { fogView = false } = {}) {
 }
 
 export function attackTargets(b, unit, fromX = unit.x, fromY = unit.y) {
+    if (isSpent(b, unit)) return [];
     const forced = taunters(b, unit);
     return alive(b).filter(t => {
         if (!isFoe(t, unit) || (forced.length && !forced.includes(t))) return false;
@@ -1033,6 +1047,7 @@ function edgeEffects(b, attacker, defender, skill, rules, rng, was = null) {
 
 export function doAttack(b, unit, target, rules, rng = Math.random, reaction = 'counter') {
     if (unit.hp <= 0 || unit.retreated) throw new Error('单位已倒下或离场，无法攻击');
+    if (isSpent(b, unit)) throw new Error('本次行动已经用掉，只能移动或待机');
     const d = dist(unit.x, unit.y, target.x, target.y);
     if (!isFoe(unit, target) || target.hp <= 0 || target.retreated || d < unit.rangeMin || d > unit.rangeMax) {
         throw new Error('目标不在攻击范围内');
@@ -1225,6 +1240,7 @@ export function applyEffects(b, caster, t, effects, rules, rng) {
 }
 
 export function doSkill(b, unit, skill, tx, ty, rules, rng = Math.random, responses = {}) {
+    if (isSpent(b, unit) && !isQuick(skill)) throw new Error('本次行动已经用掉，只能移动或待机');
     const cost = gaugeCost(unit, skill);
     const owners = specialOwners(b, unit, skill);
     if (skill.special && !owners.length) throw new Error(`还不能使用【${skill.name}】`);
@@ -1322,10 +1338,12 @@ export function doSkill(b, unit, skill, tx, ty, rules, rng = Math.random, respon
     const quick = isQuick(skill);
     // 速攻每回合最多一次：冷却至少 1（己方阶段开始时归零）
     if (Number(skill.cooldown) > 0 || quick) skill.cdLeft = Math.max(Number(skill.cooldown) || 0, quick ? 1 : 0);
-    const again = !quick && endAction(b, unit);
+    const first = isPreMove(skill) && !unit.moved;
+    if (first) unit.spentTurn = b.turn;
+    const again = !quick && !first && endAction(b, unit);
     return {
         type: 'skill', turn: b.turn, actor: ref(unit),
-        skill: { name: skill.name, kind: skill.kind, target: side, desc: skill.desc || '', attackMode: skill.attackMode, mapTargets: skill.mapTargets, ...(quick ? { quick: true } : {}), ...(skill.noCounter ? { noCounter: true } : {}), ...(b.unitTypes?.[skill.typeId] ? { unitType: b.unitTypes[skill.typeId].name } : {}), ...(special ? { special } : {}), ...(cost ? { cost: { name: cost.gauge.name, amount: cost.amount, left: cost.gauge.value, max: cost.gauge.max } } : {}) },
+        skill: { name: skill.name, kind: skill.kind, target: side, desc: skill.desc || '', attackMode: skill.attackMode, mapTargets: skill.mapTargets, ...(quick ? { quick: true } : {}), ...(first ? { first: true } : {}), ...(skill.noCounter ? { noCounter: true } : {}), ...(b.unitTypes?.[skill.typeId] ? { unitType: b.unitTypes[skill.typeId].name } : {}), ...(special ? { special } : {}), ...(cost ? { cost: { name: cost.gauge.name, amount: cost.amount, left: cost.gauge.value, max: cost.gauge.max } } : {}) },
         area: skillAreaTiles(b, unit, skill, tx, ty),
         at: { x: tx, y: ty }, results,
         ...(again ? { again } : {}),
@@ -1349,6 +1367,7 @@ export function extraActions(b, u) {
 
 /** 结束一次行动：还有行动次数时消耗一次并恢复为未行动（可再移动），返回 true；否则标记已行动 */
 export function endAction(b, unit) {
+    delete unit.spentTurn;
     if (unit.hp > 0 && extraActions(b, unit) > 0) {
         if (ownActions(b, unit) > 0) {
             unit.actDone = (unit.actTurn === b.turn ? unit.actDone || 0 : 0) + 1;
@@ -1909,7 +1928,39 @@ function* respondSkill(b, unit, skill, tx, ty, rules, rng, events) {
     return doSkill(b, unit, skill, tx, ty, rules, rng, responses);
 }
 
+/** AI 在原地使用「移动前可用」的技能：放完再按自己的打法移动，并结束这次行动 */
+const castsFirst = (unit, plan) => plan.kind === 'skill' && isPreMove(plan.skill) && !unit.moved && plan.x === unit.x && plan.y === unit.y;
+
+function castThenMove(b, unit, plan, rules, rng, events) {
+    events.push(doSkill(b, unit, plan.skill, plan.tx, plan.ty, rules, rng));
+    if (unit.hp <= 0) return;
+    let nodes = [...reachable(b, unit).values()], dest = null;
+    const claim = openPoints(b, unit).flat(), inside = nodes.filter(n => inZone(claim, n));
+    if (inside.length) nodes = inside;
+    if (marches(b, unit)) dest = marchDestination(b, unit, nodes, rules);
+    else if (unit.ai === 'aggressive') dest = advanceDestination(b, unit, nodes);
+    else if (unit.ai === 'flee') dest = fleeDestination(b, unit, nodes, rules);
+    else if (unit.ai === 'ranged') dest = cautiousAdvance(b, unit, nodes, rules, threatMap(b, unit, rules));
+    const mv = dest && doMove(b, unit, dest.x, dest.y);
+    if (mv) events.push(mv);
+    endAction(b, unit);
+}
+
+/** 朝最近的目标前进时停在哪一格；没有目标或已经在最好的位置时为 null */
+function advanceDestination(b, unit, nodes) {
+    const goals = advanceGoals(b, unit);
+    if (!goals.length) return null;
+    const field = distanceField(b, unit, goals.map(g => [g.x, g.y]));
+    let dest = null;
+    for (const n of nodes) {
+        const v = field[n.y * b.w + n.x];
+        if (!dest || v < dest.v || (v === dest.v && n.cost < dest.cost)) dest = { ...n, v };
+    }
+    return dest && isFinite(dest.v) && (dest.x !== unit.x || dest.y !== unit.y) ? dest : null;
+}
+
 function* execute(b, unit, plan, rules, rng, events) {
+    if (castsFirst(unit, plan)) return castThenMove(b, unit, plan, rules, rng, events);
     const mv = doMove(b, unit, plan.x, plan.y);
     if (mv) events.push(mv);
     if (unit.hp <= 0) return;
@@ -2081,7 +2132,7 @@ function* aiActSteps(b, unit, rules, rng = Math.random) {
 
     let plan = null;
     if (unit.ai === 'aggressive') {
-        const goals = goalTargets(b, unit), advance = advanceGoals(b, unit);
+        const goals = goalTargets(b, unit);
         const fromMe = distanceField(b, unit, [[unit.x, unit.y]]);
         const preferred = taunters(b, unit).length ? [] : [...attractionTargets(b, unit), ...missionTargets(b, unit)];
         const ordered = goals.map(g => [g, fieldDist(b, fromMe, g)]).sort((a, c) => Number(preferred.includes(c[0])) - Number(preferred.includes(a[0])) || a[1] - c[1]);
@@ -2095,18 +2146,10 @@ function* aiActSteps(b, unit, rules, rng = Math.random) {
             if (plan) break;
         }
         plan = better(plan, support);
-        if (!plan && advance.length) {
+        if (!plan && advanceGoals(b, unit).length) {
             // 朝最近的目标前进
-            const field = distanceField(b, unit, advance.map(g => [g.x, g.y]));
-            let dest = null;
-            for (const n of nodes) {
-                const v = field[n.y * b.w + n.x];
-                if (!dest || v < dest.v || (v === dest.v && n.cost < dest.cost)) dest = { ...n, v };
-            }
-            if (dest && isFinite(dest.v) && (dest.x !== unit.x || dest.y !== unit.y)) {
-                const mv = doMove(b, unit, dest.x, dest.y);
-                if (mv) events.push(mv);
-            }
+            const dest = advanceDestination(b, unit, nodes), mv = dest && doMove(b, unit, dest.x, dest.y);
+            if (mv) events.push(mv);
             const here = [{ x: unit.x, y: unit.y, cost: 0 }];
             plan = better(bestAction(b, unit, here, rules, anyFoe), bestAction(b, unit, here, rules, anyFoe, 'support'));
         }
@@ -2448,6 +2491,12 @@ function* planSteps(b, unit, plan, rules, rng = Math.random) {
         events.push(...(yield* aiActSteps(b, unit, rules, rng)));
         return { events, usedPlan: false };
     }
+    const skill = plan.kind === 'skill' && unit.skills.find(x => x.id === plan.skill.id);
+    if (skill && castsFirst(unit, { ...plan, skill })) {
+        castThenMove(b, unit, { ...plan, skill }, rules, rng, events);
+        finish(b, events);
+        return { events, usedPlan: true };
+    }
     const mv = doMove(b, unit, plan.x, plan.y);
     if (mv) events.push(mv);
     if (unit.hp <= 0) {
@@ -2540,7 +2589,8 @@ export function battleUnitTypes(types = []) {
     return Object.fromEntries((types || []).filter(t => t?.id).map(t => [t.id, { name: t.name || '未命名兵种', desc: t.desc || '', vs: structuredClone(t.vs || {}) }]));
 }
 
-export function createBattle(map, unitDefs, terrainDefs, unitTypes = []) {
+/** difficulty：见 difficulty.js 的 battleDifficulty；不传时敌人使用原本的数值 */
+export function createBattle(map, unitDefs, terrainDefs, unitTypes = [], difficulty = null) {
     const defs = new Map(unitDefs.map(u => [u.id, u]));
     const terrains = {};
     for (const t of terrainDefs) terrains[t.id] = structuredClone(t);
@@ -2553,7 +2603,7 @@ export function createBattle(map, unitDefs, terrainDefs, unitTypes = []) {
         seen[d.id] = (seen[d.id] || 0) + 1;
         const suffix = count[d.id] > 1 ? (LETTERS[seen[d.id] - 1] || seen[d.id]) : '';
         const u = makeBattleUnit(atLevel(d, mapLevel(map.levels, d, p.level)), `u${i}`, d.name + suffix, p.x, p.y);
-        takeRole({ roles }, u);
+        takeRole({ roles, difficulty }, u);
         return map.mission?.type === 'stealth' && d.side === 'enemy' ? Object.assign(u, guardFields(p, map.w)) : u;
     });
     const reinforcements = (map.reinforcements || [])
@@ -2579,6 +2629,7 @@ export function createBattle(map, unitDefs, terrainDefs, unitTypes = []) {
         unitDefs: unitDefs2,
         ...(map.levels ? { levels: { ...map.levels } } : {}),
         ...(Object.keys(roles).length ? { roles } : {}),
+        ...(difficulty ? { difficulty: { ...difficulty } } : {}),
         ...(usesZone(map.mission) && cleanZone(map.zone, map.w, map.h) ? { zone: cleanZone(map.zone, map.w, map.h) } : {}),
         ...(map.script?.length ? { script: structuredClone(map.script) } : {}),
         reinfFired: {},

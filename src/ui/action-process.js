@@ -87,7 +87,7 @@ export function* actionFrames(before, after, events, { cutin } = {}) {
         if (e.type === 'statusEnd' && e.maxHp && actor) { actor.maxHp = e.maxHp; actor.hp = e.hpAfter; actor.traits = (actor.traits || []).filter(t => !t.temp || !e.effects.includes(t.name)); }
         if (e.type === 'plot' && actor && ['look', 'boost', 'skills'].includes(e.cmd)) transform(actor, e);
         if (e.fog) {
-            if (e.type === 'plot' && actor) { if (e.cmd === 'side') actor.side = e.to; if (e.cmd === 'retreat') actor.retreated = true; if (e.hpAfter != null) actor.hp = e.hpAfter; }
+            if (e.type === 'plot' && actor) { if (e.cmd === 'side') { actor.side = e.to; Object.assign(actor, e.life); } if (e.cmd === 'retreat') actor.retreated = true; if (e.hpAfter != null) actor.hp = e.hpAfter; }
             if (e.type === 'look' && actor) actor.look = e.look;
             if (e.type === 'escape' && actor) actor.retreated = true;
             if (e.type === 'move' && actor) { actor.x = e.to.x; actor.y = e.to.y; actor.moved = true; if (e.terrainDamage) { actor.hp = e.terrainDamage.hpAfter; setTemp(actor, e.terrainDamage.tempAfter); } landFx(actor, e.terrainEffect); }
@@ -98,7 +98,7 @@ export function* actionFrames(before, after, events, { cutin } = {}) {
                 t.hp = r.hpAfter; setTemp(t, r.tempAfter);
                 for (const ef of r.effects || []) if (ef.type === 'temp_hp' && ef.temp) setTemp(t, ef.temp);
             }
-            if (['skill', 'wait', 'stunned'].includes(e.type) && actor && !e.skill?.quick) { actor.acted = !e.again; actor.moved = !e.again; }
+            if (['skill', 'wait', 'stunned'].includes(e.type) && actor && !e.skill?.quick && !e.skill?.first) { actor.acted = !e.again; actor.moved = !e.again; }
             continue;
         }
         switch (e.type) {
@@ -136,7 +136,7 @@ export function* actionFrames(before, after, events, { cutin } = {}) {
                     yield frame(`${e.actor.name} 传送`, [effect(actor, 'm-acting')]);
                 }
                 const effects = land(e.results);
-                if (actor && !e.skill.quick) { actor.moved = !e.again; actor.acted = !e.again; }
+                if (actor && !e.skill.quick && !e.skill.first) { actor.moved = !e.again; actor.acted = !e.again; }
                 yield frame(`${e.skill.name} 命中${e.results.length}个目标`, effects, e.area || []);
                 for (const r of e.results) {
                     if (r.counter) yield* hit(r.target.uid, e.actor.uid, r.counter, `${r.target.name} 反击`);
@@ -201,7 +201,7 @@ export function* actionFrames(before, after, events, { cutin } = {}) {
                     break;
                 }
                 if (!actor) break;
-                if (e.cmd === 'side') { actor.side = e.to; delete actor.look; yield frame(`${actor.name} 改变立场`, [effect(actor, 'm-acting', '倒戈')], [], 2); }
+                if (e.cmd === 'side') { actor.side = e.to; Object.assign(actor, e.life); delete actor.look; yield frame(`${actor.name} 改变立场`, [effect(actor, 'm-acting', '倒戈')], [], 2); }
                 else if (e.cmd === 'retreat') { yield frame(`${actor.name} 离开战场`, [effect(actor, 'm-acting', '离场', { ko: true })], [], 2); actor.retreated = true; }
                 else if (e.cmd === 'look' || e.cmd === 'boost') {
                     const label = e.label || '恢复原样', f = frame(`${actor.name}：${label}`, [effect(actor, 'm-acting', label)], [], 2);

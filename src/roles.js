@@ -7,6 +7,7 @@
 import { TRAIT_EFFECTS } from './engine.js';
 import { cleanKit, takeKit } from './kit.js';
 import { cleanFrame, cleanArtSize } from './portraits.js';
+import { fitDifficulty } from './difficulty.js';
 import { uid } from './defaults.js';
 
 const text = v => typeof v === 'string' ? v : '';
@@ -113,8 +114,9 @@ export function battleRoles(map, defs) {
     return out;
 }
 
-/** 单位登场时套用本关的设定 */
+/** 单位登场时套用难度和本关的设定 */
 export function takeRole(b, u) {
+    fitDifficulty(b, u); // 先于临时强化，强化的百分比按调整后的数值计算
     const r = b.roles?.[u.defId];
     if (r?.look) wear(u, r.look, r.lookName);
     if (r?.boost) grantBoost(u, r.boost);

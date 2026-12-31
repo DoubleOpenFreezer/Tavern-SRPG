@@ -53,6 +53,7 @@ export const CREATOR_SCHEMA = (() => {
     s.maps[0].script[0].do[0].add = [s.units[0].skills[0]];
     Object.assign(s.maps[0], { free: false, reward: { xp: 200, items: [{ item: '道具名', count: 1 }], text: '', repeat: false } });
     s.units[0].skills[0].cost = { gauge: '变量名', amount: 100 };
+    s.units[0].skills[0].preMove = false;
     return { format: DESIGN_FORMAT, name: '资料卡名', desc: '一句话简介', ordered: true, rules: RULE_SCHEMA, ...s, items: [ITEM_SCHEMA], gauges: [{ ...GAUGE_SCHEMA, buffs: [{ type: '效果id', value: 30, mode: Object.keys(BUFF_MODES).join('|'), at: 50, flat: false }], specials: [special] }] };
 })();
 
@@ -519,7 +520,7 @@ const effectsOut = list => (list || []).map(({ type, value, turns, flat }) => ({
 /** 把资料卡（例如创作者在界面里调整过的）还原成设计 JSON */
 export function designFromProfile(p) {
     const S = CREATOR_SCHEMA, name = (list, id) => list.find(x => x.id === id)?.name;
-    const skillOut = (s, usable = () => true) => ({ ...pickKeys(s, S.units[0].skills[0]), ...typeOut(s), effects: effectsOut(s.effects), ...changesOut(s), ...(s.cost && name(p.gauges || [], s.cost.gauge) && usable(p.gauges.find(g => g.id === s.cost.gauge)) ? { cost: { gauge: name(p.gauges, s.cost.gauge), amount: s.cost.amount } } : {}) });
+    const skillOut = (s, usable = () => true) => ({ ...pickKeys(s, S.units[0].skills[0]), ...typeOut(s), ...(typeof s.preMove === 'boolean' ? { preMove: s.preMove } : {}), effects: effectsOut(s.effects), ...changesOut(s), ...(s.cost && name(p.gauges || [], s.cost.gauge) && usable(p.gauges.find(g => g.id === s.cost.gauge)) ? { cost: { gauge: name(p.gauges, s.cost.gauge), amount: s.cost.amount } } : {}) });
     const same = (a, b) => JSON.stringify(pickKeys(a, S.terrains[0])) === JSON.stringify(pickKeys(b, S.terrains[0])) && !(a.effects || []).length;
     const changesOut = x => { const l = (x.gauges || []).map(c => ({ gauge: name(p.gauges || [], c.gauge), value: c.value })).filter(c => c.gauge); return l.length ? { gauges: l } : {}; };
     const typeOut = s => s.typeId && name(p.unitTypes || [], s.typeId) ? { type: name(p.unitTypes, s.typeId) } : {};

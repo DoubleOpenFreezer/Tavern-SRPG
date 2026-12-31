@@ -8,6 +8,7 @@ import { getBattle } from '../st.js';
 import * as ST from '../st.js';
 import { DEFAULT_HEADER, defaultSettings, headerFor } from '../defaults.js';
 import { LENGTHS, FOCUSES, findHeroes } from '../scene.js';
+import { CUSTOM, DIFFICULTIES, DIFFICULTY_STATS, MIN_PCT, MAX_PCT, battleDifficulty, cleanPct, difficultyId, difficultyText } from '../difficulty.js';
 import { THEMES, themeId } from './theme.js';
 import { allPayload, profilesFromPayload, addProfiles, GLOBAL_KEYS } from '../profiles.js';
 import { normalizeProfile } from '../st.js';
@@ -60,6 +61,19 @@ function focusFields(app, on) {
     ];
 }
 
+/** 难度：选择档位；自定义时填写敌人各项数值的百分比 */
+function difficultySection(app, on) {
+    const cfg = app.settings.difficulty, refresh = () => app.render();
+    return [
+        h('div.tsrpg-section-title', h('i.fa-solid.fa-gauge-high'), ' ', '难度'),
+        h('div.tsrpg-muted', '按百分比削弱或加强敌人，对所有资料卡和地图通用；不修改资料卡，也不影响友军和建筑。从下一场战斗开始生效，进行中的战斗保持开战时的难度。'),
+        h('div.tsrpg-grid4',
+            field('难度', select(Object.entries(DIFFICULTIES).map(([id, d]) => [id, d.name]), difficultyId(cfg), on(cfg, 'level', refresh)), difficultyText(battleDifficulty(cfg))),
+            difficultyId(cfg) === CUSTOM ? Object.entries(DIFFICULTY_STATS).map(([k, { name }]) =>
+                field(`敌人${name} %`, numInput(cfg.custom[k], v => { cfg.custom[k] = cleanPct(v); app.save(); app.render(); }, { min: MIN_PCT, max: MAX_PCT, step: 5 }), '100＝原本的数值')) : null),
+    ];
+}
+
 export function renderSettingsTab(app, root) {
     clear(root);
     const s = app.settings;
@@ -107,6 +121,7 @@ export function renderSettingsTab(app, root) {
             textArea(headerFor(s), on(s.send, 'header'), 6),
             button('恢复默认', () => { s.send.header = DEFAULT_HEADER; app.save(); app.render(); }, { icon: 'fa-rotate-left' }))),
 
+        difficultySection(app, on),
         h('div.tsrpg-section-title', h('i.fa-solid.fa-scale-balanced'), ' ', '战斗规则', h('small.tsrpg-muted', `（属于当前资料卡「${app.data.name}」）`)),
         h('div.tsrpg-grid4',
             field('伤害公式', select([['diminishing', '递减防御（推荐）'], ['subtract', '旧版减法：攻 − 防'], ['ratio', '比例：攻² ÷ (攻 + 防)']], app.data.rules.formula, on(app.data.rules, 'formula'))),
@@ -219,7 +234,7 @@ export function renderSettingsTab(app, root) {
             }, { icon: 'fa-file-export' }),
             button('导入', () => importAll(app), { icon: 'fa-file-import' }),
             button('恢复默认设置', () => {
-                if (!confirm('把描写、发送、LLM、界面等全局设置恢复为默认值？资料卡（单位、地形、地图、战斗规则）不受影响。')) return;
+                if (!confirm('把描写、发送、LLM、难度、界面等全局设置恢复为默认值？资料卡（单位、地形、地图、战斗规则）不受影响。')) return;
                 const d = defaultSettings();
                 for (const k of GLOBAL_KEYS) s[k] = d[k];
                 app.save(); app.applyLayout(); app.updateInjection(); app.render();
@@ -248,7 +263,7 @@ async function importAll(app) {
             && confirm('有同名（同 ID）的资料卡。点击“确定”覆盖它们；点击“取消”作为副本导入。');
         const added = addProfiles(s, profiles, { replace, normalize: normalizeProfile });
         let globals = false;
-        if (GLOBAL_KEYS.some(k => data[k]) && confirm('文件中还包含全局设置（描写、发送、LLM、界面），要一起导入吗？')) {
+        if (GLOBAL_KEYS.some(k => data[k]) && confirm('文件中还包含全局设置（描写、发送、LLM、难度、界面），要一起导入吗？')) {
             for (const k of GLOBAL_KEYS) if (data[k] && typeof data[k] === 'object') s[k] = { ...s[k], ...data[k] };
             globals = true;
         }

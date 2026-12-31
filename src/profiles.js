@@ -4,7 +4,7 @@ import { makeProfile, uid, PROFILE_KEYS } from './defaults.js';
 export const PROFILE_FORMAT = 'tavern-srpg-profile';
 export const ALL_FORMAT = 'tavern-srpg';
 /** 全局设置（不属于资料卡） */
-export const GLOBAL_KEYS = ['narration', 'send', 'inject', 'tool', 'llm', 'ui'];
+export const GLOBAL_KEYS = ['narration', 'send', 'inject', 'tool', 'llm', 'difficulty', 'ui'];
 
 /** 单张资料卡的导出内容（也是写入角色卡的内容） */
 export function profilePayload(p) {

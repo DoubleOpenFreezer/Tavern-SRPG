@@ -470,6 +470,8 @@ export function defaultSettings() {
                 syncBattle: true, // 成长同时更新进行中战斗里的单位
             },
         },
+        // 难度：开战时按百分比调整敌人，见 difficulty.js
+        difficulty: { level: 'normal', custom: { life: 100, attack: 100, defense: 100 } },
         ui: {
             layout: 'float', // float: 完整窗口 ; compact: 战斗小窗
             theme: 'default', // 界面外观，见 src/ui/theme.js

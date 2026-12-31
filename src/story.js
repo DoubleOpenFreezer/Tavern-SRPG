@@ -1,4 +1,5 @@
 // 剧情同步（纯逻辑）：插件 LLM 读取聊天记录的范围与提示词、角色成长的提示词 / 校验 / 差异 / 应用
+import { refitStat } from './difficulty.js';
 import { uid } from './defaults.js';
 import { normalizeSkill, battleUnitTypes, SIDE_NAMES } from './engine.js';
 import { SCHEMA, designRules, existingContent, normalizeDesign, applyDesign, growthFrom, AIS, AI_NAMES, skillFrom, traitFrom, int, str, bool, pick, arr } from './designer.js';
@@ -52,7 +53,7 @@ export const GROWTH_SCHEMA = `{
   "unitTypes": [ 需要的新兵种（可省略） ]
 }`;
 
-const SKILL_FIELDS = ['name', 'kind', 'target', 'power', 'rangeMin', 'rangeMax', 'radius', 'attackMode', 'lineLength', 'mapTargets', 'cooldown', 'uses', 'hitMod', 'sureHit', 'quick', 'antiAir', 'noCounter', 'typeId', 'desc', 'learn'];
+const SKILL_FIELDS = ['name', 'kind', 'target', 'power', 'rangeMin', 'rangeMax', 'radius', 'attackMode', 'lineLength', 'mapTargets', 'cooldown', 'uses', 'hitMod', 'sureHit', 'quick', 'preMove', 'antiAir', 'noCounter', 'typeId', 'desc', 'learn'];
 
 /** 比较技能是否真的有变化（旧技能可能缺少新版字段） */
 function skillKey(sk) {
@@ -360,7 +361,7 @@ export function applyGrowth(profile, growth, chosen, battle = null) {
         for (const bu of battle?.units?.filter(x => x.defId === u.id && !x.object) || []) {
             const extra = levelBonus(u, bu.level); // 关卡设定的等级
             for (const [k, base] of Object.entries(upd.patch)) {
-                const more = (leveled[k] || 0) + (extra[k] || 0) + (k === 'hp' ? boostHp(bu) : 0), v = more ? base + more : base;
+                const more = (leveled[k] || 0) + (extra[k] || 0), diff = refitStat(battle, bu, k, base + more) + (k === 'hp' ? boostHp(bu) : 0), v = more || diff ? base + more + diff : base;
                 if (k === 'hp') { const d = v - bu.maxHp; bu.maxHp = v; if (bu.hp > 0) bu.hp = Math.max(1, Math.min(v, bu.hp + Math.max(0, d))); }
                 else if (k === 'tough') { bu.toughMax = v; bu.tough = Math.min(v, bu.tough ?? v); }
                 else bu[k] = v;

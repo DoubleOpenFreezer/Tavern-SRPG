@@ -106,6 +106,22 @@ function setup(t) {
     return { app, root, context, click, saves: () => saves, injections: () => injections };
 }
 
+test('开战前选择难度：记住选择，并用于这场战斗', t => {
+    const { app, root, context, click } = setup(t);
+    let saved = 0;
+    app.save = () => { saved++; };
+    const row = find(root, n => n.classes.has('tsrpg-difficulty'));
+    find(row, n => n.tag === 'select').listeners.change({ target: { value: 'hard' } });
+    assert.deepEqual([app.settings.difficulty.level, saved], ['hard', 1]);
+    assert.ok(root.textContent.includes('敌人 HP +15%'));
+    click('开始战斗');
+    const b = context.chatMetadata[META_KEY], enemy = b.units.find(u => u.side === 'enemy' && !u.object);
+    assert.equal(b.difficulty.level, 'hard');
+    assert.equal(enemy.maxHp, Math.round(app.data.units.find(u => u.id === enemy.defId).hp * 1.15));
+    app.bs.drawer = 'info'; app.render();
+    assert.ok(root.textContent.includes('难度：困难'));
+});
+
 test('开始战斗后显示棋盘，并可选择单位和待机', t => {
     const { app, root, context, click } = setup(t);
     click('开始战斗');
@@ -197,6 +213,30 @@ test('速攻技能在移动前即可使用，不消耗行动，结算后仍可�
     click('原地行动');
     click('待机');
     assert.equal(unit.acted, true);
+});
+
+test('移动前可用的技能：移动前就能点，放完移动范围变大，移动后只能待机', async t => {
+    const { app, root, context, click } = setup(t);
+    const hero = app.data.units.find(u => u.side === 'player' && u.kind !== 'object');
+    hero.skills = [makeSkill({ id: 'dash', name: '疾走', kind: 'support', target: 'self', effects: [{ type: 'mov_up', value: 2, turns: 1 }] })];
+    app.render();
+    click('开始战斗');
+    const b = context.chatMetadata[META_KEY], unit = b.units.find(u => u.defId === hero.id);
+    const press = (x, y) => { const board = find(root, n => n.classes.has('tsrpg-board')); board.listeners.mousedown({ button: 0, target: { closest: () => board.children[y * b.w + x] } }); };
+    press(unit.x, unit.y);
+    const before = E.reachable(b, unit).size;
+    await find(root, n => n.classes.has('tsrpg-act') && n.textContent.includes('疾走')).listeners.click();
+    assert.deepEqual([unit.acted, app.bs.sel, app.bs.mode], [false, unit.uid, 'move']);
+    assert.ok(E.reachable(b, unit).size > before);
+    assert.ok(root.textContent.includes('还可以移动'));
+    press(unit.x, unit.y - 1);
+    assert.equal(app.bs.mode, 'action');
+    assert.ok(find(root, n => n.classes.has('tsrpg-act') && n.disabled && /攻击.*行动已用/.test(n.textContent)));
+    click('撤销移动');
+    const now = context.chatMetadata[META_KEY], again = now.units.find(u => u.uid === unit.uid);
+    assert.ok(E.isSpent(now, again) && !again.moved);
+    click('不移动，结束行动');
+    assert.equal(again.acted, true);
 });
 
 test('小窗结束战斗需要明确确认，取消保留进度，旧确认不能清除新战斗', t => {
