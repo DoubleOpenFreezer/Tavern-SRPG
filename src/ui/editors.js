@@ -773,7 +773,7 @@ function fogEditor(app, m) {
         h('div.tsrpg-section-title', h('i.fa-solid.fa-smog'), ' 战争迷雾'),
         h('div.tsrpg-row',
             checkbox('开启战争迷雾', m.fog.enabled, set('enabled')),
-            m.fog.enabled ? checkbox('敌方 AI 也受迷雾限制', m.fog.ai !== false, set('ai'), '开启：敌人只追踪看得见的我方单位，看不到时前往最后发现的位置搜索；关闭：敌人知道所有我方单位的位置') : null),
+            m.fog.enabled ? checkbox('敌方 AI 也受迷雾限制', m.fog.ai !== false, set('ai'), '开启：敌人只追踪看得见的我方单位，看不到时前往最后发现的位置，并在附近搜索几回合；关闭：敌人知道所有我方单位的位置') : null),
         h('small.tsrpg-muted', m.fog.enabled
             ? '我方与友军共享视野，只能看到视野内的敌人（单位的「视野」属性、地形的视野加成 / 隐蔽 / 遮挡视线）。地形始终可见。看不见的敌人不能被选为攻击或单体技能目标，移动途中撞上会遭遇伏击；攻击会暴露位置直到对方下一阶段开始。LLM 也只会读到我方看得见的敌人。'
             : '开启后，只能看到己方视野内的敌人，侦察、埋伏和照明会变得重要。')];
@@ -842,6 +842,7 @@ function fallbackEditor(app, m) {
         f ? goalFields(app, m, f, [['', '不设置'], ...types], pickType, false)
             : h('div.tsrpg-grid3', field('失败后转入', select([['', '不设置（直接战败）'], ...types], '', pickType))),
         f ? h('div.tsrpg-muted', MISSION_HELP[f.type]) : null,
+        f && ms.type === 'stealth' ? checkbox('被发现后敌人持续追踪', ms.hunt !== false, on => { if (on) delete ms.hunt; else ms.hunt = false; save(); }, '开启：敌人和之后的增援一直知道我方位置，「原地迎击」的敌人也会主动追击，「固守不动」的仍守在原地。关闭：敌人保持原来的 AI 行为；战争迷雾中跑出视野可以甩掉他们') : null,
         f && m.reward ? checkbox('靠次要目标获胜时不发放通过奖励', f.noReward, on => { if (on) f.noReward = true; else delete f.noReward; save(); }, '仍会标记为已通过；之后完成主要任务可以再领取') : null];
 }
 
@@ -971,9 +972,10 @@ function mapForm(app, m) {
             const t = terr(ed.brush);
             if (cell) {
                 cell.title = `(${x + 1},${y + 1}) ${t.name}`;
-                // 墙、悬崖、桥的样子取决于相邻格，一并重画
+                // 墙、悬崖、桥的样子取决于相邻格，家具脚下的地板取决于周围两格，一并重画
                 const at = terrainAt({ w: m.w, h: m.h, tiles: m.tiles, terrain: terr });
-                for (const [px, py] of [[x, y], [x, y - 1], [x, y + 1], [x - 1, y], [x + 1, y]]) {
+                for (let i = 0; i < 25; i++) {
+                    const px = x - 2 + i % 5, py = y - 2 + Math.floor(i / 5);
                     const el = at(px, py) && board.querySelector(`[data-x="${px}"][data-y="${py}"]`);
                     if (el) paintTerrain(el, at(px, py), px, py, at);
                 }

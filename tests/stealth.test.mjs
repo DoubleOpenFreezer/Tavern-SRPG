@@ -12,6 +12,7 @@ import { actionFrames } from '../src/ui/action-process.js';
 import { buildFromDesign, designFromProfile } from '../src/creator.js';
 import { normalizeProfile } from '../src/st.js';
 import { playtest } from '../src/playtest.js';
+import { battleDifficulty } from '../src/difficulty.js';
 
 const rules = { ...defaultRules(), hitEnabled: false, variance: 0 };
 const U = (id, side, over) => makeUnit({ id, name: id, side, hp: 1000, atk: 400, def: 200, mov: 4, ...over });
@@ -164,4 +165,50 @@ test('示例「潜入营地」可以开战，自动试玩有办法不被发现',
     assert.deepEqual(E.validateMission(map, p.units, p.terrains), []);
     const quiet = structuredClone(map); delete quiet.mission.fallback;
     assert.ok((await playtest(p, quiet, { n: 5, pause: () => {} })).win > 0.5);
+});
+
+test('被发现后敌人持续追踪：跑出视野也会追来，原地迎击改为出击；可以关闭', () => {
+    const list = [U('甲', 'player'), U('哨兵', 'enemy', { ai: 'defensive', vision: 3 }), U('塔卫', 'enemy', { ai: 'stationary', vision: 3 }), U('巡逻', 'enemy', { ai: 'stationary', vision: 3 }), U('援军', 'enemy', { ai: 'defensive' })];
+    const start = mission => {
+        const { b } = make([['甲', 5, 3], ['哨兵', 9, 3, { look: 'left' }], ['塔卫', 23, 0], ['巡逻', 23, 6, { look: 'up', patrol: 'walk', leg: 2 }]], { unitList: list, w: 24, zone: [{ x: 23, y: 3 }], fog: { enabled: true, ai: true }, mission: { fallback: { type: 'annihilate', turns: 0 }, ...mission } });
+        return { b, ev: go(b, get(b, '甲'), 6, 3) };
+    };
+    const { b, ev } = start(), a = get(b, '甲'), g = get(b, '哨兵');
+    assert.equal(ev.find(e => e.type === 'shift').hunt, true);
+    assert.match(missionText(b), /会一直追击/);
+    assert.deepEqual(['哨兵', '塔卫', '巡逻'].map(n => get(b, n).ai), ['aggressive', 'stationary', 'aggressive']);
+    a.x = 0; a.y = 6; a.revealed = false; // 跑出所有敌人的视野
+    assert.equal(E.fogOn(b, 'P'), true, '我方照常受迷雾限制');
+    const before = E.dist(g.x, g.y, a.x, a.y);
+    round(b);
+    assert.ok(E.dist(g.x, g.y, a.x, a.y) < before);
+    round(b); round(b); round(b);
+    assert.ok(a.hp < 1000, '追上并攻击');
+    b.unitDefs[list[4].id] = list[4];
+    E.spawnWave(b, { unitId: list[4].id, x: 20, y: 3, count: 1 });
+    assert.equal(b.units.at(-1).ai, 'aggressive', '增援也会追击');
+
+    const off = start({ hunt: false });
+    assert.equal(off.ev.find(e => e.type === 'shift').hunt, undefined);
+    assert.equal(get(off.b, '哨兵').ai, 'defensive');
+    assert.equal(E.fogOn(off.b, 'E'), true);
+    assert.equal(missionFrom({ type: 'stealth', hunt: false }).hunt, false);
+    assert.ok(!('hunt' in missionFrom({ type: 'stealth', hunt: true })) && !('hunt' in missionFrom({ type: 'escape', hunt: false })));
+});
+
+test('潜入警报与难度、移动前技能同时生效：增援按难度调整后追击，敌人先加速再追', () => {
+    const dash = makeSkill({ id: 'dash', name: '疾走', kind: 'support', target: 'self', effects: [{ type: 'mov_up', value: 2, turns: 1 }] });
+    const list = [U('甲', 'player'), U('哨兵', 'enemy', { ai: 'defensive', vision: 3, skills: [dash] }), U('援军', 'enemy', { ai: 'defensive' })];
+    const { map } = make([['甲', 5, 3], ['哨兵', 9, 3, { look: 'left' }]], { unitList: list, w: 24, zone: [{ x: 23, y: 3 }], fog: { enabled: true, ai: true }, mission: { fallback: { type: 'annihilate', turns: 0 } } });
+    const b = E.createBattle(map, list, DEFAULT_TERRAINS, [], battleDifficulty({ level: 'hard' })), a = get(b, '甲'), g = get(b, '哨兵');
+    assert.ok(go(b, a, 6, 3).some(e => e.type === 'shift' && e.hunt));
+    assert.ok(g.maxHp > 1000 && a.maxHp === 1000);
+    a.x = 0; a.y = 6; a.revealed = false; g.x = 20; g.y = 3;
+    const ev = round(b);
+    assert.deepEqual(ev.filter(e => e.actor?.uid === g.uid && ['skill', 'move'].includes(e.type)).map(e => e.type), ['skill', 'move']);
+    assert.equal(20 - g.x + Math.abs(g.y - 3), 6, '移动力 4 + 2');
+    b.unitDefs[list[2].id] = list[2];
+    E.spawnWave(b, { unitId: list[2].id, x: 20, y: 0, count: 1 });
+    const extra = b.units.at(-1);
+    assert.deepEqual([extra.ai, extra.maxHp], ['aggressive', g.maxHp]);
 });

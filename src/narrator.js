@@ -5,7 +5,7 @@ import { kitEventText } from './kit.js';
 import { headerFor } from './defaults.js';
 import { gaugeNotes, specialWord } from './gauges.js';
 import { sceneSections, sceneText, heroView, focusNote, duelNote, clashNote, isClash } from './scene.js';
-import { isPreMove, SIDE_NAMES, MISSION_NAMES, missionOf, guardTargets, enemyKeyTargets, nextWaveTurn, effectLabel, defendLossLimit, matchupLabel, escapeState, LOOK_NAMES, escorts, runners, escapedRunners, pointStates, holdNeed, visibleTo } from './engine.js';
+import { isPreMove, SIDE_NAMES, MISSION_NAMES, missionOf, guardTargets, enemyKeyTargets, nextWaveTurn, effectLabel, defendLossLimit, matchupLabel, escapeState, LOOK_NAMES, escorts, runners, escapedRunners, pointStates, holdNeed, visibleTo, hunting } from './engine.js';
 
 const pos = p => `(${p.x + 1},${p.y + 1})`;
 const KIND = { physical: '物理', magical: '魔法', support: '辅助', heal: '治疗' };
@@ -235,7 +235,7 @@ function formatEventBody(e) {
             return `【剧情】${e.title ? `${e.title}：` : ''}${storyLines(e).join(' ')}`;
         case 'shift':
             if (e.story) return `！任务改变：${missionBrief({ type: e.to, turns: e.turns })}！`;
-            return `！${MISSION_NAMES[e.from]}失败：${e.reason}。战斗还没有结束，转入次要目标：${missionBrief({ type: e.to, turns: e.turns })}！`;
+            return `！${MISSION_NAMES[e.from]}失败：${e.reason}。战斗还没有结束，转入次要目标：${missionBrief({ type: e.to, turns: e.turns })}！${e.hunt ? `${HUNT_TEXT}。` : ''}`;
         case 'mission':
             return `任务：${e.text}`;
         case 'result':
@@ -327,12 +327,15 @@ export function composeMessage(battle, events, settings, note = '', { force, bac
 
 const GOALS = { annihilate: '击败所有敌人', defend: '守住关键目标', assault: '摧毁敌方关键目标', escape: '突围到目标区域', escort: '护送关键角色到目标区域', capture: '占领据点', chase: '在目标逃走前击败他' };
 
+/** 潜入失败后敌人持续追踪 */
+const HUNT_TEXT = '警报已经响起，敌人知道我方的位置，会一直追击';
+
 /** 次要目标的简短说明 */
 export const missionBrief = m => `${MISSION_NAMES[m.type]}（${GOALS[m.type]}${Number(m.turns) ? `，${m.type === 'defend' ? '坚守' : '限'} ${m.turns} 回合` : ''}）`;
 
 export function missionText(battle) {
     const next = battle.mission?.fallback, was = battle.primary;
-    return `${was ? `次要目标（${MISSION_NAMES[was.type]}已失败：${was.reason}）· ` : ''}${missionBody(battle)}${next ? `失败时不会立刻战败，转入次要目标：${missionBrief(next)}。` : ''}`;
+    return `${was ? `次要目标（${MISSION_NAMES[was.type]}已失败：${was.reason}）· ` : ''}${missionBody(battle)}${hunting(battle) ? `${HUNT_TEXT}。` : ''}${next ? `失败时不会立刻战败，转入次要目标：${missionBrief(next)}。` : ''}`;
 }
 
 /** 任务说明，例如“守城战：保护「城门」，坚守到第 5 回合结束（还剩 3 回合）” */

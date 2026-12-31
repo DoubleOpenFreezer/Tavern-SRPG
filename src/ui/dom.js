@@ -1,7 +1,7 @@
 // DOM 小工具 + 棋盘渲染
 import { analyzeImage, autoFrame, standOf, DEFAULT_FACE } from '../portraits.js';
 import { createBattle, usesZone, watchMarks, tempHp, terrainEffectSummary } from '../engine.js';
-import { TILES, isTile, tileFrame, tileUrl, tileBlends, edgeUrl } from '../tiles.js';
+import { TILES, isTile, tileFrame, tileUrl, tileBase, tileBlends, edgeUrl } from '../tiles.js';
 
 /**
  * h('div.cls#id', {onclick, style:{}, ...attrs}, ...children)
@@ -224,8 +224,9 @@ export function paintTerrain(el, t, x = 0, y = 0, at = () => undefined) {
     el.style.color = contrast(t.color);
     el.classList[pixel ? 'add' : 'remove']('has-tile');
     if (pixel) {
-        // 底图在最下层，上面叠邻格换过来的像素
-        const layers = [...tileBlends(t, x, y, at).map(b => [edgeUrl(b.ground), 4, b.side]), [tileUrl(t.tile), TILES[t.tile].frames, tileFrame(t, x, y, at)]];
+        // 底图在最下层，上面叠邻格换过来的像素；家具是透明底，最下面再垫一层地板
+        const base = tileBase(t, x, y, at);
+        const layers = [...tileBlends(t, x, y, at).map(b => [edgeUrl(b.ground), 4, b.side]), [tileUrl(t.tile), TILES[t.tile].frames, tileFrame(t, x, y, at)], ...(base ? [[tileUrl(base), TILES[base].frames, tileFrame({ tile: base }, x, y, at)]] : [])];
         el.style.setProperty?.('--tile', layers.map(([url]) => `url("${url}")`).join(', '));
         el.style.setProperty?.('--tile-size', layers.map(([, n]) => `${n * 100}% 100%`).join(', '));
         el.style.setProperty?.('--tile-pos', layers.map(([, n, i]) => `${i * 100 / (n - 1)}% 0`).join(', '));

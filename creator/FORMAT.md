@@ -29,7 +29,7 @@
     "legend": { "字符": "地形名" }, "rows": ["每行正好 w 个字符，共 h 行"],
     "placements": [{ "unit": "单位名", "x": 1, "y": 1, "level": 0, "look": "up|right|down|left", "patrol": "still|turn|walk", "leg": 0 }],
     "levels": { "enemy": 0, "ally": 0 },
-    "mission": { "type": "annihilate|defend|assault|escape|escort|capture|chase|stealth", "turns": 0, "lossLimit": 1, "need": 1, "hold": 2,
+    "mission": { "type": "annihilate|defend|assault|escape|escort|capture|chase|stealth", "turns": 0, "lossLimit": 1, "need": 1, "hold": 2, "hunt": true,
       "fallback": { "type": "annihilate|defend|assault|escape|escort|capture|chase", "turns": 0, "lossLimit": 1, "need": 1, "hold": 2, "noReward": false } },
     "zone": [{ "x": 12, "y": 3, "w": 1, "h": 3 }],
     "fog": { "enabled": false, "ai": true },
@@ -62,7 +62,7 @@
   - 剧情先于胜负判定：最后的敌人倒下时触发的援军会让战斗继续。剧情里登场的单位也要写在 units 里，不必放进 placements。每张地图 2–5 个就够，让开场、转折和结局各有一段，不要打断太多次。
 - 关卡角色设定 roles（可省略）：某个单位只在这一关使用的立绘 look（单位已有的立绘名）和临时强化 boost（写法同剧情的 boost），登场时就生效，不影响其他关卡和角色资料。
 - 技能限制 roles[].kit（可省略）：角色登场时就不能用某些技能，例如没带武器潜入、被缴械、魔力被封。skills 写停用的技能名，all=true 停用全部原有技能，attack=true 停用普通攻击和反击，reason 写原因（会显示给玩家），add 给这一关临时使用的技能（写完整的技能，格式同 units[].skills，例如徒手格斗、捡来的短棍）。限制要符合处境，并留给玩家能过关的办法：给一两个临时技能，或在剧情里用 skills 效果让角色拿回武器（mode=unlock）。
-- 潜入战：被发现之前，敌人不会攻击，只看得见面前 3 格宽、深度等于 vision 的矩形，不看背后和两侧；墙挡住视线，conceal 地形只在近处被看见。placements 里的敌人用 look 写初始朝向，patrol 写行动规律：still 不动，turn 每回合顺时针转 90 度，walk 每回合沿朝向走最多 2 格，走到 leg 格（0＝遇到障碍为止）或被挡住时用一回合掉头。我方行动结束时站在警戒范围里、或攻击敌人却没有击倒就会被发现。设计时用墙和树丛留出能躲的地方，让守卫的范围有空档，起始位置不能在警戒范围内，守卫 vision 3–4 为宜；一般都要写 fallback。look、patrol、leg 只在潜入战里有效，其他任务省略。
+- 潜入战：被发现之前，敌人不会攻击，只看得见面前 3 格宽、深度等于 vision 的矩形，不看背后和两侧；墙挡住视线，conceal 地形只在近处被看见。placements 里的敌人用 look 写初始朝向，patrol 写行动规律：still 不动，turn 每回合顺时针转 90 度，walk 每回合沿朝向走最多 2 格，走到 leg 格（0＝遇到障碍为止）或被挡住时用一回合掉头。我方行动结束时站在警戒范围里、或攻击敌人却没有击倒就会被发现。设计时用墙和树丛留出能躲的地方，让守卫的范围有空档，起始位置不能在警戒范围内，守卫 vision 3–4 为宜；一般都要写 fallback。被发现并转入 fallback 后警报响起：敌人（包括之后的增援）一直知道我方位置，defensive 也会主动追击，stationary 仍守在原地，所以守卫数量要让我方正面打得过或逃得掉；mission.hunt=false 可以关闭持续追踪，让我方能甩掉追兵。look、patrol、leg 只在潜入战里有效，其他任务省略。
 - AI 行为 ai：aggressive 主动出击、defensive 原地迎击、stationary 固守不动、ranged 远程游击、flee 逃跑。
 - 技能 kind=support 为辅助，target 决定作用对象（tile＝传送到空地）；伤害技能的 power 为威力百分比。cooldown 为冷却回合。
 - 技能效果 type 只能从以下预设中选：heal（恢复HP，数值单位：% MATK，立即生效）；heal_pct（恢复HP（按比例），数值单位：% 最大HP，立即生效）；cleanse（驱散减益，立即生效）；refresh（额外行动，立即生效）；recall（召回到身边，立即生效）；atk_up（攻击力上升，数值单位：%）；matk_up（魔攻上升，数值单位：%）；def_up（防御力上升，数值单位：%）；mdef_up（魔防上升，数值单位：%）；agi_up（敏捷上升，数值单位：%）；mov_up（移动力上升，数值单位：格）；vision_up（视野上升，数值单位：格）；regen（持续恢复，数值单位：% 最大HP / 回合）；temp_hp（临时HP，数值单位：% 最大HP）；taunt（嘲讽，数值单位：格（0＝全图））；cover（援护）；cover_area（范围援护，数值单位：格）；atk_down（攻击力下降，数值单位：%）；matk_down（魔攻下降，数值单位：%）；def_down（防御力下降，数值单位：%）；mdef_down（魔防下降，数值单位：%）；agi_down（敏捷下降，数值单位：%）；mov_down（移动力下降，数值单位：格）；vision_down（视野下降，数值单位：格）；reveal（暴露行踪）；poison（中毒，数值单位：% 最大HP / 回合）；stun（眩晕）；seal_defend（封印防御）；seal_counter（封印反击）；break（破防）。
@@ -74,7 +74,10 @@
 - 技能的 type：打敌人时改按这个兵种计算克制，省略＝用单位自己的兵种；只影响出手，挨打时仍按单位的兵种。适合让一个角色应对不同的敌人，例如弓兵游侠的匕首技能写刺客的兵种名，用来克制弓兵。少量使用。
 - 地图坐标 x、y 从 1 开始（x 列从左到右，y 行从上到下）。rows 的每个字符都必须出现在 legend 里，legend 的值是地形名（已有或本次新建的）。
 - 地形属性：moveCost 移动消耗；passable 步行可通过；flyable 飞行可通过；avoid 闪避加成%；defBonus 减伤%；healPct 回合回复%；visionBonus 视野加成；conceal 隐蔽距离（单位只能被这么近的敌人发现）；blockSight 遮挡视线。
-- 地形 tile 是格子的像素图，按外观选最接近的 id，没有合适的就省略（只显示颜色和符号）；数值仍要自己写。可选：草原：grass（平原）、flowers（花田）、tallgrass（草丛）、dirt（土路）、forest（森林）、mountain（山地）、river（河流）、bridge（桥梁）、canyon（峡谷）；城镇：cobble（石板路）、castle_wall（城墙）、fort（堡垒）、house（民居）、fence（木栅栏）；室内：wood_floor（木地板）、tile_floor（石砖地）、carpet（地毯）、indoor_wall（室内墙壁）、door（门）、table（桌子）、bookshelf（书架）；地下城：dungeon_floor（地牢地面）、dungeon_wall（地牢墙壁）、rubble（碎石堆）、spikes（尖刺陷阱）、pit（深坑）；火山：ash_ground（火山岩地）、ember_crack（灼热裂隙）、lava（熔岩）、volcanic_rock（黑曜岩丘）、volcano（火山口）；海滩：beach_sand（沙滩）、shallow（浅水）、sea（海面）、palm（椰树）、reef（礁石）；雪原：snow（雪地）、ice（冰面）、snow_forest（雪松林）、snow_mountain（雪山）、crevasse（冰裂隙）；沙漠：dune（沙地）、cactus（仙人掌）、oasis（绿洲）、quicksand（流沙）、ruins（沙岩遗迹）；沼泽：mud（泥地）、bog（泥沼）、reeds（芦苇）、dead_tree（枯树）、poison（毒沼）。
+- 地形 tile 是格子的像素图，按外观选最接近的 id，没有合适的就省略（只显示颜色和符号）；数值仍要自己写。可选：草原：grass（平原）、flowers（花田）、tallgrass（草丛）、dirt（土路）、forest（森林）、mountain（山地）、river（河流）、bridge（桥梁）、canyon（峡谷）、cliff（岩壁）、slope（陡坡）、boulder（巨石）、thicket（密林）、lake（湖泊）；城镇：cobble（石板路）、castle_wall（城墙）、fort（堡垒）、house（民居）、fence（木栅栏）；室内：wood_floor（木地板）、dark_wood_floor（深色木地板）、parquet（拼花地板）、tatami（榻榻米）、marble_floor（大理石地面）、tile_floor（石砖地）、carpet（地毯）、indoor_wall（室内墙壁）、door（门）、window（窗户）、pillar（石柱）、stairs（楼梯）、table（桌子）、bookshelf（书架）、chair（椅子）、sofa（沙发）、bed（床）、counter（柜台）、wardrobe（衣柜）、fireplace（壁炉）、crate（木箱）、barrel（木桶）、plant（盆栽）、throne（王座）；地下城：dungeon_floor（地牢地面）、dungeon_wall（地牢墙壁）、rubble（碎石堆）、spikes（尖刺陷阱）、pit（深坑）、cave_wall（洞窟岩壁）；火山：ash_ground（火山岩地）、ember_crack（灼热裂隙）、lava（熔岩）、volcanic_rock（黑曜岩丘）、volcano（火山口）、basalt_cliff（玄武岩壁）；海滩：beach_sand（沙滩）、shallow（浅水）、sea（海面）、palm（椰树）、reef（礁石）、sea_cliff（海蚀崖）；雪原：snow（雪地）、ice（冰面）、snow_forest（雪松林）、snow_mountain（雪山）、crevasse（冰裂隙）、ice_cliff（冰崖）；沙漠：dune（沙地）、cactus（仙人掌）、oasis（绿洲）、quicksand（流沙）、ruins（沙岩遗迹）、sandstone_cliff（砂岩峭壁）；沼泽：mud（泥地）、bog（泥沼）、reeds（芦苇）、dead_tree（枯树）、poison（毒沼）、bramble（荆棘丛）、mangrove（盘根密林）。
+- 地图不要做成全图可跑的空旷矩形。先定战场的轮廓，再放单位：用不可通过的自然地形勾出不规则的边界，并向场内伸出山脊、崖角、水面或密林，把战场分成 2–4 块，用 1–3 格宽的隘口、桥、浅滩相连。不可通过的格子一般占全图 15%–35%，成片摆放，不要零星撒点，也不要只沿四边围一圈。可用：草原：岩壁、陡坡、巨石、密林、湖泊、河流、峡谷；地下城：洞窟岩壁、深坑；火山：玄武岩壁、火山口；海滩：海蚀崖、海面；雪原：冰崖、冰裂隙；沙漠：砂岩峭壁；沼泽：盘根密林、荆棘丛。
+- 双方之间至少留两条长短或险易不同的路线（例如正面的隘口和绕远的林间小路），要紧处配上高地、掩体。每个地面单位、增援点和目标区域都要走得到；写完 rows 后逐行检查通路没有被封死。岩壁、密林会挡住视线，陡坡、湖泊、深谷不挡，远程单位可以隔着射击；飞行单位能越过它们，但越不过人造的墙和洞窟岩壁。
+- 室内地图用墙隔出大小不一的房间和走廊，用门、窗连通，再按房间用途摆家具：柜台、沙发、木箱当掩体，衣柜、石柱、书架挡路又挡视线。家具会自动垫上周围的地板；相邻的同种床、沙发、柜台、桌子会连成一件。
 - 单位放在能站立的格子上，不要两个单位放在同一格；我方通常在一侧，敌方在另一侧，留出接敌的空间。
 - 玩家本人的单位 aliases 写 {{user}}，角色卡主角的单位写 {{char}}（可以再加其他称呼）：聊天 AI 靠它把棋子和人物对上，头像也会自动使用。hero=true 指定叙述时聚焦的主角，只有主角的 aliases 没写 {{user}} 时才需要，最多一个。
 - 技能的 preMove：辅助技能「移动前可用」。还没移动时释放，用掉本次的攻击 / 技能机会，但之后仍能移动；适合起步加速、先给同伴加增益再走位。省略时，提高移动力（mov_up）的己方技能自动为 true，其余为 false。想要完全不消耗行动时用 quick，两者不必同时写。
@@ -130,11 +133,14 @@
 - 山地（移动消耗3，减伤30%，闪避20%，视野+2）：崎岖的山岭，难以行进但易守难攻，登高望远
 - 河流（移动消耗1，仅飞行可过）：湍急的河水，步行无法通过，飞行单位可越过
 - 峡谷（移动消耗1，仅飞行可过）：深不见底的裂谷，只有飞行单位能跨越
+- 岩壁（移动消耗1，仅飞行可过，遮挡视线）：陡直的岩壁，无法攀登，也挡住视线，只有飞行单位能越过
+- 陡坡（移动消耗1，仅飞行可过）：满是碎石的陡峭山坡，站不住脚，步行无法通过，但不挡视线
+- 密林（移动消耗1，仅飞行可过，遮挡视线）：树干与灌木纠缠的密林，步行无法穿过，也挡住视线
 - 桥梁（移动消耗1）：横跨河流的木桥，兵家必争之地
 - 沙地（移动消耗2，闪避-10%）：松软的沙地，拖慢行军，难以闪避
 - 堡垒（移动消耗1，减伤30%，闪避10%，回复10%，视野+1）：坚固的据点，回合开始时恢复10%生命
 - 城墙（移动消耗1，不可通过，遮挡视线）：高耸的石墙，任何单位都无法通过
 - 熔岩（移动消耗2，有地形伤害）：落脚时受到250点伤害；阵营回合开始时损失最大HP的10%，飞行单位免疫
 
-预设地形（自带数值和像素图，不必在 terrains 里定义）：花田、草丛、土路、石板路、民居、木栅栏、木地板、石砖地、地毯、室内墙壁、门、桌子、书架、地牢地面、地牢墙壁、碎石堆、尖刺陷阱、深坑、火山岩地、灼热裂隙、黑曜岩丘、火山口、沙滩、浅水、海面、椰树、礁石、雪地、冰面、雪松林、雪山、冰裂隙、仙人掌、绿洲、流沙、沙岩遗迹、泥地、泥沼、芦苇、枯树、毒沼。
+预设地形（自带数值和像素图，不必在 terrains 里定义）：花田、草丛、土路、巨石、湖泊、石板路、民居、木栅栏、木地板、深色木地板、拼花地板、榻榻米、大理石地面、石砖地、地毯、室内墙壁、门、窗户、石柱、楼梯、桌子、书架、椅子、沙发、床、柜台、衣柜、壁炉、木箱、木桶、盆栽、王座、地牢地面、地牢墙壁、碎石堆、尖刺陷阱、深坑、洞窟岩壁、火山岩地、灼热裂隙、黑曜岩丘、火山口、玄武岩壁、沙滩、浅水、海面、椰树、礁石、海蚀崖、雪地、冰面、雪松林、雪山、冰裂隙、冰崖、仙人掌、绿洲、流沙、沙岩遗迹、砂岩峭壁、泥地、泥沼、芦苇、枯树、毒沼、荆棘丛、盘根密林。
 

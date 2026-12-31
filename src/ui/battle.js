@@ -1,5 +1,6 @@
 // 战场页：开始战斗、棋盘操作、整理并发送给 LLM
 import { h, add, clear, toast, button, select, renderBoard, renderToken, setTokenPreview, tempSegments, textArea, textDialog, field, numInput, checkbox, portraitImg } from './dom.js';
+import { boardZoom, zoomedCell } from './board-zoom.js';
 import * as E from '../engine.js';
 import { composeMessage, formatEvent, shouldNarrate, missionText, upcomingWaves, skillSummary } from '../narrator.js';
 import { isKeyMoment, onlyMoves, pickFocus } from '../scene.js';
@@ -36,7 +37,7 @@ const KIND = { physical: '物理', magical: '魔法', support: '辅助' };
 
 /** 战场交互状态（不持久化） */
 export function newBattleUi() {
-    return { sel: null, mode: 'idle', skillId: null, bag: false, itemId: null, hover: null, undo: [], note: '', setupMap: null, showLog: false, busy: null, keep: null, engagement: null, cancelReaction: null, drawer: null, status: null, cheatLeft: false, cheat: false, cheatTool: 'edit', cheatDef: null, cheatTerrain: null };
+    return { sel: null, mode: 'idle', skillId: null, bag: false, itemId: null, hover: null, undo: [], note: '', setupMap: null, showLog: false, busy: null, keep: null, engagement: null, cancelReaction: null, drawer: null, status: null, cheatLeft: false, zoom: 1, scroll: null, focused: null, cheat: false, cheatTool: 'edit', cheatDef: null, cheatTerrain: null };
 }
 
 export function renderBattleTab(app, root) {
@@ -943,11 +944,11 @@ const panelFont = (app, view) => Math.min(17, Math.max(12, (view.r - view.l) / 6
  * 立绘的大小：露出的部分默认是面板高度的 2.8 倍，再乘以设置里的「立绘大小」；面板内容很少时按常见高度算，免得立绘忽大忽小。
  * 再乘以这套立绘的体型。返回露出的高度、总高度和宽度；露得太少时为 null
  */
-function standSize(app, view, cardHeight, font, art) {
+function standSize(app, view, cardHeight, font, art, limit = Infinity) {
     const full = view.b - view.t - 8, room = full - cardHeight;
     const stand = art.firstElementChild?.stand || { ratio: 0.69, cut: true, size: 1 };
     const bust = Math.min(2.8 * Math.max(cardHeight, font * 13), full * 0.92) * percent(app.settings.ui.standSize) * stand.size;
-    const size = standBox(stand, { bust, room, full, wide: (view.r - view.l - 8) * Math.min(1, 0.6 * percent(app.settings.ui.standSize) * stand.size) });
+    const size = standBox(stand, { bust, room, full, wide: Math.min(limit, (view.r - view.l - 8) * Math.min(1, 0.6 * percent(app.settings.ui.standSize) * stand.size)) });
     return size.above < 60 ? null : size;
 }
 
@@ -955,18 +956,20 @@ function standSize(app, view, cardHeight, font, art) {
 const standStyle = ({ width, height, above }, cardHeight) => ({ width: `${width}px`, height: `${height}px`, bottom: `${cardHeight - (height - above)}px`,
     clipPath: height - above > 8 ? `inset(-40px -40px ${height - above - 8}px)` : '' });
 
-/** 固定面板的立绘：同样的大小规则，站在面板上沿、靠右的一侧不超出棋盘 */
-function placePinned(app, map) {
+/** 固定面板：同样按角色的位置选左右；立绘用同样的大小规则，站在面板上沿，不超出棋盘外侧 */
+function placePinned(app, map, cell) {
     const art = map.querySelector('.tsrpg-pinned-art'), box = map.querySelector('.tsrpg-pinned-box');
     if (!box?.isConnected) return;
     const r = map.getBoundingClientRect(), view = { l: r.left, r: r.right, t: r.top + 8, b: r.bottom - 8 };
     const font = panelFont(app, view);
     map.style.setProperty('--tsrpg-pin-font', `${font}px`);
+    const left = onRight(cell?.getBoundingClientRect(), view);
+    box.parentElement.classList.toggle('at-left', left);
     const card = box.getBoundingClientRect(), size = art && standSize(app, view, card.height, font, art);
     if (!art) return;
-    art.firstElementChild.onart = () => placePinned(app, map);
+    art.firstElementChild.onart = () => placePinned(app, map, cell);
     art.hidden = !size;
-    if (size) Object.assign(art.style, { ...standStyle(size, card.height), left: `${size.width + ART_LEFT > card.width ? card.width - size.width : ART_LEFT}px` });
+    if (size) Object.assign(art.style, { ...standStyle(size, card.height), left: `${left ? 0 : size.width + ART_LEFT > card.width ? card.width - size.width : ART_LEFT}px` });
 }
 
 /** 棋盘现在看得见的范围 */
@@ -976,44 +979,59 @@ function boardView(app, stage) {
 }
 const overlaps = (a, r) => a.left < r.right && a.right > r.left && a.top < r.bottom && a.bottom > r.top;
 
+/** 角色站在看得见的范围的右半边时，面板和立绘放左侧；否则放右侧。只看角色的位置，与鼠标无关 */
+const onRight = (cell, view) => !!cell && (cell.left + cell.right) / 2 > (view.l + view.r) / 2;
+
 /**
- * 完整窗口的角色面板：始终在右下角，不会换位置。鼠标移到右侧，或面板盖住选中的单位或可选的目标时，整个变成半透明。
- * 只有固定的状态面板或展开的栏目占着这个角落时，才排在它们左边。
+ * 完整窗口的角色面板：平时在右下角，显示的角色站在右半边时整个换到左下角，不会变半透明。
+ * 角色离中间很近时收窄面板和立绘，不盖住他；固定的状态面板或展开的栏目占着同一侧时排在它们旁边。
  */
-function dockCard(app, b, stage, board, card, u, at = null) {
-    if (!card.isConnected || card.hidden) return;
+function dockCard(app, b, stage, board, card, u) {
+    if (!card.isConnected || card.hidden || !u) return;
     const view = boardView(app, stage), { origin } = view, map = stage.closest('.tsrpg-map'), g = 4;
-    const font = panelFont(app, view), width = Math.min(font * 36, view.r - view.l - g * 2);
-    Object.assign(card.style, { fontSize: `${font}px`, width: `${width}px`, maxHeight: `${view.b - view.t - g * 2}px`, right: 'auto', top: 'auto', bottom: `${origin.bottom - view.b + g}px` });
+    const font = panelFont(app, view), full = Math.min(font * 36, view.r - view.l - g * 2);
+    const cell = board.children[u.y * b.w + u.x]?.getBoundingClientRect();
+    Object.assign(card.style, { fontSize: `${font}px`, width: `${full}px`, maxHeight: `${view.b - view.t - g * 2}px`, right: 'auto', top: 'auto', bottom: `${origin.bottom - view.b + g}px` });
     // 棋盘很矮时先收起特质和技能
-    card.classList.remove('brief');
-    if (card.getBoundingClientRect().height > (view.b - view.t) * 0.55) card.classList.add('brief');
-    const top = view.b - g - card.getBoundingClientRect().height;
-    const side = [...map?.querySelectorAll('.tsrpg-map-float.right, .tsrpg-pinned-box') || []].filter(el => el.children.length).map(el => el.getBoundingClientRect()).filter(r => r.bottom > top).map(r => r.left);
-    const x = Math.max(view.l + g, Math.min(view.r, ...side) - g - width);
-    card.style.left = `${x - origin.left}px`;
-    const box = card.getBoundingClientRect(), art = card.querySelector('.tsrpg-stand'), size = art && standSize(app, view, box.height, font, art);
-    const covered = [box];
-    if (art) { art.hidden = !size; art.firstElementChild.onart = () => dockCard(app, b, stage, board, card, u, at); }
-    if (size) {
-        const left = Math.max(view.l + g - x, width - size.width);
-        Object.assign(art.style, { ...standStyle(size, box.height), left: `${left}px` });
-        covered.push({ left: x + left, right: x + left + size.width, top: box.top - size.above, bottom: box.top });
+    const measure = () => {
+        card.classList.remove('brief');
+        if (card.getBoundingClientRect().height > (view.b - view.t) * 0.55) card.classList.add('brief');
+        return view.b - g - card.getBoundingClientRect().height;
+    };
+    let top = measure();
+    const taken = [...map?.querySelectorAll('.tsrpg-map-float, .tsrpg-pinned-box') || []].filter(el => el.children.length).map(el => el.getBoundingClientRect()).filter(r => r.bottom > top);
+    const middle = (view.l + view.r) / 2, isLeft = r => (r.left + r.right) / 2 < middle;
+    const from = Math.max(view.l, ...taken.filter(isLeft).map(r => r.right)) + g, to = Math.min(view.r, ...taken.filter(r => !isLeft(r)).map(r => r.left)) - g;
+    // 这一侧到角色为止有多宽
+    const room = left => left ? Math.min(to, cell ? cell.left - g : to) - from : to - Math.max(from, cell ? cell.right + g : from);
+    let left = onRight(cell, view);
+    if (room(left) < font * 20 && room(!left) > room(left)) left = !left; // 被其他面板占满时换到另一侧
+    let width = full;
+    if (cell && cell.bottom > top && room(left) < full && room(left) >= font * 20) {
+        width = room(left);
+        card.style.width = `${width}px`;
+        top = measure();
     }
-    const cell = (cx, cy) => board.children[cy * b.w + cx]?.getBoundingClientRect();
-    const hides = r => r && covered.some(c => overlaps(c, r));
-    // 右侧：立绘所在的那几列（没有立绘时按同样的宽度算）；大型立绘只有真正盖到时才算
-    const strip = x + width - Math.min(size?.width || font * 16, font * 18), mouse = at && cell(...at);
-    const targets = [...board.children].filter(c => ['m-target', 'm-skill', 'm-heal'].some(m => c.classList.contains(m)) && c.querySelector('.tsrpg-token'));
-    const spots = [mouse, u && cell(u.x, u.y), ...targets.map(c => c.getBoundingClientRect())];
-    card.classList.toggle('faded', !!(mouse && mouse.right > strip || spots.some(r => r && overlaps(box, r))));
-    if (art) art.classList.toggle('veiled', spots.some(hides)); // 只有立绘挡住时，面板保持清楚
-    // 底部的操作提示让到面板左边
-    map?.style.setProperty('--tsrpg-dock', `${Math.max(0, map.getBoundingClientRect().right - x)}px`);
+    const x = Math.max(view.l + g, left ? Math.min(from, view.r - g - width) : to - width);
+    card.style.left = `${x - origin.left}px`;
+    card.classList.toggle('at-left', left);
+    const box = card.getBoundingClientRect(), art = card.querySelector('.tsrpg-stand');
+    if (art) {
+        const at = size => { const l = left ? x : Math.max(view.l + g, x + width - size.width); return { left: l, right: l + size.width, top: box.top - size.above, bottom: box.top }; };
+        let size = standSize(app, view, box.height, font, art);
+        if (size && cell && overlaps(at(size), cell)) size = standSize(app, view, box.height, font, art, left ? cell.left - g - x : x + width - cell.right - g);
+        art.hidden = !size;
+        art.firstElementChild.onart = () => dockCard(app, b, stage, board, card, u);
+        if (size) Object.assign(art.style, { ...standStyle(size, box.height), left: `${at(size).left - x}px` });
+    }
+    // 底部的操作提示让到面板另一边
+    const m = map?.getBoundingClientRect();
+    map?.classList.toggle('dock-left', left);
+    if (m) map.style.setProperty('--tsrpg-dock', `${Math.max(0, left ? x + width - m.left : m.right - x)}px`);
 }
 
-/** 小窗和手机上的小卡：放在棋盘边缘的空位，避开选中与查看的单位、鼠标所在格和可操作的格子；放不下时只留名字和 HP */
-function placeCard(app, b, stage, board, card, keep, at = null) {
+/** 小窗和手机上的小卡：放在棋盘边缘的空位，避开选中与查看的单位和可操作的格子，不跟着鼠标走；放不下时只留名字和 HP */
+function placeCard(app, b, stage, board, card, keep) {
     if (!card.isConnected || card.hidden) return;
     const view = boardView(app, stage), { origin } = view;
     const index = v => v.y * b.w + v.x, weights = new Map();
@@ -1024,7 +1042,6 @@ function placeCard(app, b, stage, board, card, keep, at = null) {
         if (c.querySelector('.tsrpg-token')) weigh(i, 3);
     });
     keep.filter(Boolean).forEach(v => weigh(index(v), 40));
-    if (at) weigh(at[1] * b.w + at[0], 40);
     const avoid = [...weights].map(([i, k]) => [board.children[i].getBoundingClientRect(), k]);
     const best = () => {
         const { width: w, height: hgt } = card.getBoundingClientRect(), g = 4;
@@ -1041,17 +1058,16 @@ function placeCard(app, b, stage, board, card, keep, at = null) {
 }
 
 /** 地形小框：放在详情卡对面的角落，鼠标所在格和行动菜单占着时换一个角 */
-function placeTerrain(stage, board, card, box, cell) {
-    if (!box.isConnected) return;
-    const o = board.getBoundingClientRect(), { width: w, height: hgt } = box.getBoundingClientRect(), g = 8;
+function placeTerrain(view, stage, card, box, cell) {
+    const { width: w, height: hgt } = box.getBoundingClientRect(), g = 8;
     const avoid = [cell, card.hidden ? null : card, stage.querySelector('.tsrpg-act-menu'), ...stage.closest('.tsrpg-map').querySelectorAll('.tsrpg-map-float, .tsrpg-map-bar > *, .tsrpg-pinned > *')].filter(Boolean).map(el => el.getBoundingClientRect());
-    const spots = [[o.left + g, o.top + g], [o.right - w - g, o.top + g], [o.left + g, o.bottom - hgt - g], [o.right - w - g, o.bottom - hgt - g]];
+    const spots = [[view.l + g, view.t + g], [view.r - w - g, view.t + g], [view.l + g, view.b - hgt - g], [view.r - w - g, view.b - hgt - g]];
     const cost = ([x, y]) => avoid.filter(r => r.width && x < r.right && x + w > r.left && y < r.bottom && y + hgt > r.top).length;
-    const [x, y] = spots.reduce((best, s) => cost(s) < cost(best) ? s : best), origin = stage.getBoundingClientRect();
-    Object.assign(box.style, { left: `${x - origin.left}px`, top: `${y - origin.top}px` });
+    const [x, y] = spots.reduce((best, s) => cost(s) < cost(best) ? s : best);
+    Object.assign(box.style, { left: `${x - view.origin.left}px`, top: `${y - view.origin.top}px` });
 }
 
-/** 「状态」：宽窗口里固定在右下角，再点一次收起；小窗和手机上打开对话框 */
+/** 「状态」：宽窗口里固定在棋盘下角，再点一次收起；小窗和手机上打开对话框 */
 function showStatus(app, b, u) {
     if (app.settings.ui.layout === 'compact' || app.panel?.classList.contains('narrow')) return unitDialog(app, b, u);
     app.bs.status = app.bs.status === u.uid ? null : u.uid;
@@ -1060,10 +1076,10 @@ function showStatus(app, b, u) {
 
 const statusButton = (app, b, u) => button('状态', () => showStatus(app, b, u), { icon: 'fa-address-card', cls: app.bs.status === u.uid ? 'active' : '', title: '属性、技能、特质和状态的说明' });
 
-/** 固定在右下角的角色详情：立绘站在上沿，内容可以滚动，不会随鼠标移动 */
+/** 固定在棋盘下角的角色详情（角色在右半边时放左侧）：立绘站在上沿，内容可以滚动，不会随鼠标移动 */
 function statusPanel(app, b, u) {
     const art = portraitImg(u, 'stand'), notes = unitNotes(b, u);
-    return h('div.tsrpg-pinned', art ? h('div.tsrpg-pinned-art', art) : null,
+    return h(`div.tsrpg-pinned${u.x >= b.w / 2 ? '.at-left' : ''}`, art ? h('div.tsrpg-pinned-art', art) : null,
         h('div.tsrpg-pinned-box', { 'data-scroll': `status-${u.uid}`, role: 'region', 'aria-label': `${u.name}的状态` },
             button('', () => { app.bs.status = null; app.render(); }, { icon: 'fa-xmark', cls: 'tsrpg-card-more', title: '收起' }),
             unitCard(b, u, false, app.data.rules, false, false), skinButton(app, u), notes));
@@ -1277,8 +1293,9 @@ function renderActive(app, root, b) {
     // 回放中被击败的单位在倒下那一帧仍然显示（淡出）；战争迷雾中只显示看得见的单位
     const shown = (ui.playback ? b.units.filter(x => (x.hp > 0 && !x.retreated) || ui.playback.effects?.some(e => e.uid === x.uid && e.ko)) : E.alive(b))
         .filter(x => !fogView(b, ui) || E.visibleTo(b, 'P', x) || ui.playback?.effects?.some(e => e.uid === x.uid && e.ko));
+    const cell = app.cellFor(b.w, 0, b.h, 44); // 刚好放进窗口的格子大小，再乘以缩放倍数
     refs.board = renderBoard({
-        w: b.w, h: b.h, tiles: b.tiles, cell: app.cellFor(b.w, 0, b.h, 44),
+        w: b.w, h: b.h, tiles: b.tiles, cell: zoomedCell(cell, ui.zoom),
         terrain: battleTerrain(app, b),
         units: [...shown, ...ghostTokens(b, ui, shown)],
         marks: computeMarks(b, ui, activeItem(app, b)),
@@ -1305,14 +1322,16 @@ function renderActive(app, root, b) {
     const panel = !small && acts?.classList.contains('tsrpg-act-menu') ? null : acts;
 
     // 角色详情浮在棋盘空位上：平时是选中的单位，悬停时临时换成看的那个；棋盘太小放不下时退回棋盘外
-    const cell = app.cellFor(b.w, 0, b.h, 44), roomy = b.w * cell >= 260 && b.h * cell >= 180;
+    const roomy = b.w * cell >= 260 && b.h * cell >= 180;
     refs.slot = h(`div.${roomy ? 'tsrpg-float-card' : 'tsrpg-unit-slot'}${small ? '.small' : ''}`);
     if (roomy) stage.append(refs.slot);
     // 宽窗口：地形小框和详情卡分在左右两个角落
     if (roomy && !small) stage.append(h('div.tsrpg-terrain-box', refs.hoverInfo));
     ui.mapEl = null;
-    const place = (v, at) => small ? placeCard(app, b, stage, refs.board, refs.slot, [v, u], at) : dockCard(app, b, stage, refs.board, refs.slot, u, at);
-    const showCard = (v, at) => {
+    const place = v => small ? placeCard(app, b, stage, refs.board, refs.slot, [v, u]) : dockCard(app, b, stage, refs.board, refs.slot, v);
+    let current = null, pointer = null;
+    const showCard = v => {
+        current = v;
         const hidden = !v || ui.busy || ui.engagement || v === pinned;
         refs.slot.hidden = !!hidden;
         ui.mapEl?.classList[hidden ? 'remove' : 'add']('docked');
@@ -1321,20 +1340,23 @@ function renderActive(app, root, b) {
         // 浮动的卡片不拦截点击，所以上面不放按钮；详情从「状态」打开
         add(refs.slot, roomy ? small ? glanceCard(b, v) : infoCard(b, v, app.data.rules) : [unitCard(b, v, true, app.data.rules, true),
             button('', () => unitDialog(app, b, v), { icon: 'fa-circle-info', cls: 'tsrpg-card-more', title: '查看完整资料' })]);
-        if (roomy) place(v, at);
+        if (roomy) place(v);
     };
     // 操作提示贴在选中单位对面的边上，伤害预测贴在鼠标对面的边上，都不挡正在看的格子
     const upper = h('div.tsrpg-map-bar.top'), lower = h('div.tsrpg-map-bar.bottom');
     ui.showUnit = (v, at) => {
         if (!small && at) (at[1] >= b.h / 2 ? upper : lower).append(refs.preview);
-        showCard(v || u, at);
+        showCard(v || u);
+        pointer = at;
         if (!roomy || small || !at) return;
         globalThis.requestAnimationFrame?.(() => {
-            const box = stage.querySelector('.tsrpg-terrain-box');
-            if (!box?.isConnected) return;
-            if (v || u) place(v || u, at);
-            placeTerrain(stage, refs.board, refs.slot, box, refs.board.children[at[1] * b.w + at[0]]);
+            if (v || u) place(v || u);
+            terrainBox(at);
         });
+    };
+    const terrainBox = at => {
+        const box = stage.querySelector('.tsrpg-terrain-box');
+        if (at && box?.isConnected) placeTerrain(boardView(app, stage), stage, refs.slot, box, refs.board.children[at[1] * b.w + at[0]]);
     };
     showCard(u);
     if (roomy && !refs.slot.hidden) globalThis.requestAnimationFrame?.(() => place(u));
@@ -1346,6 +1368,26 @@ function renderActive(app, root, b) {
     const pending = b.pending.filter(e => e.type !== 'phase' || b.pending.length > 1);
     const toggle = (id, label, icon, title, cls = '') => button(label, () => { ui.drawer = ui.drawer === id ? null : id; app.render(); },
         { icon, title, cls: `${cls} ${ui.drawer === id ? 'active' : ''}`.trim() });
+    const wrap = h('div.tsrpg-board-wrap.view', stage);
+    refs.zoomLabel = h('button.menu_button.tsrpg-btn.tsrpg-zoom', { type: 'button', title: '恢复到适合窗口的大小', onclick: () => zoom.step(0) });
+    const cellOf = v => v && refs.board.children[v.y * b.w + v.x];
+    const zoom = boardZoom({
+        ui, wrap, board: refs.board, w: b.w, fit: cell, small, label: refs.zoomLabel, anchor: () => cellOf(u),
+        onTap: (x, y) => onCell(app, b, x, y),
+        relayout: () => {
+            const menu = stage.querySelector('.tsrpg-act-menu');
+            if (menu && u) placeMenu(app, b, u, stage, refs.board, menu);
+            if (pinned && ui.mapEl) placePinned(app, ui.mapEl, cellOf(pinned));
+            if (roomy && current && !refs.slot.hidden) place(current);
+            if (!small) terrainBox(pointer);
+        },
+    });
+    // 放大时保证看得见：回放中正在行动的单位，或刚刚换选的单位
+    const restoreView = () => {
+        const act = ui.playback?.effects?.find(e => e.x != null && e.y != null), key = act ? null : u?.uid || null;
+        zoom.restore(act ? cellOf(act) : key && key !== ui.focused ? cellOf(u) : null);
+        ui.focused = key;
+    };
     const hud = [
         h('div.tsrpg-topbar-info', ui.busy ? processStatus(app) : [
             h('b.tsrpg-turn', `第 ${b.turn} 回合`), status,
@@ -1353,6 +1395,10 @@ function renderActive(app, root, b) {
         h('div.tsrpg-btn-group',
             button('撤销', () => undo(app), { icon: 'fa-rotate-left', cls: 'icon', disabled: !ui.undo.length || !!ui.busy, title: '撤销上一步操作' }),
             button('结束回合', () => endTurn(app, b), { icon: 'fa-forward', cls: 'primary', disabled: !!b.result || b.phase !== 'player' || !!ui.busy })),
+        h('div.tsrpg-btn-group.zoom', { role: 'group', 'aria-label': '地图缩放' },
+            button('缩小', () => zoom.step(-1), { icon: 'fa-magnifying-glass-minus', cls: 'icon', title: `缩小地图${small ? '' : '（也可以用滚轮）'}` }),
+            refs.zoomLabel,
+            button('放大', () => zoom.step(1), { icon: 'fa-magnifying-glass-plus', cls: 'icon', title: `放大地图${small ? '（也可以用双指缩放）' : '（也可以用滚轮）'}；放大后按住地图拖动` })),
         h('div.tsrpg-btn-group.tools',
             b.llm?.proposals ? toggle('proposals', '剧情提议', 'fa-book-open-reader', '剧情同步提出的战场变化，等待确认', 'notice') : null,
             toggle('info', '战况', 'fa-bullseye', '任务、增援和双方角色'),
@@ -1368,13 +1414,19 @@ function renderActive(app, root, b) {
         add(root,
             drawer ? h('div.tsrpg-drawer', { 'data-scroll': 'drawer' }, drawer) : null,
             h('div.tsrpg-battle',
-                h('div.tsrpg-board-wrap', stage, cutIn(b, ui)),
+                wrap,
                 h('div.tsrpg-side',
                     growthPanel(app, b),
                     ui.busy ? null : ui.cheat ? manualPanel(app, b) : panel,
                     refs.preview,
                     roomy ? null : refs.slot,
                     refs.hoverInfo)));
+        restoreView();
+        const cut = cutIn(b, ui);
+        if (cut) { // 棋盘可能滚动过：横幅放在看得见的范围中间
+            if (ui.zoom > 1) Object.assign(cut.style, { left: `${wrap.scrollLeft}px`, right: 'auto', width: `${wrap.clientWidth}px`, top: `${wrap.scrollTop + wrap.clientHeight / 2}px` });
+            wrap.append(cut);
+        }
         return;
     }
     const cheatFloat = () => h('div.tsrpg-float-box', h('div.tsrpg-row', h('div.tsrpg-spacer'),
@@ -1385,14 +1437,18 @@ function renderActive(app, root, b) {
     add(edge, ui.busy || ui.cheat ? null : panel);
     add(lower, refs.preview, roomy ? null : [refs.slot, h('div.tsrpg-terrain-line', refs.hoverInfo)]);
     const map = h(`div.tsrpg-map${roomy && !refs.slot.hidden ? '.docked' : ''}`,
-        h('div.tsrpg-board-wrap', stage, cutIn(b, ui)),
+        wrap, cutIn(b, ui),
         upper, lower,
         pinned ? statusPanel(app, b, pinned) : null,
         h('div.tsrpg-map-float.left', { 'data-scroll': 'map-left' }, growthPanel(app, b), cheating && ui.cheatLeft ? cheatFloat() : null),
         h('div.tsrpg-map-float.right', { 'data-scroll': 'map-right' }, cheating && !ui.cheatLeft ? cheatFloat() : null, drawer));
     ui.mapEl = roomy ? map : null;
     add(root, map);
-    if (pinned) globalThis.requestAnimationFrame?.(() => placePinned(app, map));
+    restoreView();
+    if (pinned) globalThis.requestAnimationFrame?.(() => {
+        placePinned(app, map, refs.board.children[pinned.y * b.w + pinned.x]);
+        if (roomy && u && !refs.slot.hidden) place(u); // 固定面板换边后，再排一次旁边的面板
+    });
 }
 
 /** 从右上角按钮展开的内容；没有展开时返回 null */

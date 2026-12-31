@@ -5,7 +5,8 @@ import { kitIds, mapSkills } from './kit.js';
 import { setScript, scriptFrom, scriptRefs, scriptProblems, storyEffects } from './script.js';
 import { makeUnit, makeSkill, makeMap, makeWave, makeUnitType, makeTrait, uid } from './defaults.js';
 import { actionsOf, MAX_ACTIONS, MATCHUP_EFFECTS, isNeutralMatchup, EFFECTS, TRAIT_EFFECTS, TERRAIN_EFFECTS, terrainEffectSummary, MISSION_NAMES, usesZone, guardSettings, normalizeSkill, enterCost, validateMission, DEFAULT_VISION } from './engine.js';
-import { TILES, findTile, tileCatalog, terrainFromTile } from './tiles.js';
+import { TILES, findTile, tileCatalog, barrierCatalog, terrainFromTile } from './tiles.js';
+import { mapAdvice } from './map-check.js';
 import { growthConfig, canJoinSquad, isGrowing, canSetLevel, cleanLevel, ENEMY_RATE, GROWTH_FOCUS, XP_TRIGGERS } from './growth.js';
 import { experienceLines } from './experience.js';
 
@@ -79,7 +80,7 @@ export function designRules(rules = {}) {
         '  - 剧情先于胜负判定：最后的敌人倒下时触发的援军会让战斗继续。剧情里登场的单位也要写在 units 里，不必放进 placements。每张地图 2–5 个就够，让开场、转折和结局各有一段，不要打断太多次。',
         '- 关卡角色设定 roles（可省略）：某个单位只在这一关使用的立绘 look（单位已有的立绘名）和临时强化 boost（写法同剧情的 boost），登场时就生效，不影响其他关卡和角色资料。',
         '- 技能限制 roles[].kit（可省略）：角色登场时就不能用某些技能，例如没带武器潜入、被缴械、魔力被封。skills 写停用的技能名，all=true 停用全部原有技能，attack=true 停用普通攻击和反击，reason 写原因（会显示给玩家），add 给这一关临时使用的技能（写完整的技能，格式同 units[].skills，例如徒手格斗、捡来的短棍）。限制要符合处境，并留给玩家能过关的办法：给一两个临时技能，或在剧情里用 skills 效果让角色拿回武器（mode=unlock）。',
-        '- 潜入战：被发现之前，敌人不会攻击，只看得见面前 3 格宽、深度等于 vision 的矩形，不看背后和两侧；墙挡住视线，conceal 地形只在近处被看见。placements 里的敌人用 look 写初始朝向，patrol 写行动规律：still 不动，turn 每回合顺时针转 90 度，walk 每回合沿朝向走最多 2 格，走到 leg 格（0＝遇到障碍为止）或被挡住时用一回合掉头。我方行动结束时站在警戒范围里、或攻击敌人却没有击倒就会被发现。设计时用墙和树丛留出能躲的地方，让守卫的范围有空档，起始位置不能在警戒范围内，守卫 vision 3–4 为宜；一般都要写 fallback。look、patrol、leg 只在潜入战里有效，其他任务省略。',
+        '- 潜入战：被发现之前，敌人不会攻击，只看得见面前 3 格宽、深度等于 vision 的矩形，不看背后和两侧；墙挡住视线，conceal 地形只在近处被看见。placements 里的敌人用 look 写初始朝向，patrol 写行动规律：still 不动，turn 每回合顺时针转 90 度，walk 每回合沿朝向走最多 2 格，走到 leg 格（0＝遇到障碍为止）或被挡住时用一回合掉头。我方行动结束时站在警戒范围里、或攻击敌人却没有击倒就会被发现。设计时用墙和树丛留出能躲的地方，让守卫的范围有空档，起始位置不能在警戒范围内，守卫 vision 3–4 为宜；一般都要写 fallback。被发现并转入 fallback 后警报响起：敌人（包括之后的增援）一直知道我方位置，defensive 也会主动追击，stationary 仍守在原地，所以守卫数量要让我方正面打得过或逃得掉；mission.hunt=false 可以关闭持续追踪，让我方能甩掉追兵。look、patrol、leg 只在潜入战里有效，其他任务省略。',
         '- AI 行为 ai：aggressive 主动出击、defensive 原地迎击、stationary 固守不动、ranged 远程游击、flee 逃跑。',
         '- 技能 kind=support 为辅助，target 决定作用对象（tile＝传送到空地）；伤害技能的 power 为威力百分比。cooldown 为冷却回合。',
         `- 技能效果 type 只能从以下预设中选：${effectList(EFFECTS)}。`,
@@ -92,6 +93,9 @@ export function designRules(rules = {}) {
         '- 地图坐标 x、y 从 1 开始（x 列从左到右，y 行从上到下）。rows 的每个字符都必须出现在 legend 里，legend 的值是地形名（已有或本次新建的）。',
         '- 地形属性：moveCost 移动消耗；passable 步行可通过；flyable 飞行可通过；avoid 闪避加成%；defBonus 减伤%；healPct 回合回复%；visionBonus 视野加成；conceal 隐蔽距离（单位只能被这么近的敌人发现）；blockSight 遮挡视线。',
         `- 地形 tile 是格子的像素图，按外观选最接近的 id，没有合适的就省略（只显示颜色和符号）；数值仍要自己写。可选：${tileCatalog().join('；')}。`,
+        `- 地图不要做成全图可跑的空旷矩形。先定战场的轮廓，再放单位：用不可通过的自然地形勾出不规则的边界，并向场内伸出山脊、崖角、水面或密林，把战场分成 2–4 块，用 1–3 格宽的隘口、桥、浅滩相连。不可通过的格子一般占全图 15%–35%，成片摆放，不要零星撒点，也不要只沿四边围一圈。可用：${barrierCatalog().join('；')}。`,
+        '- 双方之间至少留两条长短或险易不同的路线（例如正面的隘口和绕远的林间小路），要紧处配上高地、掩体。每个地面单位、增援点和目标区域都要走得到；写完 rows 后逐行检查通路没有被封死。岩壁、密林会挡住视线，陡坡、湖泊、深谷不挡，远程单位可以隔着射击；飞行单位能越过它们，但越不过人造的墙和洞窟岩壁。',
+        '- 室内地图用墙隔出大小不一的房间和走廊，用门、窗连通，再按房间用途摆家具：柜台、沙发、木箱当掩体，衣柜、石柱、书架挡路又挡视线。家具会自动垫上周围的地板；相邻的同种床、沙发、柜台、桌子会连成一件。',
         '- 单位放在能站立的格子上，不要两个单位放在同一格；我方通常在一侧，敌方在另一侧，留出接敌的空间。',
         '- 玩家本人的单位 aliases 写 {{user}}，角色卡主角的单位写 {{char}}（可以再加其他称呼）：聊天 AI 靠它把棋子和人物对上，头像也会自动使用。hero=true 指定叙述时聚焦的主角，只有主角的 aliases 没写 {{user}} 时才需要，最多一个。',
         ...growthRules(),
@@ -132,7 +136,7 @@ export const SCHEMA = `{
     "legend": { "字符": "地形名" }, "rows": ["每行正好 w 个字符，共 h 行"],
     "placements": [{ "unit": "单位名", "x": 1, "y": 1, "level": 0, "look": "up|right|down|left", "patrol": "still|turn|walk", "leg": 0 }],
     "levels": { "enemy": 0, "ally": 0 },
-    "mission": { "type": "annihilate|defend|assault|escape|escort|capture|chase|stealth", "turns": 0, "lossLimit": 1, "need": 1, "hold": 2,
+    "mission": { "type": "annihilate|defend|assault|escape|escort|capture|chase|stealth", "turns": 0, "lossLimit": 1, "need": 1, "hold": 2, "hunt": true,
       "fallback": { "type": "annihilate|defend|assault|escape|escort|capture|chase", "turns": 0, "lossLimit": 1, "need": 1, "hold": 2, "noReward": false } },
     "zone": [{ "x": 12, "y": 3, "w": 1, "h": 3 }],
     "fog": { "enabled": false, "ai": true },
@@ -282,11 +286,11 @@ function uniqueName(name, taken) {
  * @param {object} raw parseDesignReply 的结果
  * @param {object} profile 当前资料卡
  * @param {{entries?: {book:string, uid:number, label:string, keys:string[]}[]}} [opt] 世界书条目，用于绑定 wbEntry
- * @returns {{unitTypes:object[], terrains:object[], units:object[], maps:object[], warnings:string[]}}
+ * @returns {{unitTypes:object[], terrains:object[], units:object[], maps:object[], warnings:string[], tips:string[]}} tips：布局上的建议，内容没有被改动
  */
 export function normalizeDesign(raw, profile, { entries = [] } = {}) {
     const warnings = [];
-    const out = { unitTypes: [], terrains: [], units: [], maps: [], warnings };
+    const out = { unitTypes: [], terrains: [], units: [], maps: [], warnings, tips: [] };
     const findBy = (list, name) => list.find(x => x.name === name) || list.find(x => str(x.name).toLowerCase() === str(name).toLowerCase());
     // 新内容与已有内容重名时会改名；设计内的引用仍按模型给出的原名优先指向新内容
     const original = new Map();
@@ -468,7 +472,7 @@ export function missionFrom(m = {}) {
 
 function goalFrom(m) {
     return { type: pick(m.type, Object.keys(MISSION_NAMES), 'annihilate'), turns: int(m.turns, 0, 0, 99), ...(['defend', 'escort', 'chase'].includes(m.type) ? { lossLimit: int(m.lossLimit, 1, 1, 99) } : {}),
-        ...(['escape', 'stealth'].includes(m.type) ? { need: int(m.need, 1, 0, 99) } : {}), ...(m.type === 'capture' ? { hold: int(m.hold, 2, 1, 99) } : {}) };
+        ...(['escape', 'stealth'].includes(m.type) ? { need: int(m.need, 1, 0, 99) } : {}), ...(m.type === 'stealth' && !bool(m.hunt, true) ? { hunt: false } : {}), ...(m.type === 'capture' ? { hold: int(m.hold, 2, 1, 99) } : {}) };
 }
 
 /** 单独指定的关卡等级 */
@@ -570,6 +574,7 @@ function mapFrom(r, profile, out, { terrainRef, unitRef, typeRef, warnings }) {
     const units = [...(profile.units || []), ...out.units];
     const problems = [...validateMission(map, units, terrains), ...scriptProblems(map, units, Object.values(terrains))];
     problems.forEach(p => warnings.push(`${label}：${p}`));
+    out.tips.push(...mapAdvice(map, units, Object.values(terrains)).map(x => `${label}：${x}`));
     return map;
 }
 

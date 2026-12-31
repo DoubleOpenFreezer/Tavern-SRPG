@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { TILES, TILE_REGIONS, tileUrl, tileFrame, terrainFromTile, addRegionTerrains, tileBlends, edgeUrl, BLEND_GROUNDS } from '../src/tiles.js';
+import { TILES, TILE_REGIONS, tileUrl, tileFrame, terrainFromTile, addRegionTerrains, tileBlends, tileBase, barrierCatalog, edgeUrl, BLEND_GROUNDS } from '../src/tiles.js';
 import { DEFAULT_TERRAINS, makeProfile } from '../src/defaults.js';
 import { TERRAIN_EFFECTS } from '../src/engine.js';
 import { normalizeDesign } from '../src/designer.js';
@@ -21,7 +21,7 @@ test('区域地形：数值完整、效果可用，重复添加会跳过已有�
     let n = 0;
     const list = structuredClone(DEFAULT_TERRAINS);
     const added = addRegionTerrains(list, 'volcano', () => `t${n++}`);
-    assert.deepEqual(added.map(t => t.name), ['火山岩地', '灼热裂隙', '黑曜岩丘', '火山口']); // 熔岩自带
+    assert.deepEqual(added.map(t => t.name), ['火山岩地', '灼热裂隙', '黑曜岩丘', '火山口', '玄武岩壁']); // 熔岩自带
     assert.equal(addRegionTerrains(list, 'volcano', () => 'x').length, 0);
     for (const region of Object.keys(TILE_REGIONS)) addRegionTerrains(list, region, () => `t${n++}`);
     assert.equal(new Set(list.map(t => t.name)).size, list.length);
@@ -69,4 +69,29 @@ test('旧资料卡：未改动的自带地形配图，改过或自定义的保�
 test('AI 设计的地形：接受 id 或中文名，按地形名兜底，未知的留空', () => {
     const d = normalizeDesign({ terrains: [{ name: '焦土', tile: 'ash_ground' }, { name: '潮间带', tile: '浅水' }, { name: '沙滩' }, { name: '虚空', tile: 'constructor' }] }, makeProfile());
     assert.deepEqual(d.terrains.map(t => t.tile), ['ash_ground', 'shallow', 'beach_sand', '']);
+});
+
+test('家具：垫周围的地板，椅子朝桌子，衣柜背靠墙', () => {
+    const T = Object.fromEntries(Object.entries({ a: 'tatami', w: 'wood_floor', W: 'indoor_wall', c: 'chair', t: 'table', k: 'wardrobe', N: 'window', p: 'plant' }).map(([k, id]) => [k, terrainFromTile(id, id)]));
+    const at = rows => (i, j) => T[rows[j]?.[i]];
+    const frame = (rows, x, y) => tileFrame(T[rows[y][x]], x, y, at(rows)), base = (rows, x, y) => tileBase(T[rows[y][x]], x, y, at(rows));
+    assert.equal(base(['aaa', 'apw', 'aaa'], 1, 1), 'tatami');
+    assert.equal(base(['aa'], 0, 0), ''); // 地板自己不用垫
+    assert.equal(base(['pppp', 'pppp', 'aaaa'], 1, 0), 'tatami'); // 隔一格也能找到
+    assert.equal(base(['W'], 0, 0) + base(['p'], 0, 0), 'wood_floor');
+    assert.deepEqual([frame(['ct'], 0, 0), frame(['tc'], 1, 0), frame(['c', 't'], 0, 0), frame(['t', 'c'], 0, 1)], [1, 3, 2, 0]);
+    assert.deepEqual([frame(['W', 'k'], 0, 1), frame(['Wk'], 1, 0), frame(['k', 'W'], 0, 0), frame(['aka'], 1, 0)], [2, 1, 0, 2]);
+    assert.equal(frame(['aaa', 'WNW', 'aaa'], 1, 1) % 2, 1); // 窗顺着左右的墙
+});
+
+test('自然屏障：每个户外区域都有，步行过不去；洞窟岩壁连飞行也过不去', () => {
+    const names = barrierCatalog().flatMap(l => l.split('：')[1].split('、')), all = Object.values(TILES);
+    assert.equal(barrierCatalog().length, 7);
+    for (const n of names) assert.equal(all.find(t => t.name === n).stats.passable, false, n);
+    for (const id of ['cliff', 'slope', 'thicket']) { // 自带地形与预设数值一致
+        const { id: _, ...own } = DEFAULT_TERRAINS.find(t => t.id === id), { id: __, ...preset } = terrainFromTile(id, id);
+        assert.deepEqual(own, preset);
+    }
+    assert.equal(TILES.cliff.stats.flyable, true);
+    assert.equal(TILES.cave_wall.stats.flyable, false);
 });

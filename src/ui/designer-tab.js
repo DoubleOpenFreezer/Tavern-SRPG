@@ -563,6 +563,7 @@ function resultSection(app, ds) {
         h('div.tsrpg-section-title', h('i.fa-solid.fa-clipboard-check'), ` 设计结果：${designSummary(d)}`),
         ds.error ? h('div.tsrpg-warn', ds.error) : null,
         d.warnings.length ? h('details.tsrpg-design-warnings', h('summary.tsrpg-warn', `${d.warnings.length} 处已自动修正或忽略`), h('ul', d.warnings.map(w => h('li', w)))) : null,
+        d.tips?.length ? h('div.tsrpg-warn', d.tips.map(x => h('div', h('i.fa-solid.fa-map'), ` ${x}`)), h('small.tsrpg-muted', '可以在下方写修改意见让 AI 重做，或导入后在地图页调整。')) : null,
         ['maps', 'units', 'terrains', 'unitTypes'].map(k => d[k].length ? [
             h('div.tsrpg-list-group', DESIGN_LABELS[k]),
             d[k].map(item => itemRow(app, ds, k, item, d, types)),

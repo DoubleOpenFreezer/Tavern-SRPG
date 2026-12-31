@@ -31,7 +31,7 @@ const TUNE_SCHEMA = `{
   "units": ${GROWTH_SCHEMA.replace(/\n/g, '\n  ')},
   "maps": [{
     "map": "要修改的已有地图名", "reason": "为什么这样改",
-    "mission": { "type": "annihilate|defend|assault|escape|escort|capture|chase|stealth", "turns": 0, "lossLimit": 1, "need": 1, "hold": 2, "fallback": { 次要目标，格式同下方 maps[].mission.fallback；写 null 取消，不改就省略 } },
+    "mission": { "type": "annihilate|defend|assault|escape|escort|capture|chase|stealth", "turns": 0, "lossLimit": 1, "need": 1, "hold": 2, "hunt": true, "fallback": { 次要目标，格式同下方 maps[].mission.fallback；写 null 取消，不改就省略 } },
     "zone": [ 完整的目标区域，会取代原来的；格式同下方 maps[].zone；不改就省略 ],
     "fog": { "enabled": false, "ai": true },
     "levels": { "enemy": 0, "ally": 0 },
@@ -152,7 +152,7 @@ function mapUpdate(r, map, profile, design, warnings) {
             scriptProblems(after, units, profile.terrains || []).forEach(p => warnings.push(`${label}：${p}`));
         }
     }
-    const goal = m => `${MISSION_NAMES[m?.type] || MISSION_NAMES.annihilate}${Number(m?.turns) ? ` ${m.turns} 回合` : ''}${['defend', 'escort', 'chase'].includes(m?.type) && Number(m.lossLimit) > 1 ? `，${{ defend: '失守', escort: '倒下', chase: '逃脱' }[m.type]} ${m.lossLimit} 个算失败` : ''}${['escape', 'stealth'].includes(m?.type) ? `，${(m.need ?? 1) ? `${m.need ?? 1} 人` : '全员'}抵达` : ''}${m?.type === 'capture' ? `，控制 ${m.hold ?? 2} 回合` : ''}`;
+    const goal = m => `${MISSION_NAMES[m?.type] || MISSION_NAMES.annihilate}${Number(m?.turns) ? ` ${m.turns} 回合` : ''}${['defend', 'escort', 'chase'].includes(m?.type) && Number(m.lossLimit) > 1 ? `，${{ defend: '失守', escort: '倒下', chase: '逃脱' }[m.type]} ${m.lossLimit} 个算失败` : ''}${['escape', 'stealth'].includes(m?.type) ? `，${(m.need ?? 1) ? `${m.need ?? 1} 人` : '全员'}抵达` : ''}${m?.type === 'stealth' && m.hunt === false ? '，被发现后可以甩掉追兵' : ''}${m?.type === 'capture' ? `，控制 ${m.hold ?? 2} 回合` : ''}`;
     const mission = m => `${goal(m)}${m?.fallback ? `；失败后转入${goal(m.fallback)}${m.fallback.noReward ? '（不发奖励）' : ''}` : ''}`;
     if (mission(after.mission) !== mission(map.mission)) lines.unshift(`任务：${mission(map.mission)} → ${mission(after.mission)}`);
     else after.mission = structuredClone(map.mission);
