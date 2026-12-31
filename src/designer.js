@@ -79,7 +79,7 @@ export function designRules(rules = {}) {
         '  - 剧情先于胜负判定：最后的敌人倒下时触发的援军会让战斗继续。剧情里登场的单位也要写在 units 里，不必放进 placements。每张地图 2–5 个就够，让开场、转折和结局各有一段，不要打断太多次。',
         '- 关卡角色设定 roles（可省略）：某个单位只在这一关使用的立绘 look（单位已有的立绘名）和临时强化 boost（写法同剧情的 boost），登场时就生效，不影响其他关卡和角色资料。',
         '- 技能限制 roles[].kit（可省略）：角色登场时就不能用某些技能，例如没带武器潜入、被缴械、魔力被封。skills 写停用的技能名，all=true 停用全部原有技能，attack=true 停用普通攻击和反击，reason 写原因（会显示给玩家），add 给这一关临时使用的技能（写完整的技能，格式同 units[].skills，例如徒手格斗、捡来的短棍）。限制要符合处境，并留给玩家能过关的办法：给一两个临时技能，或在剧情里用 skills 效果让角色拿回武器（mode=unlock）。',
-        '- 潜入战：被发现之前，敌人不会攻击，只看得见面前 3 格宽、深度等于 vision 的矩形，不看背后和两侧；墙挡住视线，conceal 地形只在近处被看见。placements 里的敌人用 look 写初始朝向，patrol 写行动规律：still 不动，turn 每回合顺时针转 90 度，walk 每回合沿朝向走最多 2 格，走到 leg 格（0＝遇到障碍为止）或被挡住时用一回合掉头。我方行动结束时站在警戒范围里、或攻击敌人却没有击倒就会被发现。设计时用墙和树丛留出能躲的地方，让守卫的范围有空档，起始位置不能在警戒范围内，守卫 vision 3–4 为宜；一般都要写 fallback。look、patrol、leg 只在潜入战里有效，其他任务省略。',
+        '- 潜入战：被发现之前，敌人不会攻击，只看得见面前 3 格宽、深度等于 vision 的矩形，不看背后和两侧；墙挡住视线，conceal 地形只在近处被看见。placements 里的敌人用 look 写初始朝向，patrol 写行动规律：still 不动，turn 每回合顺时针转 90 度，walk 每回合沿朝向走最多 2 格，走到 leg 格（0＝遇到障碍为止）或被挡住时用一回合掉头。我方行动结束时站在警戒范围里、或攻击敌人却没有击倒就会被发现。设计时用墙和树丛留出能躲的地方，让守卫的范围有空档，起始位置不能在警戒范围内，守卫 vision 3–4 为宜；一般都要写 fallback。被发现并转入 fallback 后警报响起：敌人（包括之后的增援）一直知道我方位置，defensive 也会主动追击，stationary 仍守在原地，所以守卫数量要让我方正面打得过或逃得掉；mission.hunt=false 可以关闭持续追踪，让我方能甩掉追兵。look、patrol、leg 只在潜入战里有效，其他任务省略。',
         '- AI 行为 ai：aggressive 主动出击、defensive 原地迎击、stationary 固守不动、ranged 远程游击、flee 逃跑。',
         '- 技能 kind=support 为辅助，target 决定作用对象（tile＝传送到空地）；伤害技能的 power 为威力百分比。cooldown 为冷却回合。',
         `- 技能效果 type 只能从以下预设中选：${effectList(EFFECTS)}。`,
@@ -131,7 +131,7 @@ export const SCHEMA = `{
     "legend": { "字符": "地形名" }, "rows": ["每行正好 w 个字符，共 h 行"],
     "placements": [{ "unit": "单位名", "x": 1, "y": 1, "level": 0, "look": "up|right|down|left", "patrol": "still|turn|walk", "leg": 0 }],
     "levels": { "enemy": 0, "ally": 0 },
-    "mission": { "type": "annihilate|defend|assault|escape|escort|capture|chase|stealth", "turns": 0, "lossLimit": 1, "need": 1, "hold": 2,
+    "mission": { "type": "annihilate|defend|assault|escape|escort|capture|chase|stealth", "turns": 0, "lossLimit": 1, "need": 1, "hold": 2, "hunt": true,
       "fallback": { "type": "annihilate|defend|assault|escape|escort|capture|chase", "turns": 0, "lossLimit": 1, "need": 1, "hold": 2, "noReward": false } },
     "zone": [{ "x": 12, "y": 3, "w": 1, "h": 3 }],
     "fog": { "enabled": false, "ai": true },
@@ -466,7 +466,7 @@ export function missionFrom(m = {}) {
 
 function goalFrom(m) {
     return { type: pick(m.type, Object.keys(MISSION_NAMES), 'annihilate'), turns: int(m.turns, 0, 0, 99), ...(['defend', 'escort', 'chase'].includes(m.type) ? { lossLimit: int(m.lossLimit, 1, 1, 99) } : {}),
-        ...(['escape', 'stealth'].includes(m.type) ? { need: int(m.need, 1, 0, 99) } : {}), ...(m.type === 'capture' ? { hold: int(m.hold, 2, 1, 99) } : {}) };
+        ...(['escape', 'stealth'].includes(m.type) ? { need: int(m.need, 1, 0, 99) } : {}), ...(m.type === 'stealth' && !bool(m.hunt, true) ? { hunt: false } : {}), ...(m.type === 'capture' ? { hold: int(m.hold, 2, 1, 99) } : {}) };
 }
 
 /** 单独指定的关卡等级 */

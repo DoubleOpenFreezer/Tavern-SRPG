@@ -120,7 +120,15 @@ const WATCH_SIDE = 1;
 
 /** 该阵营（P＝我方与友军，E＝敌方）是否受战争迷雾限制 */
 export function fogOn(b, teamKey = 'P') {
-    return !!b?.fog?.enabled && (teamKey === 'P' || b.fog.ai !== false);
+    return !!b?.fog?.enabled && (teamKey === 'P' || (b.fog.ai !== false && !hunting(b)));
+}
+
+/** 潜入失败、警报已响：敌人一直知道我方位置并主动追击（潜入战的 hunt 设为 false 时关闭） */
+export const hunting = b => b?.primary?.type === 'stealth' && b.primary.hunt !== false;
+
+/** 警报响起后，原地迎击和本来就在走动巡逻的敌人也会追出去；固守不动、远程游击、逃跑不变 */
+function rouse(u) {
+    if (team(u) === 'E' && !u.object && (u.ai === 'defensive' || (u.ai === 'stationary' && u.patrol === 'walk'))) u.ai = 'aggressive';
 }
 
 export function blocksSight(t) {
@@ -222,7 +230,7 @@ export function reveal(b, ...units) {
 
 /**
  * 情报：各阵营记得的敌人位置（最后发现位置）。看到时更新；再次看到原位置却没有人时忘掉。
- * AI 受迷雾限制时，看不到任何敌人就朝这些位置搜索。
+ * AI 受迷雾限制时，看不到任何敌人就朝这些位置搜索；敌方扑空后记下踪迹（trail），在附近再搜几回合。
  */
 export function updateIntel(b) {
     if (!b?.fog?.enabled) return;
@@ -230,13 +238,13 @@ export function updateIntel(b) {
     for (const T of ['P', 'E']) {
         const memo = b.intel[T] ||= {};
         if (!fogOn(b, T)) continue;
-        const eyes = viewers(b, T);
+        const eyes = viewers(b, T), trail = T === 'E' ? b.trail ||= {} : {};
         for (const f of b.units) {
             if (team(f) === T || f.object) continue;
             const known = memo[f.uid];
-            if (f.hp <= 0 || f.retreated) delete memo[f.uid];
-            else if (visibleTo(b, T, f)) memo[f.uid] = { x: f.x, y: f.y, turn: b.turn };
-            else if (known && eyes.some(v => spotsAt(b, v, known.x, known.y))) delete memo[f.uid];
+            if (f.hp <= 0 || f.retreated) { delete memo[f.uid]; delete trail[f.uid]; }
+            else if (visibleTo(b, T, f)) { memo[f.uid] = { x: f.x, y: f.y, turn: b.turn }; delete trail[f.uid]; }
+            else if (known && eyes.some(v => spotsAt(b, v, known.x, known.y))) { delete memo[f.uid]; trail[f.uid] = { x: known.x, y: known.y, turn: b.turn }; }
         }
     }
 }
@@ -244,7 +252,7 @@ export function updateIntel(b) {
 /** 开启迷雾时初始化情报：敌方知道我方的布阵位置，我方只知道看得见的敌人 */
 export function initFog(b) {
     if (!b.fog?.enabled) return;
-    b.intel = { P: {}, E: {} };
+    b.intel = { P: {}, E: {} }; b.trail = {};
     for (const u of alive(b)) if (team(u) === 'P' && !u.object) b.intel.E[u.uid] = { x: u.x, y: u.y, turn: b.turn };
     updateIntel(b);
 }
@@ -1596,14 +1604,16 @@ function shiftMission(b, reason, events) {
     const next = b.mission?.fallback;
     if (!next || !alive(b).some(u => u.side === 'player' && !u.object)) return false;
     const from = b.mission.type, { noReward, ...mission } = next, turns = Math.max(0, Number(next.turns) || 0);
-    b.primary = { type: from, reason, turn: b.turn };
+    b.primary = { type: from, reason, turn: b.turn, ...(b.mission.hunt === false ? { hunt: false } : {}) };
+    const hunt = hunting(b);
+    if (hunt) b.units.forEach(rouse);
     b.mission = { ...mission, turns: turns ? b.turn + turns : 0 }; // 次要目标的回合数从转入时算起
     b.hold = 0;
     if (noReward) delete b.rewardNote;
     for (const u of b.units) for (const k of ['look', 'patrol', 'leg', 'post', 'alarmed']) delete u[k];
-    // 警报响起：敌人知道我方现在的位置
+    // 警报响起：敌人知道我方现在的位置（不持续追踪时，之后只能靠视野和搜索）
     if (from === 'stealth' && b.intel) for (const u of alive(b)) if (team(u) === 'P' && !u.object) b.intel.E[u.uid] = { x: u.x, y: u.y, turn: b.turn };
-    events.push({ type: 'shift', turn: b.turn, from, to: next.type, reason, turns });
+    events.push({ type: 'shift', turn: b.turn, from, to: next.type, reason, turns, ...(hunt ? { hunt } : {}) });
     return true;
 }
 
@@ -1876,9 +1886,33 @@ function advanceGoals(b, unit) {
     return first.length ? first : goalTargets(b, unit);
 }
 
-/** 战争迷雾中看不到敌人时：前往最后发现敌人的位置搜索（没有情报时原地警戒） */
+/** 战争迷雾中看不到敌人时：前往最后发现敌人的位置；敌方扑空后在附近继续搜索，仍没有线索才原地警戒 */
 function searchTargets(b, unit) {
-    return lastSeen(b, team(unit)).map(g => ({ uid: g.unit.uid, name: `${g.unit.name}的最后发现位置`, x: g.x, y: g.y, ghost: true }));
+    const seen = lastSeen(b, team(unit)).map(g => ({ uid: g.unit.uid, name: `${g.unit.name}的最后发现位置`, x: g.x, y: g.y, ghost: true }));
+    return seen.length || team(unit) !== 'E' ? seen : trailTargets(b, unit);
+}
+const SEARCH_TURNS = 3;
+
+/** 扑空后的搜索：每条踪迹选一个还没被看到、对方可能走到的格子。只用踪迹推测，不看真实位置 */
+function trailTargets(b, unit) {
+    if (!fogOn(b, 'E')) return [];
+    const fresh = Object.entries(b.trail || {}).filter(([uid, t]) => b.turn - t.turn < SEARCH_TURNS && getUnit(b, uid)?.hp > 0);
+    if (!fresh.length) return [];
+    const eyes = viewers(b, 'E'), field = distanceField(b, unit, [[unit.x, unit.y]]), dark = [], out = [];
+    for (let y = 0; y < b.h; y++) for (let x = 0; x < b.w; x++) {
+        const far = field[y * b.w + x];
+        if (isFinite(far) && isFinite(enterCost(b, unit, x, y)) && !eyes.some(v => spotsAt(b, v, x, y))) dark.push({ x, y, far });
+    }
+    for (const [uid, t] of fresh) {
+        const foe = getUnit(b, uid), range = stat(foe, 'mov') * (b.turn - t.turn + 1);
+        let best = null;
+        for (const p of dark) {
+            const d = dist(p.x, p.y, t.x, t.y), v = d + p.far * 0.25;
+            if (d <= range && (!best || v < best.v)) best = { ...p, v };
+        }
+        if (best) out.push({ uid, name: `${foe.name}可能的藏身处`, x: best.x, y: best.y, ghost: true });
+    }
+    return out;
 }
 
 function fieldDist(b, field, t) {
@@ -2272,6 +2306,7 @@ export function spawnWave(b, w, story = false) {
         const u = makeBattleUnit(atLevel(def, level), `r${b.nextUid++}`, story && !(Number(w.count) > 1) && !b.units.some(x => x.name === def.name) ? def.name : `${def.name}·增援${b.spawnCount[def.id]}`, pos[0], pos[1]);
         if (sneaking(b) && team(u) === 'E') Object.assign(u, guardFields(u, b.w));
         takeRole(b, u);
+        if (hunting(b)) rouse(u);
         u.acted = !(story && side === 'player' && b.phase === 'player'); // 增援出现的回合不行动
         b.units.push(u);
         spawned.push(ref(u));

@@ -92,7 +92,11 @@ test('AI 受迷雾限制：看不到敌人时前往最后发现位置搜索，�
     g.x = 1; g.y = 2;
     E.updateIntel(b);
     assert.ok(!b.intel.E[p.uid], '到达后发现人已经不在');
-    assert.deepEqual(E.goalTargets(b, g), [], '没有情报时原地警戒');
+    const guess = E.goalTargets(b, g);
+    assert.deepEqual([guess.length, guess[0].ghost], [1, true], '扑空后在附近没看过的地方继续搜索');
+    assert.ok(Math.abs(guess[0].x) + Math.abs(guess[0].y - 2) <= 4 && Math.abs(guess[0].x - g.x) + Math.abs(guess[0].y - g.y) > 2);
+    b.turn += 3;
+    assert.deepEqual(E.goalTargets(b, g), [], '一直没有线索时原地警戒');
     b.fog.ai = false;
     assert.deepEqual(E.goalTargets(b, g), [p]);
 });
