@@ -61,6 +61,29 @@ test('attack, attacked, kill and turn change the value within bounds', () => {
     assert.equal(full[0].unit, hero);
 });
 
+test('gains can require a hit, real HP loss, or scale with the damage', () => {
+    const { b, p } = setup({ gains: { hit: 1, hurt: 20 } });
+    const [hero, , , foe] = b.units;
+    const base = E.doAttack(b, foe, hero, rules, () => 0.5, 'none');
+    const after = (over, gains) => {
+        hero.gauges[0].value = 0; hero.hp = 60; Object.assign(p.gauges[0], { gains });
+        applyGauges(b, [{ ...base, hit: true, hpBefore: 60, ...over }], p);
+        return hero.gauges[0].value;
+    };
+    const miss = { hit: false, damage: 0 }, shield = { damage: 15, absorbed: 15 }, wound = { damage: 15 };
+    assert.deepEqual([miss, shield, wound].map(x => after(x, { attacked: 10 })), [10, 10, 10]);
+    assert.deepEqual([miss, shield, wound].map(x => after(x, { hurt: 20 })), [0, 0, 20]);
+    assert.deepEqual([miss, shield, wound, { damage: 21, absorbed: 15 }].map(x => after(x, { hurtPct: 10 })), [0, 0, 25, 10]);
+    assert.deepEqual([miss, shield, wound].map(x => after(x, { dodge: 5 })), [5, 0, 0]);
+    // 技能：命中只算一次；没打中不算命中
+    const skill = results => ({ type: 'skill', actor: E.ref(hero), skill: { kind: 'physical' }, results: results.map(r => ({ target: E.ref(foe), hpBefore: 60, damage: 0, ...r })) });
+    const cast = results => { hero.gauges[0].value = 0; p.gauges[0].gains = { hit: 7 }; applyGauges(b, [skill(results)], p); return hero.gauges[0].value; };
+    assert.deepEqual([cast([{ missed: true }]), cast([{ damage: 5 }, { damage: 5 }, { missed: true }])], [0, 7]);
+    // 没有填写的新判定不留字段
+    assert.deepEqual(Object.keys(makeGauge().gains), ['attack', 'attacked', 'kill', 'support', 'turn']);
+    assert.equal(makeGauge({ gains: { hurt: 20 } }).gains.hurt, 20);
+});
+
 test('skills spend the gauge; units without it are not limited', () => {
     const { b } = setup();
     const [hero, extra, , foe] = b.units, ult = hero.skills[0];
@@ -91,7 +114,7 @@ test('cost above the maximum still works, playtest runs, removal clears costs', 
 test('creator design supports gauges and costs with round trip and errors', () => {
     const raw = { format: DESIGN_FORMAT, name: 'x',
         units: [{ name: '艾琳', side: 'player', squad: true, skills: [{ name: '奥义', kind: 'physical', power: 300, cost: { gauge: '奥义条', amount: 80 } }] }, { name: '狼', side: 'enemy' }],
-        gauges: [{ name: '奥义条', max: 100, start: 'zero', gains: { attack: 20, turn: -5 }, units: ['艾琳'] }] };
+        gauges: [{ name: '奥义条', max: 100, start: 'zero', gains: { attack: 20, hurt: 15, hurtPct: 0, turn: -5 }, units: ['艾琳'] }] };
     const { profile, errors } = buildFromDesign(raw);
     assert.deepEqual(errors, []);
     assert.deepEqual(profile.units[0].skills[0].cost, { gauge: profile.gauges[0].id, amount: 80 });

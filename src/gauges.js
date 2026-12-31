@@ -6,9 +6,14 @@ import { inSquad } from './growth.js';
 import { uid, makeSkill } from './defaults.js';
 
 export const GAUGE_START = { zero: '从 0 开始', full: '一开始就是满的' };
+/** 可以同时使用，分别计算。opt：为 0 时不保留字段，已有角色卡的指纹不变 */
 export const GAUGE_TRIGGERS = {
     attack: { name: '攻击敌人', help: '普通攻击、伤害技能或反击；没打中也算，范围技能算一次' },
-    attacked: { name: '被敌人攻击', help: '包括替同伴援护和被反击；没被打中也算' },
+    hit: { name: '命中敌人', help: '打中才算，范围技能算一次', opt: true },
+    attacked: { name: '被敌人攻击', help: '只要被攻击就算，没被打中、没受伤也算' },
+    hurt: { name: '被攻击并受伤', help: '真正损失 HP 才算；未命中、被临时HP全部挡下都不算', opt: true },
+    hurtPct: { name: '每损失 10% HP', help: '被攻击时按伤势计算：填 10 时，损失最大HP 的 25% 变化 25', opt: true },
+    dodge: { name: '躲开攻击', help: '敌人的攻击没有打中', opt: true },
     kill: { name: '消灭敌人', help: '每消灭一个，与「攻击敌人」分别计算' },
     support: { name: '使用辅助技能', help: '' },
     turn: { name: '每回合开始', help: '从第 2 回合的我方阶段开始' },
@@ -125,7 +130,7 @@ function syncSpecials(b, u, gauges, names) {
 export const GAUGE_PRESETS = {
     burst: { name: '奥义条', icon: '🔥', color: '#e8833a', max: 100, start: 'zero', gains: { attack: 20, attacked: 10, kill: 20 }, desc: '战斗中积攒的气势，蓄满后可以施展奥义。',
         hint: '用神态与气势的变化表现，没有蓄满时不要写出施展奥义。', levels: { full: '气势达到顶点', high: '气势正在高涨', low: '刚开始积攒气势', empty: '气势还没有积攒起来' } },
-    rage: { name: '怒气', icon: '💢', color: '#d6453f', max: 100, start: 'zero', gains: { attack: 15, attacked: 20, kill: 10 }, desc: '战斗中累积的怒火：留着能提高攻击力，也可以一口气用掉，施展杀招。',
+    rage: { name: '怒气', icon: '💢', color: '#d6453f', max: 100, start: 'zero', gains: { attack: 15, hurt: 20, kill: 10 }, desc: '战斗中累积的怒火：留着能提高攻击力，也可以一口气用掉，施展杀招。',
         hint: '怒气越高，攻势越猛烈；施展杀招后怒火平息。', levels: { full: '怒火达到顶点', high: '怒火中烧', low: '开始动怒', empty: '心情平静' },
         buffs: [{ type: 'atk_up', value: 30, mode: 'scale' }], specials: [SPECIAL_PRESETS.self.make({ max: 100 })] },
     mp: { name: 'MP', icon: '💧', color: '#3f7fd6', max: 100, start: 'full', gains: { turn: 10 }, desc: '施展法术消耗的魔力。',
@@ -146,7 +151,7 @@ export function normalizeGauge(g) {
     if (!/^#[0-9a-f]{6}$/i.test(g.color || '')) g.color = '#8e6fd6';
     g.max = int(g.max, 100, 1, 9999);
     if (!Object.hasOwn(GAUGE_START, g.start)) g.start = 'zero';
-    g.gains = Object.fromEntries(Object.keys(GAUGE_TRIGGERS).map(k => [k, int(g.gains?.[k], 0, -9999, 9999)]));
+    g.gains = Object.fromEntries(Object.entries(GAUGE_TRIGGERS).map(([k, t]) => [k, int(g.gains?.[k], 0, -9999, 9999), t.opt]).filter(([, v, opt]) => v || !opt));
     // 没写时不保留字段，已有角色卡的指纹不变
     g.hint = String(g.hint || '').trim();
     if (!g.hint) delete g.hint;
@@ -196,12 +201,20 @@ export function syncGauges(b, profile) {
     return changed;
 }
 
-/** 从战斗事件里找出变量变化的时机：add(uid, 时机, 不再变化的变量)。这一击已经直接改变的变量，不再计算「受到攻击」 */
+/** 从战斗事件里找出变量变化的时机：add(uid, 时机, 不再变化的变量, 倍数)。这一击已经直接改变的变量，不再计算「受到攻击」 */
 function scan(b, events, add) {
     const blow = (attacker, defender, r, count = true) => {
         if (!r || !isFoe(attacker, defender)) return false;
-        if (count) add(attacker.uid, 'attack');
+        const landed = !(r.missed || r.hit === false);
+        if (count) { add(attacker.uid, 'attack'); if (landed) add(attacker.uid, 'hit'); }
         add(defender.uid, 'attacked', r.gauges);
+        if (!landed) add(defender.uid, 'dodge', r.gauges);
+        // 实际损失的 HP：不含临时HP挡下的部分；技能附带的治疗不影响
+        const lost = Math.min(r.hpBefore, (r.damage || 0) - (r.absorbed || 0)), maxHp = getUnit(b, defender.uid)?.maxHp;
+        if (landed && lost > 0) {
+            add(defender.uid, 'hurt', r.gauges);
+            if (maxHp) add(defender.uid, 'hurtPct', r.gauges, lost / maxHp * 10);
+        }
         if (r.killed) add(attacker.uid, 'kill');
         return true;
     };
@@ -212,7 +225,9 @@ function scan(b, events, add) {
             blow(e.target, e.actor, e.counter);
         } else if (e?.type === 'skill') {
             if (e.skill.kind === 'support') { add(e.actor.uid, 'support'); continue; }
-            if (e.results.map(r => blow(e.actor, r.target, r, false)).some(Boolean)) add(e.actor.uid, 'attack');
+            const foes = e.results.filter(r => blow(e.actor, r.target, r, false));
+            if (foes.length) add(e.actor.uid, 'attack');
+            if (foes.some(r => !r.missed)) add(e.actor.uid, 'hit');
             for (const r of e.results) blow(r.target, e.actor, r.counter);
         } else if (e?.type === 'phase' && e.phase === 'player') {
             for (const u of alive(b)) add(u.uid, 'turn');
@@ -233,9 +248,9 @@ export function applyGauges(b, events, profile) {
     syncGauges(b, profile);
     const before = new Map(b.units.flatMap(u => (u.gauges || []).map(g => [g, g.value])));
     if (!before.size) return [];
-    scan(b, events, (id, key, done) => {
+    scan(b, events, (id, key, done, times = 1) => {
         const u = getUnit(b, id);
-        if (u?.hp > 0) for (const g of u.gauges || []) if (!done?.some(c => c.id === g.id)) g.value = Math.max(0, Math.min(g.max, g.value + (g.gains[key] || 0)));
+        if (u?.hp > 0) for (const g of u.gauges || []) if (!done?.some(c => c.id === g.id)) g.value = Math.max(0, Math.min(g.max, g.value + Math.round((g.gains[key] || 0) * times)));
     });
     const defs = new Map((profile.gauges || []).map(g => [g.id, g]));
     // 使用特殊行动时已经改过变量（在 doSkill 里），这里只看结算前后的差别

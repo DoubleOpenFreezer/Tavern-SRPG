@@ -50,7 +50,7 @@ function gaugeForm(app, g) {
         h('small.tsrpg-muted', '只有小队里由玩家操作的角色能使用变量，AI 控制的单位没有。'),
         h('div.tsrpg-section-title', '什么时候变化'),
         h('div.tsrpg-grid3', Object.entries(GAUGE_TRIGGERS).map(([k, t]) => field(t.name, numInput(g.gains[k], v => set('gains')({ ...g.gains, [k]: v })), t.help))),
-        h('small.tsrpg-muted', '正数增加，负数减少，0 为不变。'),
+        h('small.tsrpg-muted', '正数增加，负数减少，0 为不变。填了几项就分别计算几项，例如「被敌人攻击」和「被攻击并受伤」都填时，受伤会加两份；想要受伤才增加，就把「被敌人攻击」设为 0。中毒和地形伤害不算被攻击。'),
         h('div.tsrpg-section-title', '按数值提供增益'),
         buffEditor(app, g),
         h('div.tsrpg-section-title', '特殊行动'),

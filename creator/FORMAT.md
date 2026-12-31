@@ -91,7 +91,7 @@
   - `drops` 掉落池：`[{ "from": "all", "chance": 15 }]`，击败敌人时按概率获得。from 可写 all（所有敌人）、magic（魔法攻击的敌人）、elite（强敌），或敌方单位名、兵种名；符合多条时取最高概率。
 - `gauges` 自定义变量（奥义条、MP 等），只能用于小队里的我方角色（side: player、squad: true），通常只给主角或少数角色。例如：
   `{ "name": "奥义条", "icon": "🔥", "color": "#e8833a", "max": 100, "start": "zero", "gains": { "attack": 20, "attacked": 10, "kill": 20 }, "units": ["艾琳"] }`
-  - start：zero＝从 0 开始，full＝一开始就是满的。gains 可写 attack（攻击敌人）、attacked（被敌人攻击）、kill（消灭敌人）、support（使用辅助技能）、turn（每回合开始），负数为减少。
+  - start：zero＝从 0 开始，full＝一开始就是满的。gains 可写 attack（攻击敌人）、hit（命中敌人）、attacked（被敌人攻击）、hurt（被攻击并受伤）、hurtPct（每损失 10% HP）、dodge（躲开攻击）、kill（消灭敌人）、support（使用辅助技能）、turn（每回合开始），负数为减少；各项分别计算。attacked 没打中也算，想要受伤才变化就只写 hurt（损失 HP 才算）或 hurtPct（按伤势：每损失最大 HP 的 10% 变化这么多）。
   - 技能写 `"cost": { "gauge": "奥义条", "amount": 100 }` 就会消耗它，不足时不能使用；该单位必须在这个变量的 units 里。
   - hint 告诉 AI 怎么描写；levels 是各阶段的描写，可写 full（满）、high（有余（30% 以上））、low（偏低（不足 30%））、empty（空），都可以省略。例如 "levels": { "empty": "法力耗尽，面色苍白" }。
   - buffs 按变量当前的数值给角色常驻增益，数值变化时立即改变。例如怒气越高攻击力越高，也可以用掉怒气放杀招（杀招本身仍按消耗前计算）：`"buffs": [{ "type": "atk_up", "value": 30, "mode": "scale" }]`
