@@ -197,6 +197,8 @@ export function renderSettingsTab(app, root) {
             h('div', checkbox('显示悬浮按钮', s.ui.fab, on(s.ui, 'fab', () => app.placeFab())), h('small.tsrpg-muted', '可拖动；关闭后从魔杖菜单或 /srpg 打开')),
             checkbox('使用像素地块图', s.ui.tiles !== false, on(s.ui, 'tiles', () => app.render()), '关闭后格子只显示颜色和符号'),
             checkbox('棋子显示头像', s.ui.faces !== false, on(s.ui, 'faces', () => app.render()), '单位设置了立绘时，棋子显示裁剪后的头像；关闭后显示文字'),
+            sizeSlider(app, 'standSize', '立绘大小', '棋盘角落角色面板上的立绘；太大时下半身会藏到面板后面，最大与棋盘同高'),
+            sizeSlider(app, 'cardSize', '角色面板大小', '面板的宽度和文字；默认已随窗口大小变化'),
             checkbox('释放技能时显示立绘特写', s.ui.cutin !== false, on(s.ui, 'cutin'), '需要单位有立绘，并开启「显示移动和攻击过程」'),
             checkbox('显示移动和攻击过程', s.ui.animate !== false, on(s.ui, 'animate')),
             checkbox('受攻击时手动选择反击 / 防御', s.ui.confirmDefense !== false, on(s.ui, 'confirmDefense'), '关闭时自动选择可用的反击，否则防御'),
@@ -222,6 +224,16 @@ export function renderSettingsTab(app, root) {
         ),
     );
     groupSections(root);
+}
+
+/** 百分比滑块：拖动时显示数值，松手后保存 */
+function sizeSlider(app, key, label, help) {
+    const ui = app.settings.ui, show = v => `${v}%`, value = h('b', show(ui[key] ?? 100));
+    return field(label, h('div.tsrpg-size-slider',
+        h('input', { type: 'range', min: 50, max: 200, step: 10, value: String(ui[key] ?? 100), 'aria-label': label,
+            oninput: e => { value.textContent = show(e.target.value); },
+            onchange: e => { ui[key] = Number(e.target.value); app.save(); } }),
+        value), help);
 }
 
 async function importAll(app) {

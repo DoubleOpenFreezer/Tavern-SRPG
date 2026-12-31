@@ -940,9 +940,14 @@ test('立绘：棋子、状态卡和交战确认显示图片；关闭头像后�
     const b = context.chatMetadata[META_KEY], [hero] = b.units, foe = b.units.find(u => u.side === 'enemy');
     assert.ok(find(root, n => n.classes.has('tsrpg-face')));
     foe.x = hero.x + 1; foe.y = hero.y;
+    app.settings.ui.layout = 'float';
     app.bs.sel = hero.uid; app.render();
+    const card = find(root, n => n.classes.has('tsrpg-float-card'));
+    assert.match(card.textContent, /骑士.*HP.*ATK.*MATK.*DEF.*MDEF.*AGI.*MOV.*射程.*韧性.*冲锋/, '完整窗口的面板列出全部属性和技能');
     const img = find(find(root, n => n.classes.has('tsrpg-float-card')), n => n.tag === 'img');
     assert.equal(img.src, 'https://example.com/a.png');
+    app.settings.ui.layout = 'compact'; app.render();
+    assert.equal(find(find(root, n => n.classes.has('tsrpg-float-card')), n => n.tag === 'img'), undefined, '小窗的小卡不放立绘');
     app.bs.engagement = { unitId: hero.uid, targetId: foe.uid }; app.render();
     assert.equal(find(find(root, n => n.classes.has('tsrpg-duel')), n => n.tag === 'img').src, 'https://example.com/a.png');
     show(false); app.render();

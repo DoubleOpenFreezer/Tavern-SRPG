@@ -477,6 +477,8 @@ export function defaultSettings() {
             cell: 96, // 格子大小上限（会根据面板大小自动缩小）
             tiles: true, // 棋盘使用像素地块
             faces: true, // 棋子显示头像
+            standSize: 100, // 棋盘上立绘的大小（%，50–200）
+            cardSize: 100, // 棋盘上角色面板的大小（%，50–200）
             cutin: true, // 释放技能时显示立绘特写
             animate: true,
             actionDelay: 260,
