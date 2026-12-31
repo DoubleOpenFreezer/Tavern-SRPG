@@ -80,6 +80,8 @@ function bracing(e, name) {
     if (e.exhausted) return `${name}已无力招架，`;
     if (e.endured) return `${name}选择硬接，`;
     if (e.sealed) return `${name}的防御被封住，`;
+    // 反击或无法应对：写明没有防御，否则 LLM 会自己补上格挡（未命中时不必说）
+    if (['counter', 'none'].includes(e.reaction) && e.hit !== false && !e.target?.object) return `${name}没有防御，`;
     return '';
 }
 
@@ -91,7 +93,7 @@ function sceneAttack(b, e) {
     if (!e.cancelled) {
         const aim = e.coveredFor ? `${A}${how}${who(e.coveredFor)}，${T}挺身挡在前面` : `${A}${how}${T}`;
         out.push(`${aim}，${bracing(e, e.target.name)}${e.hit === false ? `被${e.target.name}闪开` : `${e.target.name}${hurt(b, e.target, e)}${after(e)}`}`);
-        if (e.counter) out.push(e.counter.hit === false ? `${e.target.name}反击落空` : `${e.target.name}反击，${e.actor.name}${hurt(b, e.actor, e.counter)}${after(e.counter)}`);
+        if (e.counter) out.push(e.counter.hit === false ? `${e.target.name}反击落空` : `${e.target.name}${e.hit === false ? '' : '挨了这一下后'}反击，${e.actor.name}没有防御，${hurt(b, e.actor, e.counter)}${after(e.counter)}`);
     }
     return out.join('；');
 }
@@ -111,7 +113,7 @@ function sceneSkill(b, e) {
             if (r.heal > 0) bits.push(`伤势${r.heal / maxHpOf(b, r.target, r) >= HEAVY ? '大为好转' : '有所缓解'}`);
             bits.push(...(r.killed ? [] : edgeWords(r)), ...gaugeWords(r));
         }
-        if (r.counter) bits.push(r.counter.hit === false ? '反击落空' : `反击，${e.actor.name}${hurt(b, e.actor, r.counter)}${after(r.counter)}`);
+        if (r.counter) bits.push(r.counter.hit === false ? '反击落空' : `${r.missed ? '' : '受击后'}反击，${e.actor.name}没有防御，${hurt(b, e.actor, r.counter)}${after(r.counter)}`);
         if (bits.length) parts.push(`${T}${guard}${bits.join('，')}`);
     }
     const sp = e.skill.special;
@@ -251,14 +253,50 @@ const duelKey = e => duelists(e)?.map(idOf).sort().join('|') || '';
 /** 是否造成了交锋（未命中也算） */
 export const isClash = e => e.type === 'attack' || (e.type === 'skill' && e.results.some(r => r.damage != null || r.missed));
 
+/** 这次要着重描写的事件 */
+function shownEvents(b, events, n, opts) {
+    const hero = heroView(b, events, n);
+    return n.style === 'detail' ? events.filter(e => !e.fog && !opts.background?.(e) && (opts.force?.(e) || (shouldNarrate(e, n) && (!hero || hero.has(e)))))
+        : [...pickFocus(b, events.filter(e => !e.fog), n, opts)];
+}
+
+/** 挨打的反应，由轻到重；写什么由伤势决定，怎么写由角色的性格决定 */
+const PAIN = [
+    '擦伤：皱眉、吸气或下意识缩一下，马上接着打',
+    '轻伤：吃痛出声，动作顿一下，伤处火辣辣地疼',
+    '挨得结实：痛呼或闷哼，身子被打歪、脚下踉跄，要缓一口气才能接着动',
+    '重创：压不住的惨叫或失声，被打退、打翻或跪倒，伤口见血，之后的动作都受伤势拖累',
+    '倒下：写出最后这一击落在身上的样子、发出的声音，以及怎样倒下',
+];
+const MAX_PAIN = 5;
+
+/** 应对方式与受击反应的要求：没有要描写的交战时为空 */
+export function clashNote(b, events, n, opts = {}) {
+    const shown = shownEvents(b, events, n, opts).filter(isClash);
+    if (!shown.length) return [];
+    const worst = new Map();
+    for (const [r, hit] of shown.flatMap(hits)) {
+        const p = (hit.hpBefore - hit.hpAfter) / maxHpOf(b, r, hit);
+        if (r.object || (p <= 0 && !hit.killed)) continue;
+        const level = hit.killed ? 4 : p < 0.1 ? 0 : p < 0.25 ? 1 : p < HEAVY ? 2 : 3;
+        if (level >= (worst.get(idOf(r))?.level ?? 0)) worst.set(idOf(r), { name: r.name, level });
+    }
+    const hurtList = [...worst.values()].sort((x, y) => y.level - x.level).slice(0, MAX_PAIN);
+    return [
+        '防御、反击、闪避是三种不同的应对，不能混在一起。只有写明「防御」的人才举盾、格挡或招架，而且同一次交锋里防御了就不会反击。',
+        '反击的人没有防御：打中了就是先实打实挨下这一击，再带着痛还手；写明闪开的，才是躲过之后还手。出手后被反击打中的人也没有防御，不要替其补上格挡、招架或卸力。',
+        ...(hurtList.length ? [
+            '每次打中都要写出打在身上的感觉：击中的部位、冲击和疼痛，以及当场的反应（痛呼、闷哼、咒骂、倒吸冷气、踉跄、脸色变化等），不能挨了打却像没事一样。隐忍的角色可以不喊出声，但要从呼吸、咬牙或发抖里看出疼；非人的敌人按其种类嘶吼、哀鸣或迸裂。反应要有变化，不要每次都是「闷哼一声」。',
+            ...hurtList.map(x => `${x.name}——${PAIN[x.level]}`),
+        ] : []),
+    ];
+}
+
 /** 交战的写法要求：没有要描写的交战时为空 */
 export function duelNote(b, events, n, opts = {}) {
-    if (n.duel === false) return '';
+    if (n.duel === false || !shownEvents(b, events, n, opts).some(isClash)) return '';
     const hero = heroView(b, events, n);
-    const shown = n.style === 'detail' ? events.filter(e => !e.fog && !opts.background?.(e) && (opts.force?.(e) || (shouldNarrate(e, n) && (!hero || hero.has(e)))))
-        : [...pickFocus(b, events.filter(e => !e.fog), n, opts)];
-    if (!shown.some(isClash)) return '';
-    return `${n.style === 'detail' ? '交战' : '「描写重点」里的交战'}要像回合制机战游戏（如高达、超级机器人大战）的战斗演出那样，写出双方一来一回的过程：逼近与起手 → 出招 → 对方闪避、格挡或硬接 → 反击 → 这一合的结果。双方都要有动作、神情或简短的台词。${hero ? '镜头留在主角参与的交战上，对手写主角看得见、听得见的部分。' : ''}先后顺序、命中、反击与结果以给出的内容为准，没有写到的反击不要补上。`;
+    return `${n.style === 'detail' ? '交战' : '「描写重点」里的交战'}要像回合制机战游戏（如高达、超级机器人大战）的战斗演出那样，写出双方一来一回的过程：逼近与起手 → 出招 → 打中、被防住或落空（以给出的应对为准）→ 挨打一方的痛感与反应 → 写明有反击时才还手，还手打中同样要写对方的反应 → 这一合的结果。双方都要有动作、神情或简短的台词。${hero ? '镜头留在主角参与的交战上，对手写主角看得见、听得见的部分。' : ''}先后顺序、命中、反击与结果以给出的内容为准，没有写到的反击不要补上。`;
 }
 
 /** 写进提示词的聚焦要求；均衡时为空 */

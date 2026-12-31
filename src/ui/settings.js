@@ -88,7 +88,7 @@ export function renderSettingsTab(app, root) {
         focusFields(app, on),
         h('div.tsrpg-muted', '勾选可以详细描写的战场变化。取消的项目不会成为重点，也不会触发自动描写。'),
         h('div.tsrpg-checks',
-            checkbox('交战写成攻防来回', s.narration.duel !== false, on(s.narration, 'duel'), '像《超级机器人大战》《高达》等回合制游戏的战斗演出：起手、出招、闪避或格挡、反击，一来一回地写。同一对单位的多次交锋会连成一段；只用于描写重点，聚焦主角时只写主角参与的交战'),
+            checkbox('交战写成攻防来回', s.narration.duel !== false, on(s.narration, 'duel'), '像《超级机器人大战》《高达》等回合制游戏的战斗演出：起手、出招、受击的反应、反击，一来一回地写。同一对单位的多次交锋会连成一段；只用于描写重点，聚焦主角时只写主角参与的交战'),
             checkbox('描写移动 / 待机', s.narration.move, on(s.narration, 'move')),
             checkbox('描写普通攻击', s.narration.attack, on(s.narration, 'attack')),
             checkbox('描写技能释放', s.narration.skill, on(s.narration, 'skill')),

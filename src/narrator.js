@@ -4,7 +4,7 @@ import { gainText, learnText } from './growth.js';
 import { kitEventText } from './kit.js';
 import { headerFor } from './defaults.js';
 import { gaugeNotes, specialWord } from './gauges.js';
-import { sceneSections, sceneText, heroView, focusNote, duelNote, isClash } from './scene.js';
+import { sceneSections, sceneText, heroView, focusNote, duelNote, clashNote, isClash } from './scene.js';
 import { isPreMove, SIDE_NAMES, MISSION_NAMES, missionOf, guardTargets, enemyKeyTargets, nextWaveTurn, effectLabel, defendLossLimit, matchupLabel, escapeState, LOOK_NAMES, escorts, runners, escapedRunners, pointStates, holdNeed, visibleTo } from './engine.js';
 
 const pos = p => `(${p.x + 1},${p.y + 1})`;
@@ -310,6 +310,8 @@ export function composeMessage(battle, events, settings, note = '', { force, bac
     if (written.length) lines.push('', '【已经描写过的交战（之前的回复里写过，不要重写，直接跳过或一句承接）】', ...written.map(s => `· ${s}`));
     const view = narrate.length || brief.length || body.length ? focusNote(battle, events, n) : '';
     if (view) lines.push('', '【叙述聚焦】', view);
+    const clash = clashNote(battle, events, n, { force, background });
+    if (clash.length) lines.push('', '【应对与受击】', ...clash.map(s => `· ${s}`));
     const duel = duelNote(battle, events, n, { force, background });
     if (duel) lines.push('', '【交战写法】', duel);
     if (battle.rewardNote && events.some(e => e.type === 'result' && e.result === 'victory')) {

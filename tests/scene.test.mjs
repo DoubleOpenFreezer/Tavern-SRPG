@@ -170,3 +170,29 @@ test('攻防来回：同一对单位的交锋连成一段并附写法要求；�
     assert.deepEqual([...pickFocus(b, events, S.narration, { force: e => e === events[2] })], [events[2]]);
     assert.match(composeMessage(b, events, withFocus('balanced', { style: 'detail' })), /【交战写法】\n交战要像/);
 });
+
+test('应对与受击：反击不写成防御，防御不带反击；按伤势要求受击反应', () => {
+    const { b, knight, gob } = setup();
+    for (const u of [knight, gob]) { u.hp = u.maxHp = 100; }
+    const rules = { ...S.rules, variance: 0, hitEnabled: false, counter: true };
+    const fight = reaction => { const c = structuredClone(b), [k, g] = [knight, gob].map(u => E.getUnit(c, u.uid)); g.x = k.x + 1; g.y = k.y; return [c, E.doAttack(c, g, k, rules, () => 0.5, reaction)]; };
+    const parts = ([c, ev], s = S) => { const msg = body(composeMessage(c, [ev], s)); return [msg.split('【描写重点】')[1]?.split('\n\n')[0], msg.split('【应对与受击】')[1].split('\n\n')[0], msg]; };
+
+    const [counter, note, msg] = parts(fight('counter'));
+    assert.match(counter, /骑士没有防御，.*挨了这一下后反击，哥布林A?没有防御/);
+    assert.doesNotMatch(counter, /防御架势/);
+    assert.match(note, /防御了就不会反击/);
+    assert.match(note, /骑士——/); assert.match(note, /哥布林A?——/);
+    assert.doesNotMatch(msg.split('【交战写法】')[1], /格挡/);
+    const [defend] = parts(fight('defend'));
+    assert.match(defend, /摆出防御架势/); assert.doesNotMatch(defend, /反击|没有防御/);
+
+    // 伤势越重反应越强；关闭「攻防来回」和逐条描写时同样附上
+    const level = (from, to) => parts([b, hit(gob, knight, from, to)])[1];
+    assert.match(level(100, 95), /骑士——擦伤/); assert.match(level(100, 50), /骑士——重创/); assert.match(level(20, 0), /骑士——倒下/);
+    assert.match(parts([b, hit(gob, knight, 100, 50)], withFocus('balanced', { duel: false }))[1], /骑士——重创/);
+    assert.match(parts([b, hit(gob, knight, 100, 50)], withFocus('balanced', { style: 'detail' }))[1], /骑士——重创/);
+    // 没打中时不要求受击反应；没有交战时不附
+    assert.doesNotMatch(parts([b, { ...hit(gob, knight, 100, 100), hit: false }])[1], /——/);
+    assert.doesNotMatch(composeMessage(b, [move(knight, 1, 1, '森林')], S), /应对与受击/);
+});
