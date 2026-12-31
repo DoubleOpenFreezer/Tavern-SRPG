@@ -375,8 +375,9 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 /* 剧情对话框：立绘在左，台词在下，点击任意处继续 */
 .tsrpg-overlay.tsrpg-story { align-items: flex-end; background: linear-gradient(180deg, rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.6)); backdrop-filter: none; cursor: pointer; }
 .tsrpg-story-box { position: relative; width: min(760px, 100%); margin: 0 auto; }
-.tsrpg-story-art { position: absolute; left: 12px; bottom: 100%; width: min(210px, 46%); height: min(280px, 42vh); pointer-events: none; }
-.tsrpg-story-art > .tsrpg-portrait { position: absolute; inset: 0; -webkit-mask-image: linear-gradient(180deg, #000 82%, transparent); mask-image: linear-gradient(180deg, #000 82%, transparent); }
+.tsrpg-story-art { position: absolute; left: 12px; right: 12px; bottom: 100%; height: 0; container-type: inline-size; pointer-events: none; }
+/* 高度随体型放大；宽的立绘最多占满对话框，瘦高的和原来一样高 */
+.tsrpg-story-art > .tsrpg-portrait { position: absolute; left: 0; bottom: 0; width: min(100cqw, min(400px * var(--size, 1), 56vh * max(1, var(--size, 1)), 76vh) * var(--ratio, 0.75)); aspect-ratio: var(--ratio, 0.75); }
 .tsrpg-story-text { position: relative; box-sizing: border-box; min-height: 118px; padding: 16px 18px 40px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.3); border-left: 5px solid #90a4ae; background: rgba(14, 17, 24, 0.94); color: #f3f3f3; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55); }
 .tsrpg-story-text.side-player { border-left-color: #4a8df0; }
 .tsrpg-story-text.side-ally { border-left-color: #43b463; }
@@ -721,6 +722,8 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 .tsrpg-stand { position: absolute; left: 12px; bottom: 100%; width: 200px; height: 290px; filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.55)); }
 .tsrpg-stand > .tsrpg-portrait, .tsrpg-pinned-art > .tsrpg-portrait { width: 100%; height: 100%; }
 .tsrpg-stand[hidden] { display: none; }
+.tsrpg-stand { transition: opacity 0.15s; }
+.tsrpg-float-card:not(.faded) > .tsrpg-stand.veiled { opacity: 0.45; }
 /* 「状态」：固定在右下角的角色详情 */
 .tsrpg-map { --tsrpg-pin: min(calc(var(--tsrpg-pin-font, 14px) * 27), 50% - 12px); }
 .tsrpg-pinned { position: absolute; z-index: 6; right: 8px; bottom: 8px; top: 8px; width: var(--tsrpg-pin); display: flex; flex-direction: column; justify-content: flex-end; pointer-events: none; }
@@ -869,6 +872,13 @@ details[open].tsrpg-design-box > :not(summary), details[open].tsrpg-side-card > 
 /* ================================================================ 立绘与头像 */
 .tsrpg-portrait, .tsrpg-face { position: relative; overflow: hidden; flex: none; }
 .tsrpg-portrait img, .tsrpg-face img { display: block; width: 100%; height: 100%; max-width: none; margin: 0; border-radius: 0; object-fit: cover; pointer-events: none; }
+/* 不裁剪的立绘：画框按主体的长宽比，透明背景没有方框；带背景的图片边缘淡出 */
+.tsrpg-portrait.stand.whole { overflow: visible; }
+.tsrpg-portrait.stand.whole > img { position: absolute; object-fit: fill; }
+.tsrpg-portrait.stand.backed { overflow: hidden; -webkit-mask: linear-gradient(90deg, transparent, #000 9%, #000 91%, transparent), linear-gradient(180deg, transparent, #000 9%); -webkit-mask-composite: source-in; mask: linear-gradient(90deg, transparent, #000 9%, #000 91%, transparent) intersect, linear-gradient(180deg, transparent, #000 9%); }
+.tsrpg-portrait.fit { display: flex; align-items: flex-end; justify-content: center; container-type: size; }
+.tsrpg-portrait.fit > .stand { width: min(100cqw, 100cqh * var(--ratio)); aspect-ratio: var(--ratio); }
+.tsrpg-portrait.fit > .stand.backed { -webkit-mask: none; mask: none; }
 .tsrpg-face { position: absolute; inset: 2px; z-index: 1; border-radius: inherit; }
 .tsrpg-panel .sprite > img { object-fit: contain; image-rendering: pixelated; }
 .tsrpg-panel .tsrpg-face.sprite > img { image-rendering: auto; } /* 棋子可能小于原图，硬边缩小会丢像素 */

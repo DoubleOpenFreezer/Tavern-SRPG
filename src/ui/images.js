@@ -13,9 +13,10 @@ const readUrl = blob => new Promise((resolve, reject) => {
     r.readAsDataURL(blob);
 });
 
-/** 缩小到指定尺寸以内，保留透明背景 */
+/** 缩小到指定尺寸以内，保留透明背景；横图（例如展开翅膀的龙）按横过来的尺寸算 */
 async function shrink(blob, { w, h: hh, quality }) {
     const bmp = await createImageBitmap(blob).catch(() => { throw new Error('这个文件不是可用的图片'); });
+    if (bmp.width > bmp.height) [w, hh] = [hh, w];
     const k = Math.min(1, w / bmp.width, hh / bmp.height);
     const canvas = h('canvas');
     canvas.width = Math.max(1, Math.round(bmp.width * k));

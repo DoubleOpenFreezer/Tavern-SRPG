@@ -1,12 +1,12 @@
 // 换立绘与关卡角色设定（纯逻辑）
-//   单位的其他立绘 unit.looks = [{ id, name, portrait, avatar, face, pose, hidden }]：写法同单位自己的立绘；hidden＝玩家不能选，只由关卡和剧情使用
+//   单位的其他立绘 unit.looks = [{ id, name, portrait, avatar, face, pose, artSize, hidden }]：写法同单位自己的立绘；hidden＝玩家不能选，只由关卡和剧情使用
 //   关卡角色设定 map.roles = { 单位 id: { look: 立绘 id, boost, kit } }：该单位在这一关里登场时的立绘、强化，以及技能限制与临时技能（见 kit.js）
 //   玩家的皮肤 profile.wardrobe = { 单位 id: { pick: 立绘 id, own: [立绘] } }：own 是玩家自己添加的；写进角色卡时去掉
 //   临时强化 boost = { name, desc, hp: 最大 HP 提高 %, effects: [特质效果] }：战斗中变成一条 temp 特质，不写回资料卡
 // 都没有时不保留字段，已有角色卡的指纹不变。战斗中单位的 skin / skinName 是关卡或剧情指定的立绘（look 已用作朝向）。
 import { TRAIT_EFFECTS } from './engine.js';
 import { cleanKit, takeKit } from './kit.js';
-import { cleanFrame } from './portraits.js';
+import { cleanFrame, cleanArtSize } from './portraits.js';
 import { uid } from './defaults.js';
 
 const text = v => typeof v === 'string' ? v : '';
@@ -23,7 +23,7 @@ export function cleanLooks(list) {
         if (!isObj(l)) continue;
         const id = text(l.id) && !out.some(x => x.id === l.id) ? l.id : uid('look');
         out.push({ id, name: text(l.name).trim() || `立绘 ${out.length + 1}`, portrait: text(l.portrait), ...(text(l.avatar) ? { avatar: l.avatar } : {}),
-            ...(isObj(l.face) ? { face: cleanFrame(l.face) } : {}), ...(isObj(l.pose) ? { pose: cleanFrame(l.pose) } : {}), ...(l.hidden ? { hidden: true } : {}) });
+            ...(isObj(l.face) ? { face: cleanFrame(l.face) } : {}), ...(isObj(l.pose) ? { pose: cleanFrame(l.pose) } : {}), ...(cleanArtSize(l.artSize) ? { artSize: cleanArtSize(l.artSize) } : {}), ...(l.hidden ? { hidden: true } : {}) });
     }
     return out;
 }
@@ -49,7 +49,7 @@ export function pictureSource(p, u, defs, stageFirst = true) {
     const stage = u.skin && def.looks?.find(l => l.id === u.skin), pick = wardrobeOf(p, def.id).pick, mine = pick && choices(p, def).find(l => l.id === pick);
     const l = (stageFirst ? [stage, mine] : [mine, stage]).find(x => x && (x.portrait || x.avatar));
     // 不带名字和别名：没有填立绘时不会误用 {{user}} / {{char}} 的头像
-    return l ? { portrait: l.portrait, avatar: l.avatar, face: l.face, pose: l.pose } : def;
+    return l ? { portrait: l.portrait, avatar: l.avatar, face: l.face, pose: l.pose, artSize: l.artSize } : def;
 }
 
 /** 战斗中换成某套立绘；id 为空时恢复。返回是否有变化 */

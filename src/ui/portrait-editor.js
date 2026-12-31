@@ -1,13 +1,14 @@
 // 单位的立绘与头像：图片来源、上传、自动取景与手动微调
-import { h, toast, button, select, field, textInput, checkbox, renderToken, portraitImg, setFrame, currentFrame } from './dom.js';
+import { h, toast, button, select, field, textInput, checkbox, renderToken, portraitImg, portraitFit, setFrame, currentFrame } from './dom.js';
 import { cleanLooks, makeLook } from '../roles.js';
 import { pickImage, storeImage } from './images.js';
+import { cleanArtSize } from '../portraits.js';
 import { SPRITE_GROUPS, spriteId } from '../sprites.js';
 import { lookTile } from './skin-dialog.js';
 import * as ST from '../st.js';
 
 const KINDS = {
-    portrait: { name: '立绘', icon: 'fa-image-portrait', shape: 'tall', frame: 'pose', auto: '自动（别名含 {{user}} / {{char}} 时用对应头像）', help: '用在状态卡、交战确认和技能特写。没有立绘时用头像代替。' },
+    portrait: { name: '立绘', icon: 'fa-image-portrait', shape: 'tall', frame: 'pose', auto: '自动（别名含 {{user}} / {{char}} 时用对应头像）', help: '站在战场角落和剧情对话旁时完整显示，不裁剪；背景透明的图片没有方框，巨龙之类可以把体型调大。交战确认、技能特写等固定画框里按取景裁剪。没有立绘时用头像代替。' },
     avatar: { name: '头像', icon: 'fa-circle-user', shape: 'face', frame: 'face', auto: '自动（从立绘截取）', help: '用在棋子和角色条。' },
 };
 
@@ -44,7 +45,8 @@ export function imageEditor(app, u, key, { base = null, done = () => { app.save(
     const chars = ST.chatCharacters();
     const custom = !['', 'none', 'user', 'char', ...chars.map(([file]) => `char:${file}`)].includes(v);
     const embedded = v.startsWith('data:'), sprite = v.startsWith('sprite:');
-    const image = portraitImg(u, k.shape, () => toast('warning', `「${u.name}」的${k.name}载入失败，请检查图片`));
+    const onfail = () => toast('warning', `「${u.name}」的${k.name}载入失败，请检查图片`);
+    const image = key === 'portrait' && !u[k.frame] ? portraitFit(u, onfail) : portraitImg(u, k.shape, onfail);
     const preview = h(`div.tsrpg-portrait-edit.${key}`, image || h('div.tsrpg-portrait.empty', `没有${k.name}`), key === 'avatar' ? renderToken({ ...(base ? { ...u, name: base.name, side: base.side, icon: base.icon, color: base.color } : u), maxHp: 0 }) : null);
     const manual = !!u[k.frame];
     const slider = (prop, label, min, max, step = 1) => field(label, h('input', { type: 'range', min, max, step, value: String(u[k.frame][prop]),
@@ -69,6 +71,8 @@ export function imageEditor(app, u, key, { base = null, done = () => { app.save(
                 manual ? button('恢复自动', () => { if (key === 'avatar') u.face = null; else delete u.pose; done(); }, { icon: 'fa-wand-magic-sparkles' })
                     : button('手动调整', () => { u[k.frame] = currentFrame(u, k.shape); done(); }, { icon: 'fa-crop-simple' })) : null,
             image && manual ? h('div.tsrpg-grid3', slider('x', '左右', 0, 100), slider('y', '上下', 0, 100), slider('zoom', '放大', 1, 5, 0.05)) : null,
+            image && key === 'portrait' ? field(`体型 ${u.artSize || 100}%`, h('input', { type: 'range', min: 50, max: 300, step: 10, value: String(u.artSize || 100),
+                onchange: e => { const n = cleanArtSize(e.target.value); if (n) u.artSize = n; else delete u.artSize; done(); } }), '站在战场角落和剧情对话旁时放大多少；最大不超过棋盘') : null,
             h('small.tsrpg-muted', k.help))));
 }
 

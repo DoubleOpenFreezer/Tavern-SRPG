@@ -1,5 +1,5 @@
 // DOM 小工具 + 棋盘渲染
-import { analyzeImage, autoFrame, DEFAULT_FACE } from '../portraits.js';
+import { analyzeImage, autoFrame, standOf, DEFAULT_FACE } from '../portraits.js';
 import { createBattle, usesZone, watchMarks, tempHp, terrainEffectSummary } from '../engine.js';
 import { TILES, isTile, tileFrame, tileUrl, tileBlends, edgeUrl } from '../tiles.js';
 
@@ -160,21 +160,42 @@ function artOf(img) {
     return analyzeImage(px, w, rows);
 }
 
-/** 单位的图片（按取景裁剪）；没有图片或加载失败时返回 / 变成空。shape：face 头像 | tall 竖版立绘 | wide 横幅 */
+/** 单位的图片（按取景裁剪）；没有图片或加载失败时返回 / 变成空。shape：face 头像 | tall 竖版立绘 | wide 横幅
+ * | stand 不裁剪的立绘：画框按主体的长宽比，写在 --ratio；box.stand 供排版使用，图片第一次分析完时调用 box.onart */
 export function portraitImg(u, shape = 'tall', onfail) {
     const p = portraitFor(u, shape === 'face' ? 'face' : 'portrait'), cls = shape === 'face' ? 'tsrpg-face' : 'tsrpg-portrait';
     if (!p?.url) return null;
     const box = h(`div.${cls}${p.sprite ? '.sprite' : ''}`);
     const img = h('img', { alt: '', draggable: 'false', decoding: 'sync', onerror: () => { box.remove(); onfail?.(); } });
-    const fit = () => setFrame(img, p.frame || (arts.has(p.url) ? autoFrame(arts.get(p.url), shape) : DEFAULT_FACE));
+    const fit = () => shape === 'stand' ? fitStand(box, img, p) : setFrame(img, p.frame || (arts.has(p.url) ? autoFrame(arts.get(p.url), shape) : DEFAULT_FACE));
     if (!p.frame && !arts.has(p.url)) img.onload = () => {
         if (!arts.has(p.url)) arts.set(p.url, artOf(img));
         fit();
+        box.onart?.();
     };
+    if (shape === 'stand' && p.frame && !p.sprite && !arts.has(p.url)) img.onload = () => { arts.set(p.url, artOf(img)); fit(); box.onart?.(); };
     fit();
     img.src = p.url;
     box.append(img);
     return box;
+}
+
+function fitStand(box, img, p) {
+    const s = standOf(arts.get(p.url), p);
+    box.stand = { ...s, size: (p.size || 100) / 100 };
+    box.classList.add('stand');
+    box.classList[s.cut ? 'remove' : 'add']('backed');
+    box.classList[s.framed ? 'remove' : 'add']('whole');
+    box.style.setProperty?.('--ratio', String(s.ratio));
+    box.style.setProperty?.('--size', String(box.stand.size));
+    if (s.framed) setFrame(img, p.frame || DEFAULT_FACE);
+    else Object.assign(img.style, { transform: '', ...Object.fromEntries(Object.entries(s.img).map(([k, v]) => [k, `${v}%`])) });
+}
+
+/** 固定大小的预览框里放下整张立绘 */
+export function portraitFit(u, onfail) {
+    const art = portraitImg(u, 'stand', onfail);
+    return art && h('div.tsrpg-portrait.fit', art);
 }
 
 /** 图片现在的取景：手动设置的，或自动算出来的 */

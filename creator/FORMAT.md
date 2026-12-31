@@ -114,6 +114,7 @@
 - 自带的像素素材：`portrait` 写 `"sprite:slime"` 就能直接使用，不占角色卡大小，适合杂兵和怪物；重要角色仍建议用自己的立绘。怪物：slime 史莱姆、bat 蝙蝠、skeleton 骷髅、zombie 僵尸、goblin 哥布林、orc 兽人、wolf 狼、spider 巨型蜘蛛、ghost 幽灵、mimic 宝箱怪、treant 树人、golem 石魔像、harpy 鹰身女妖、imp 小恶魔、lich 巫妖、dragon 幼龙。士兵与人物：soldier 剑士、spearman 枪兵、archer 弓手、knight 重盾骑士、cavalry 骑兵、crossbowman 弩手、captain 队长、assassin 刺客、mage 法师、priest 牧师、bandit 强盗、cultist 邪教徒、pirate 海盗、barbarian 蛮族战士、villager 村民、king 国王。
 - 单位的 `avatar` 头像：写法同 `portrait`，用在棋子上；省略时从立绘自动截取头部，通常不用写。
 - 单位的 `face` 头像取景：`x` / `y` 是横向 / 纵向位置（0–100，y 越小越靠上），`zoom` 是放大倍数（1–5）。`pose` 是立绘的取景，写法相同。两者省略时会按图片内容自动取景，通常不用写。
+- 单位的 `artSize` 体型（%，50–300，默认 100）：立绘站在战场和对话旁时放大多少。背景透明的立绘会完整显示、不裁剪，巨龙等大型单位配横图并写 150–200；瘦小的角色可以写 70。`looks` 里也可以单独写。
 - 单位的 `looks` 其他立绘：`"looks": [{ "name": "黑化", "portrait": "images/艾琳-黑化.png", "hidden": true }]`。图片写法同 `portrait`，也可以写 `avatar`、`face`、`pose`。玩家可以把它当皮肤换上；`hidden: true` 则玩家选不到，只由关卡的 `roles` 和剧情的 look、talk 使用（避免剧透）。没有图片就不要写。
 - 单位的 `mapReckless: false`：AI 使用 MAP 攻击时会避免误伤同伴。
 - `rules` 战斗规则，只写要改的：`{"formula":"diminishing","defenseScale":600,"defenseReduction":50,"variance":5,"counter":true,"minDamage":50,"hitEnabled":true,"baseHit":95,"agiFactor":3,"toughness":"all","airTarget":"all"}`。可选值：formula = diminishing|subtract|ratio；toughness = all|player|off；airTarget = all|antiAir。

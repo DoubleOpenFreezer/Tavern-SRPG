@@ -4,6 +4,8 @@
 //   avatar 头像：''（或没有这个字段）＝从立绘截取，其余写法同上
 //   face / pose：{ x, y, zoom } 头像 / 立绘的手动取景：横向、纵向位置（%）与放大倍数；没有时按图片内容自动取景
 
+//   artSize 体型：站在战场和对话旁的立绘放大多少（%）；没有＝100
+
 import { spriteId, spriteUrl } from './sprites.js';
 
 export const DEFAULT_FACE = { x: 50, y: 12, zoom: 1 };
@@ -21,6 +23,9 @@ export function cleanFrame(f) {
     f ||= {};
     return { x: num(f.x, DEFAULT_FACE.x, 0, 100), y: num(f.y, DEFAULT_FACE.y, 0, 100), zoom: num(f.zoom, DEFAULT_FACE.zoom, 1, 5) };
 }
+
+/** 体型（%）；100 或没有设置时为 undefined */
+export const cleanArtSize = v => { const n = Math.round(num(v, 100, 50, 300)); return n === 100 ? undefined : n; };
 
 const charUrl = file => file ? `/characters/${encodeURIComponent(file)}` : '';
 const userUrl = file => file ? `/User Avatars/${encodeURIComponent(file)}` : '';
@@ -56,6 +61,11 @@ export function avatarUrl(def, who = {}) {
  * 自带素材（sprite）显示整只，不截取头部；立绘站在底边。
  */
 export function pictureOf(def, kind, who = {}) {
+    const p = pictureFrom(def, kind, who), size = kind === 'face' ? undefined : cleanArtSize(def?.artSize);
+    return size ? { ...p, size } : p;
+}
+
+function pictureFrom(def, kind, who) {
     const own = kind === 'face' ? def?.avatar || def?.portrait : def?.portrait || def?.avatar;
     if (spriteId(own)) {
         const manual = kind === 'face' ? def.face : def.portrait ? def.pose : null;
@@ -69,12 +79,21 @@ export function pictureOf(def, kind, who = {}) {
 
 // ---------------------------------------------------------------- 自动取景
 
+/** 背景是否透明 */
+function isClear(px, n) {
+    let clear = 0;
+    for (let i = 0; i < n; i++) if (px[i * 4 + 3] < 60) clear++;
+    return clear > n * 0.05;
+}
+
 /** 主体蒙版：透明背景看透明度，纯色背景从边缘填充；背景复杂时返回 null */
 function subjectMask(px, w, h) {
     const n = w * h, mask = new Uint8Array(n);
-    let clear = 0;
-    for (let i = 0; i < n; i++) { if (px[i * 4 + 3] >= 60) mask[i] = 1; else clear++; }
-    if (clear > n * 0.05) return clear < n * 0.995 ? mask : null;
+    if (isClear(px, n)) {
+        let solid = 0;
+        for (let i = 0; i < n; i++) if (px[i * 4 + 3] >= 60) { mask[i] = 1; solid++; }
+        return solid > n * 0.005 ? mask : null;
+    }
     // 纯色背景：上边缘与左右两侧上半部分的颜色基本一致（人物常常顶到下边缘）
     const edge = [];
     for (let x = 0; x < w; x++) edge.push(x);
@@ -107,11 +126,16 @@ function subjectMask(px, w, h) {
  */
 export function analyzeImage(px, w, h) {
     const mask = px && subjectMask(px, w, h);
+    // 立绘不裁剪时要露出的范围：主体的全部，包括翅膀、尾巴和武器尖端。cut＝主体以外是透明的
+    let x0 = w, x1 = -1, y0 = h, y1 = -1;
+    if (mask) for (let i = 0; i < w * h; i++) if (mask[i]) { const x = i % w, y = (i - x) / w; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const bounds = mask ? { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 } : { x: 0, y: 0, w, h };
+    const cut = !!mask && isClear(px, w * h);
     if (!mask) {
         const r = w / h, full = { x: 0, y: 0, w, h };
-        if (r >= 0.85) return { w, h, box: full, head: { x: w / 2, y: h / 2, s: Math.min(w, h) } }; // 方图多半已经是头像
-        if (r >= 0.5) return { w, h, box: full, head: { x: w / 2, y: h * 0.3, s: w * 0.64 } }; // 角色卡常见的半身像
-        return { w, h, box: full, head: { x: w / 2, y: h * 0.17, s: w * 0.5 } };
+        if (r >= 0.85) return { w, h, bounds, cut, box: full, head: { x: w / 2, y: h / 2, s: Math.min(w, h) } }; // 方图多半已经是头像
+        if (r >= 0.5) return { w, h, bounds, cut, box: full, head: { x: w / 2, y: h * 0.3, s: w * 0.64 } }; // 角色卡常见的半身像
+        return { w, h, bounds, cut, box: full, head: { x: w / 2, y: h * 0.17, s: w * 0.5 } };
     }
     // 每行最长的一段：细长的武器、发梢不算
     const rows = [];
@@ -144,7 +168,33 @@ export function analyzeImage(px, w, h) {
     let s = neck ? Math.max(neck, peak) : Math.min(bw, bh * (tall > 2.2 ? 0.24 : tall > 1.4 ? 0.4 : 0.62));
     s = Math.max(4, Math.min(s, bw, bh));
     const part = body.slice(0, Math.max(1, Math.round(neck || s))), sum = part.reduce((a, x) => a + x.n, 0);
-    return { w, h, box: { x: l, y: top, w: bw, h: bh }, head: { x: part.reduce((a, x) => a + x.c * x.n, 0) / sum, y: top + (neck ? neck / 2 : s * 0.55), s } };
+    return { w, h, bounds, cut, box: { x: l, y: top, w: bw, h: bh }, head: { x: part.reduce((a, x) => a + x.c * x.n, 0) / sum, y: top + (neck ? neck / 2 : s * 0.55), s } };
+}
+
+/**
+ * 立绘不裁剪时的显示方式：按主体的长宽比决定画框，图片放大到主体正好占满。
+ * 有背景的图片做了手动取景时，仍按取景裁剪（返回 framed）。
+ * @returns {{ratio:number, cut:boolean, framed?:boolean, img?:{left:number, top:number, width:number, height:number}}} img 为相对画框的百分比
+ */
+export function standOf(art, { frame = null, sprite = false } = {}) {
+    if (!art || sprite || (frame && !art.cut)) return { ratio: SHAPES.tall, cut: sprite || !!art?.cut, framed: true };
+    const { x, y, w, h } = art.bounds;
+    return { ratio: w / h, cut: art.cut, img: { left: -x / w * 100, top: -y / h * 100, width: art.w / w * 100, height: art.h / h * 100 } };
+}
+
+/**
+ * 站在面板上沿的立绘有多大。bust：普通身材露出的高度；room：面板上方的空间；wide / full：棋盘的宽高。
+ * 瘦高的人物放大到和竖版画框一样宽，下半身藏到面板后面；宽大的（龙、骑兵）整只显示，不裁剪。
+ * @returns {{height:number, above:number, width:number}} 总高度、露出的高度、宽度
+ */
+export function standBox({ ratio, cut, framed }, { bust, room, wide, full }) {
+    if (ratio <= SHAPES.tall && !(framed && cut)) { // framed 且 cut＝自带素材，整只显示
+        const shown = Math.min(bust, full, wide / SHAPES.tall), height = shown * Math.min(1.8, SHAPES.tall / ratio);
+        return { height, above: Math.min(shown, room), width: height * ratio };
+    }
+    // 带背景的横图整块盖住棋盘，按面积收小一些
+    const height = Math.min(bust * (cut ? 1 : Math.sqrt(SHAPES.tall / ratio)), room, wide / ratio);
+    return { height, above: height, width: height * ratio };
 }
 
 /** 各用途的长宽比：头像、状态卡里的竖版立绘、对峙横幅与特写 */

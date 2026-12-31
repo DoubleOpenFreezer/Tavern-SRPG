@@ -2561,7 +2561,7 @@ export function createBattle(map, unitDefs, terrainDefs, unitTypes = []) {
         .map(w => { const d = defs.get(w.unitId); return { ...structuredClone(w), side: d.side, level: mapLevel(map.levels, d, w.level) }; });
     const unitDefs2 = {}, cast = scriptRefs(map.script).units.filter(id => defs.has(id));
     // 立绘始终从资料卡读取，不随战场存档复制
-    [...reinforcements.map(w => w.unitId), ...cast].forEach(id => { const { portrait, avatar, face, pose, looks, ...def } = defs.get(id); unitDefs2[id] = structuredClone({ ...def, ...(looks ? { looks: looks.map(l => ({ id: l.id, name: l.name })) } : {}) }); });
+    [...reinforcements.map(w => w.unitId), ...cast].forEach(id => { const { portrait, avatar, face, pose, artSize, looks, ...def } = defs.get(id); unitDefs2[id] = structuredClone({ ...def, ...(looks ? { looks: looks.map(l => ({ id: l.id, name: l.name })) } : {}) }); });
     const b = {
         active: true,
         statScale: STAT_SCALE,

@@ -13,7 +13,7 @@ import { WHEN, DO, cleanWhen, cleanDo, scriptOut, scriptRefs } from './script.js
 import { setReward } from './campaign.js';
 import { TILES, terrainFromTile } from './tiles.js';
 import { SPRITES, SPRITE_GROUPS, spriteId } from './sprites.js';
-import { isImageUrl, isLocalImage, faceOf, cleanFrame, DEFAULT_FACE } from './portraits.js';
+import { isImageUrl, isLocalImage, faceOf, cleanFrame, cleanArtSize, DEFAULT_FACE } from './portraits.js';
 
 export const DESIGN_FORMAT = 'tavern-srpg-design';
 
@@ -38,8 +38,8 @@ export const CREATOR_SCHEMA = (() => {
     const s = JSON.parse(SCHEMA);
     Object.assign(s.units[0], {
         portrait: '', avatar: '',
-        face: { ...DEFAULT_FACE }, pose: { ...DEFAULT_FACE },
-        looks: [{ name: '立绘名', portrait: '', avatar: '', face: { ...DEFAULT_FACE }, pose: { ...DEFAULT_FACE }, hidden: false }],
+        face: { ...DEFAULT_FACE }, pose: { ...DEFAULT_FACE }, artSize: 100,
+        looks: [{ name: '立绘名', portrait: '', avatar: '', face: { ...DEFAULT_FACE }, pose: { ...DEFAULT_FACE }, artSize: 100, hidden: false }],
         mapReckless: true,
         growth: {
             enabled: true, level: 1, maxLevel: 20, baseXp: 100, stepXp: 20, xpRate: 100, rate: 100,
@@ -337,6 +337,11 @@ function picturesFrom(r, to, at, errors) {
         else if (v.startsWith('sprite:')) errors.push(`${at}.${k} 没有自带素材「${v.slice(7)}」，可用：${Object.keys(SPRITES).join('、')}`);
         else errors.push(`${at}.${k} 应为 user、char、none、sprite:素材名，或 http(s) / data:image 图片地址；写本地文件时要用命令行工具处理`);
     }
+    if (r.artSize != null) {
+        const n = Number(r.artSize);
+        if (!(n >= 50 && n <= 300)) errors.push(`${at}.artSize 应在 50–300 之间`);
+        else if (cleanArtSize(n)) to.artSize = cleanArtSize(n);
+    }
     for (const [k, clean] of [['face', () => faceOf(r)], ['pose', () => cleanFrame(r.pose)]]) if (r[k] && typeof r[k] === 'object') {
         to[k] = clean();
         lintChanged(r[k], to[k], `${at}.${k}`, errors);
@@ -628,6 +633,7 @@ export function formatGuide() {
         `- 自带的像素素材：\`portrait\` 写 \`"sprite:slime"\` 就能直接使用，不占角色卡大小，适合杂兵和怪物；重要角色仍建议用自己的立绘。${SPRITE_GROUPS.map(([g, list]) => `${g}：${Object.entries(list).map(([id, n]) => `${id} ${n}`).join('、')}`).join('。')}。`,
         '- 单位的 `avatar` 头像：写法同 `portrait`，用在棋子上；省略时从立绘自动截取头部，通常不用写。',
         '- 单位的 `face` 头像取景：`x` / `y` 是横向 / 纵向位置（0–100，y 越小越靠上），`zoom` 是放大倍数（1–5）。`pose` 是立绘的取景，写法相同。两者省略时会按图片内容自动取景，通常不用写。',
+        '- 单位的 `artSize` 体型（%，50–300，默认 100）：立绘站在战场和对话旁时放大多少。背景透明的立绘会完整显示、不裁剪，巨龙等大型单位配横图并写 150–200；瘦小的角色可以写 70。`looks` 里也可以单独写。',
         '- 单位的 `looks` 其他立绘：`"looks": [{ "name": "黑化", "portrait": "images/艾琳-黑化.png", "hidden": true }]`。图片写法同 `portrait`，也可以写 `avatar`、`face`、`pose`。玩家可以把它当皮肤换上；`hidden: true` 则玩家选不到，只由关卡的 `roles` 和剧情的 look、talk 使用（避免剧透）。没有图片就不要写。',
         '- 单位的 `mapReckless: false`：AI 使用 MAP 攻击时会避免误伤同伴。',
         `- \`rules\` 战斗规则，只写要改的：\`${JSON.stringify(defaultRules())}\`。可选值：${Object.entries(RULE_ENUMS).map(([k, v]) => `${k} = ${v}`).join('；')}。`,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { portraitUrl, avatarUrl, pictureOf, analyzeImage, autoFrame, SHAPES, faceOf, isImageUrl, comparablePortrait, DEFAULT_FACE } from '../src/portraits.js';
+import { portraitUrl, avatarUrl, pictureOf, analyzeImage, autoFrame, SHAPES, faceOf, isImageUrl, comparablePortrait, DEFAULT_FACE, standOf, standBox, cleanArtSize } from '../src/portraits.js';
 import { flatDefaults as defaultSettings, makeMap, makeUnit, makeWave } from '../src/defaults.js';
 import * as E from '../src/engine.js';
 import { actionFrames } from '../src/ui/action-process.js';
@@ -107,4 +107,27 @@ test('创作者工具：avatar 与 pose 写入并还原', () => {
     assert.deepEqual(errors, []);
     const out = designFromProfile(profile).units[0];
     assert.deepEqual([out.avatar, out.pose], ['https://a/a.png', { x: 40, y: 10, zoom: 1.5 }]);
+});
+
+test('不裁剪的立绘：画框贴合主体，翅膀和武器尖端都在里面；龙横向展开，人物保持原来的宽度', () => {
+    const w = 120, h = 80, px = new Uint8ClampedArray(w * h * 4), on = (x, y) => px.set([90, 160, 80, 255], (y * w + x) * 4);
+    for (let y = 30; y < 70; y++) for (let x = 45; x < 75; x++) on(x, y); // 身体
+    for (let x = 10; x < 110; x++) on(x, 40); // 细长的翅膀
+    const art = analyzeImage(px, w, h), s = standOf(art);
+    assert.deepEqual([art.cut, art.bounds, s.ratio], [true, { x: 10, y: 30, w: 100, h: 40 }, 2.5]);
+    assert.deepEqual(s.img, { left: -10, top: -75, width: 120, height: 200 });
+    assert.equal(standOf(art, { frame: { x: 0, y: 0, zoom: 3 } }).framed, undefined, '透明立绘不受手动取景裁剪');
+    const photo = analyzeImage(null, 60, 40);
+    assert.deepEqual([standOf(photo).ratio, standOf(photo).cut, standOf(photo, { frame: { x: 0, y: 0, zoom: 2 } }).framed], [1.5, false, true]);
+
+    const view = { bust: 300, room: 350, full: 500, wide: 700 };
+    const dragon = standBox({ ratio: 1.5, cut: true }, view), man = standBox({ ratio: 0.4, cut: true }, view);
+    assert.deepEqual([dragon.width, dragon.above], [450, 300]);
+    assert.ok(Math.abs(man.width - 300 * SHAPES.tall) < 0.01 && man.above === 300 && man.height > 500, '瘦高的人物下半身藏到面板后面');
+    const huge = standBox({ ratio: 2.5, cut: true }, { ...view, bust: 900 });
+    assert.ok(huge.width <= 700 && huge.height === huge.above, '再大也不超出棋盘');
+    const sprite = standBox(standOf(null, { sprite: true }), { ...view, bust: 900 });
+    assert.deepEqual([sprite.height, sprite.above], [350, 350], '自带素材不会被面板挡住脚');
+    assert.deepEqual([cleanArtSize(100), cleanArtSize(undefined), cleanArtSize(999), cleanArtSize('180')], [undefined, undefined, 300, 180]);
+    assert.equal(pictureOf({ portrait: 'https://x.y/a.png', artSize: 180 }, 'portrait').size, 180);
 });

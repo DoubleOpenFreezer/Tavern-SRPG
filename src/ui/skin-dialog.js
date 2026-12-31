@@ -1,11 +1,11 @@
 // 玩家的皮肤：在单位已有的立绘里选一套，或添加自己的图片。只改变显示，不影响数值，也不会写进角色卡
-import { h, button, textInput, checkbox, portraitImg, select } from './dom.js';
+import { h, button, textInput, checkbox, portraitFit, select } from './dom.js';
 import { choices, setWardrobe, wardrobeOf, makeLook } from '../roles.js';
 import { imageEditor } from './portrait-editor.js';
 
 /** 一套立绘的缩略图 */
 export const lookTile = (look, name, active, onclick, badge = '') => h(`button.tsrpg-look-tile${active ? '.active' : ''}`, { type: 'button', onclick, 'aria-pressed': String(!!active), title: name },
-    portraitImg(look, 'tall') || h('div.tsrpg-portrait.empty', '没有图片'), h('span', name), badge ? h('small', badge) : null);
+    portraitFit(look) || h('div.tsrpg-portrait.empty', '没有图片'), h('span', name), badge ? h('small', badge) : null);
 
 /** units：可以切换的单位（资料卡里的）；current：先显示哪一个；stage：战斗中关卡指定的立绘名 */
 export function skinDialog(app, units, current = units[0], stage = '') {
