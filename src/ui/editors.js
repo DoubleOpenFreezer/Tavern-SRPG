@@ -5,6 +5,7 @@ import { actionsOf, MAX_ACTIONS, MISSION_NAMES, ZONE_MISSIONS, LOOKS, LOOK_NAMES
 import { GROWTH_STATS, GROWTH_FOCUS, XP_TRIGGERS, growthConfig, canJoinSquad, inSquad, isGrowing, gainsPerLevel, projectStats, xpToNext, resetGrowth, gainText, canSetLevel, boostText, removeBoosts, cleanLevel, levelConfig, levelBonus, mapLevel } from '../growth.js';
 import { TILES, TILE_REGIONS, addRegionTerrains } from '../tiles.js';
 import { setRole, setWardrobe } from '../roles.js';
+import { mapSkills } from '../kit.js';
 import { gaugesFor } from '../gauges.js';
 import { portraitSection } from './portrait-editor.js';
 import { stageLabel, stageNo, lockedBy, clearOf, clearedCount, isSkipped, skippedCount, markCleared, resetCleared, setReward, rewardLines } from '../campaign.js';
@@ -546,7 +547,7 @@ function typeForm(app, t) {
                 types.splice(types.indexOf(t), 1);
                 for (const o of types) delete o.vs?.[t.id];
                 for (const u of users) u.typeId = '';
-                for (const s of [...app.data.units.flatMap(u => u.skills || []), ...app.data.gauges.flatMap(g => (g.specials || []).map(x => x.skill))]) if (s.typeId === t.id) delete s.typeId;
+                for (const s of [...app.data.units.flatMap(u => u.skills || []), ...app.data.maps.flatMap(mapSkills), ...app.data.gauges.flatMap(g => (g.specials || []).map(x => x.skill))]) if (s.typeId === t.id) delete s.typeId;
                 app.save(); app.render();
             }, { icon: 'fa-trash', cls: 'danger' })),
         h('div.tsrpg-section-title', h('i.fa-solid.fa-id-card'), ' 基本信息'),

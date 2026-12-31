@@ -5,6 +5,7 @@ const IMPASSABLE = Infinity;
 
 import { runScript, spawnsLater, scriptRefs } from './script.js';
 import { battleRoles, takeRole, tickBoosts } from './roles.js';
+import { attackLocked, isLocked } from './kit.js';
 import { cleanZone, inZone, zoneParts } from './zone.js';
 import { STAT_SCALE } from './scale.js';
 import { atLevel, mapLevel } from './growth.js';
@@ -420,6 +421,7 @@ function specialHits(unit, t, skill) {
 }
 
 export function skillUsable(skill, unit = null) {
+    if (isLocked(unit, skill)) return false;
     if (unit && skill.special?.who === 'self' && !opens(skill.special, unit)) return false;
     const cost = gaugeCost(unit, skill);
     if (cost && cost.gauge.value < cost.amount) return false;
@@ -765,13 +767,14 @@ export const AIR_RULES = { all: '可以被任何攻击打到', antiAir: '只能�
 
 /** 这次攻击（skill 为空＝普通攻击 / 反击）能否打到目标 */
 export function canHit(b, attacker, target, skill = null) {
+    if (!skill && attackLocked(attacker)) return false; // 普通攻击被停用（没带武器等），也不能反击
     if (!b?.airRule || !target?.flying || attacker?.flying) return true;
     return !!(skill ? skill.antiAir : attacker?.antiAir);
 }
 
 /** 单位有没有任何办法打到目标（用于 AI 选择追击对象） */
 export function canEverHit(b, unit, target) {
-    return canHit(b, unit, target) || (unit.skills || []).some(sk => sk.kind !== 'support' && canHit(b, unit, target, sk));
+    return canHit(b, unit, target) || (unit.skills || []).some(sk => sk.kind !== 'support' && !isLocked(unit, sk) && canHit(b, unit, target, sk));
 }
 
 export function canCounter(b, defender, attacker) {
@@ -1032,6 +1035,7 @@ export function doAttack(b, unit, target, rules, rng = Math.random, reaction = '
     }
     const forced = taunters(b, unit);
     if (forced.length && !forced.includes(target)) throw new Error(`被嘲讽，只能攻击${forced.map(t => t.name).join('、')}`);
+    if (attackLocked(unit)) throw new Error(`${unit.name}现在不能使用普通攻击${unit.locks.reason ? `：${unit.locks.reason}` : ''}`);
     if (!canHit(b, unit, target)) throw new Error(`${unit.name}的普通攻击不能对空，打不到飞行单位`);
     // 援护：由援护者承受（命中、伤害、反应都按援护者计算），单体援护用掉即消失
     const cover = coverFor(b, unit, target);
@@ -1220,6 +1224,7 @@ export function doSkill(b, unit, skill, tx, ty, rules, rng = Math.random, respon
     const cost = gaugeCost(unit, skill);
     const owners = specialOwners(b, unit, skill);
     if (skill.special && !owners.length) throw new Error(`还不能使用【${skill.name}】`);
+    if (isLocked(unit, skill)) throw new Error(`现在不能使用【${skill.name}】${unit.locks.reason ? `：${unit.locks.reason}` : ''}`);
     if (!skillUsable(skill, unit)) throw new Error(skill.cdLeft > 0 ? '技能冷却中' : skill.uses && !(skill.usesLeft > 0) ? '技能次数已用尽' : `${cost.gauge.name}不足`);
     const side = skillTargetSide(skill);
     if (side === 'self') {

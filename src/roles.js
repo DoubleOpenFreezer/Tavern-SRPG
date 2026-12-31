@@ -1,10 +1,11 @@
 // 换立绘与关卡角色设定（纯逻辑）
 //   单位的其他立绘 unit.looks = [{ id, name, portrait, avatar, face, pose, hidden }]：写法同单位自己的立绘；hidden＝玩家不能选，只由关卡和剧情使用
-//   关卡角色设定 map.roles = { 单位 id: { look: 立绘 id, boost } }：该单位在这一关里登场时的立绘与强化
+//   关卡角色设定 map.roles = { 单位 id: { look: 立绘 id, boost, kit } }：该单位在这一关里登场时的立绘、强化，以及技能限制与临时技能（见 kit.js）
 //   玩家的皮肤 profile.wardrobe = { 单位 id: { pick: 立绘 id, own: [立绘] } }：own 是玩家自己添加的；写进角色卡时去掉
 //   临时强化 boost = { name, desc, hp: 最大 HP 提高 %, effects: [特质效果] }：战斗中变成一条 temp 特质，不写回资料卡
 // 都没有时不保留字段，已有角色卡的指纹不变。战斗中单位的 skin / skinName 是关卡或剧情指定的立绘（look 已用作朝向）。
 import { TRAIT_EFFECTS } from './engine.js';
+import { cleanKit, takeKit } from './kit.js';
 import { cleanFrame } from './portraits.js';
 import { uid } from './defaults.js';
 
@@ -97,8 +98,8 @@ export function tickBoosts(u) {
 
 /** 写入一个单位在这张地图的设定；没有内容时去掉 */
 export function setRole(map, unitId, role) {
-    const next = { ...map.roles }, look = text(role?.look), boost = isObj(role?.boost) ? cleanBoost(role.boost) : null;
-    if (look || boost) next[unitId] = { ...(look ? { look } : {}), ...(boost ? { boost } : {}) }; else delete next[unitId];
+    const next = { ...map.roles }, look = text(role?.look), boost = isObj(role?.boost) ? cleanBoost(role.boost) : null, kit = cleanKit(role?.kit);
+    if (look || boost || kit) next[unitId] = { ...(look ? { look } : {}), ...(boost ? { boost } : {}), ...(kit ? { kit } : {}) }; else delete next[unitId];
     if (Object.keys(next).length) map.roles = next; else delete map.roles;
 }
 
@@ -107,7 +108,7 @@ export function battleRoles(map, defs) {
     const out = {};
     for (const [id, r] of Object.entries(map.roles || {})) {
         const look = r.look && defs.get(id)?.looks?.find(l => l.id === r.look);
-        if (defs.has(id)) out[id] = { ...(look ? { look: look.id, lookName: look.name } : {}), ...(r.boost ? { boost: structuredClone(r.boost) } : {}) };
+        if (defs.has(id)) out[id] = { ...(look ? { look: look.id, lookName: look.name } : {}), ...(r.boost ? { boost: structuredClone(r.boost) } : {}), ...(r.kit ? { kit: structuredClone(r.kit) } : {}) };
     }
     return out;
 }
@@ -117,6 +118,7 @@ export function takeRole(b, u) {
     const r = b.roles?.[u.defId];
     if (r?.look) wear(u, r.look, r.lookName);
     if (r?.boost) grantBoost(u, r.boost);
+    if (r?.kit) takeKit(u, r.kit);
     return u;
 }
 

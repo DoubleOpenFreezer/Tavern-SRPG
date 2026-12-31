@@ -2,6 +2,7 @@
 // 定义存在资料卡（profile.gauges），数值存在战场单位上（u.gauges），撤销 / 回溯会一并恢复；每场战斗重新开始。
 // 技能的消耗写在 skill.cost = { gauge, amount }，扣除与可用判定见 engine.js 的 gaugeCost。
 import { alive, getUnit, isFoe, gaugeCost, gaugeChanges, gaugeMet, gaugeEffects, GAUGE_EFFECTS, traitSummary, normalizeSkill, specialOwners } from './engine.js';
+import { isLocked, mapSkills } from './kit.js';
 import { inSquad } from './growth.js';
 import { uid, makeSkill } from './defaults.js';
 
@@ -276,12 +277,12 @@ export const shownSkills = (b, u) => (u.skills || []).filter(s => !s.special || 
 export function gaugeNotes(b) {
     const lines = [], hints = new Map();
     for (const u of b.units ? alive(b) : []) for (const g of u.gauges || []) {
-        const short = u.skills.filter(s => { const c = gaugeCost(u, s); return c?.gauge === g && g.value < c.amount; }).map(s => `【${s.name}】`).join('');
+        const short = u.skills.filter(s => { const c = gaugeCost(u, s); return c?.gauge === g && g.value < c.amount && !isLocked(u, s); }).map(s => `【${s.name}】`).join('');
         const buffs = buffWords(g);
         lines.push(`${u.name}的${g.name}：${gaugeWord(g)}${buffs ? `，因此${buffs}` : ''}${short ? `；目前不足以施展${short}` : ''}`);
         // 只提醒敌我都已经具备条件，是否出手以战斗结算为准
-        const foe = b.units.flatMap(v => v.hp > 0 ? v.skills.filter(s => s.special?.who === 'enemy' && s.special.gauge === g.id && isFoe(u, v) && gaugeMet(s.special, g)).map(s => s.name) : []);
-        const mine = u.skills.filter(s => s.special?.who === 'self' && s.special.gauge === g.id && gaugeMet(s.special, g)).map(s => s.name);
+        const foe = b.units.flatMap(v => v.hp > 0 ? v.skills.filter(s => !isLocked(v, s) && s.special?.who === 'enemy' && s.special.gauge === g.id && isFoe(u, v) && gaugeMet(s.special, g)).map(s => s.name) : []);
+        const mine = u.skills.filter(s => !isLocked(u, s) && s.special?.who === 'self' && s.special.gauge === g.id && gaugeMet(s.special, g)).map(s => s.name);
         if (mine.length) lines.push(`${u.name}已经蓄势待发，随时能施展${mine.map(n => `【${n}】`).join('')}（还没有施展，不要提前写出）`);
         if (foe.length) lines.push(`${u.name}此时露出破绽，敌人有机会使出${[...new Set(foe)].map(n => `【${n}】`).join('')}（还没有使出，不要提前写出）`);
         if (g.hint) hints.set(g.id, `${g.name}的写法：${g.hint}`);
@@ -300,8 +301,9 @@ export const itemGaugeChanges = (item, u) => gaugeChanges(item.gauges, u);
 /** 删除变量，同时去掉技能上的消耗，以及技能与道具上的影响 */
 export function removeGauge(profile, g) {
     profile.gauges.splice(profile.gauges.indexOf(g), 1);
-    for (const u of profile.units) for (const s of u.skills || []) if (s.cost?.gauge === g.id) delete s.cost;
-    const skills = [...profile.units.flatMap(u => u.skills || []), ...profile.gauges.flatMap(x => (x.specials || []).map(s => s.skill))];
+    const own = [...profile.units.flatMap(u => u.skills || []), ...profile.maps.flatMap(mapSkills)];
+    for (const s of own) if (s.cost?.gauge === g.id) delete s.cost;
+    const skills = [...own, ...profile.gauges.flatMap(x => (x.specials || []).map(s => s.skill))];
     for (const i of [...profile.items || [], ...skills]) {
         if (i.gauges) i.gauges = i.gauges.filter(c => c.gauge !== g.id);
         if (!i.gauges?.length) delete i.gauges;

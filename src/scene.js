@@ -2,6 +2,7 @@
 import { MISSION_NAMES, missionOf, enemyKeyTargets, guardTargets, alive, visibleTo, fogOn, SIDE_NAMES, ref } from './engine.js';
 import { formatEvent, missionText, missionBrief, shouldNarrate, who } from './narrator.js';
 import { specialWord } from './gauges.js';
+import { kitEventText } from './kit.js';
 
 export const LENGTHS = {
     free: ['不要求（由预设决定，推荐）', ''],
@@ -159,7 +160,7 @@ function sceneBody(b, e) {
         case 'stunned': return `${A}眩晕，动弹不得`;
         case 'reinforce': return e.units.length ? `${SIDE_NAMES[e.side]}增援从${e.terrain}赶到：${e.units.map(who).join('、')}` : `${SIDE_NAMES[e.side]}的增援被堵在${e.terrain}外，没能赶到`;
         case 'story': return '';
-        case 'plot': return e.cmd === 'terrain' ? `${e.from}变成了${e.to}` : e.cmd === 'side' ? `${A}改变立场，成了${SIDE_NAMES[e.to]}` : e.cmd === 'retreat' ? `${A}离开了战场` : e.cmd === 'look' ? `${A}${e.label ? `的模样变成了「${e.label}」` : '恢复了平时的模样'}` : e.cmd === 'boost' ? `${A}得到了【${e.label}】的力量${e.desc ? `：${e.desc}` : ''}` : e.cmd === 'status' ? `${A}${e.debuff ? '陷入' : '获得'}【${e.label}】` : e.cmd === 'heal' ? `${A}的伤势有所缓解` : `${A}${hurt(b, e.actor, e)}`;
+        case 'plot': return e.cmd === 'terrain' ? `${e.from}变成了${e.to}` : e.cmd === 'side' ? `${A}改变立场，成了${SIDE_NAMES[e.to]}` : e.cmd === 'retreat' ? `${A}离开了战场` : e.cmd === 'look' ? `${A}${e.label ? `的模样变成了「${e.label}」` : '恢复了平时的模样'}` : e.cmd === 'boost' ? `${A}得到了【${e.label}】的力量${e.desc ? `：${e.desc}` : ''}` : e.cmd === 'skills' ? `${A}${kitEventText(e)}${e.reason ? `：${e.reason}` : ''}` : e.cmd === 'status' ? `${A}${e.debuff ? '陷入' : '获得'}【${e.label}】` : e.cmd === 'heal' ? `${A}的伤势有所缓解` : `${A}${hurt(b, e.actor, e)}`;
         case 'shift': if (e.story) return `局势有变，现在的目标是${missionBrief({ type: e.to })}`; return `${e.reason}，${MISSION_NAMES[e.from]}失败；局势急转，现在的目标是${missionBrief({ type: e.to })}`;
         case 'escape': return `${A}冲出战场，逃脱了`;
         case 'hold': return `我方守住了${e.points > 1 ? '全部' : ''}据点`;
@@ -195,7 +196,7 @@ function hits(e) {
 export function eventWeight(b, e) {
     if (e.type === 'result') return 5;
     if (['escape', 'shift', 'story'].includes(e.type)) return 4;
-    if (e.type === 'plot') return ['side', 'retreat', 'terrain', 'boost'].includes(e.cmd) ? 3 : 2;
+    if (e.type === 'plot') return ['side', 'retreat', 'terrain', 'boost', 'skills'].includes(e.cmd) ? 3 : 2;
     if (e.type === 'hold') return 1;
     if (e.type === 'reinforce') return e.units.length ? 3 : 1;
     if (e.type === 'move' && e.ambush) return 3;

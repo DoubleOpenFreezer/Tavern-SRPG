@@ -7,6 +7,7 @@ import { MAX_ACTIONS, usesZone, guardSettings, actionsOf, GAUGE_EFFECTS, enterCo
 import { BOOST_STATS, growthConfig, XP_TRIGGERS, GROWTH_FOCUS, GROWTH_STATS, canSetLevel } from './growth.js';
 import { ITEM_EFFECTS, ITEM_WHEN, ITEM_TARGETS, ITEM_AFFECTS, DROP_FROM, normalizeItem } from './items.js';
 import { BUFF_MODES, GAUGE_START, GAUGE_TRIGGERS, GAUGE_LEVELS, normalizeGauge, canUseGauge, SPECIAL_WHO, SPECIAL_AT } from './gauges.js';
+import { kitNames, mapSkills, skillsOnMap } from './kit.js';
 import { zoneRects } from './zone.js';
 import { WHEN, DO, cleanWhen, cleanDo, scriptOut, scriptRefs } from './script.js';
 import { setReward } from './campaign.js';
@@ -48,6 +49,8 @@ export const CREATOR_SCHEMA = (() => {
     });
     const special = { who: Object.keys(SPECIAL_WHO).join('|'), at: Object.keys(SPECIAL_AT).join('|'), value: 50, after: 0, units: ['单位名'], skill: structuredClone(s.units[0].skills[0]) };
     s.units[0].skills[0].gauges = special.skill.gauges = [{ gauge: '变量名', value: 30 }];
+    s.maps[0].roles[0].kit.add = [s.units[0].skills[0]];
+    s.maps[0].script[0].do[0].add = [s.units[0].skills[0]];
     Object.assign(s.maps[0], { free: false, reward: { xp: 200, items: [{ item: '道具名', count: 1 }], text: '', repeat: false } });
     s.units[0].skills[0].cost = { gauge: '变量名', amount: 100 };
     return { format: DESIGN_FORMAT, name: '资料卡名', desc: '一句话简介', ordered: true, rules: RULE_SCHEMA, ...s, items: [ITEM_SCHEMA], gauges: [{ ...GAUGE_SCHEMA, buffs: [{ type: '效果id', value: 30, mode: Object.keys(BUFF_MODES).join('|'), at: 50, flat: false }], specials: [special] }] };
@@ -120,7 +123,11 @@ function lintScript(m, at, w, h, errors) {
                 const { x, y, w: zw = 1, h: zh = 1 } = z || {};
                 if (![x, y, zw, zh].every(Number.isInteger) || x < 1 || y < 1 || zw < 1 || zh < 1 || x + zw - 1 > w || y + zh - 1 > h) errors.push(`${path}.zone 超出地图（x、y 是左上角，从 1 开始；地图为 ${w}×${h}）`);
             });
-            const { x, y, zone, show, ...rest } = o;
+            const { x, y, zone, show, add, ...rest } = o; // add 里的技能由 buildGauges 检查
+            if (o.type === 'skills') {
+                const wrong = o.mode === 'add' ? ['all', 'skills', 'attack', 'reason'] : o.mode === 'unlock' ? ['add', 'reason'] : ['add'];
+                for (const k of wrong) if (k in o) errors.push(`${path}.${k} 对 mode「${o.mode || 'lock'}」没有作用`);
+            }
             lintChanged(rest, clean(rest, { w, h }), path, errors);
             if (o.level) lintLevel(o.level, `${path}.level`, errors);
         };
@@ -289,6 +296,24 @@ function buildGauges(raw, errors, profile) {
         lintChanged(r.gains, g.gains, `${at}.gains`, errors);
         return g;
     });
+    // 关卡给的技能：写法有误而被跳过时，前面已经报告过
+    for (const r of arr(raw.maps)) {
+        const m = profile.maps.find(x => x.name === str(r?.name)), built = m ? mapSkills(m) : [];
+        const wrote = [...arr(r?.roles).map(x => [arr(x?.kit?.add), `roles[${str(x?.unit)}].kit.add`, str(x?.unit)]),
+            ...arr(r?.script).flatMap((e, i) => arr(e?.do).filter(a => a?.type === 'skills' && a.mode === 'add').map(a => [arr(a.add), `script[${str(e.name) || i + 1}].add`, str(a.who)]))].flatMap(([list, at, who]) => list.map(s => [s, at, who]));
+        if (wrote.length !== built.length) continue;
+        wrote.forEach(([s, at, who], i) => {
+            const sk = built[i], where = `maps[${m.name}].${at}[${sk.name}]`, u = unit(who), changes = changesFrom(s, known, where, errors);
+            lintChanged(s, sk, where, errors);
+            if (changes.length) sk.gauges = changes;
+            if (!s.cost) return;
+            const g = gauges.find(x => x.name === str(s.cost.gauge)), amount = s.cost.amount ?? g?.max;
+            if (!g) errors.push(`${where}.cost 的变量「${str(s.cost.gauge)}」没有写在 gauges 里`);
+            else if (u && !g.units.includes(u.id)) errors.push(`${where}.cost：「${u.name}」没有启用「${g.name}」，请加到它的 units 里`);
+            else if (!(amount >= 1 && amount <= g.max)) errors.push(`${where}.cost.amount 应在 1–${g.max} 之间`);
+            else sk.cost = { gauge: g.id, amount };
+        });
+    }
     for (const r of arr(raw.units)) for (const s of arr(r?.skills)) {
         const where = `units[${str(r.name)}].skills[${str(s?.name)}]`, at = `${where}.cost`, u = unit(r.name), sk = u?.skills.find(x => x.name === str(s?.name));
         const changes = changesFrom(s, known, where, errors);
@@ -345,7 +370,7 @@ function stableIds(profile) {
         u.looks?.forEach(l => name(l, 'look', `${u.name}/${l.name}`));
         u.skills.forEach((s, i) => name(s, 'sk', `${u.name}/${i}/${s.name}`));
     });
-    profile.maps.forEach(m => { name(m, 'map', m.name); m.reinforcements.forEach((w, i) => name(w, 'wave', `${m.name}/${i}`)); m.script?.forEach((e, i) => name(e, 'ev', `${m.name}/${i}`)); });
+    profile.maps.forEach(m => { name(m, 'map', m.name); m.reinforcements.forEach((w, i) => name(w, 'wave', `${m.name}/${i}`)); m.script?.forEach((e, i) => name(e, 'ev', `${m.name}/${i}`)); mapSkills(m).forEach((s, i) => name(s, 'sk', `${m.name}/add/${i}/${s.name}`)); });
     return JSON.parse(JSON.stringify(profile).replace(/"([a-z]+_[a-z0-9]+)"/g, (all, id) => ids.has(id) ? `"${ids.get(id)}"` : all));
 }
 
@@ -484,6 +509,7 @@ const effectsOut = list => (list || []).map(({ type, value, turns, flat }) => ({
 /** 把资料卡（例如创作者在界面里调整过的）还原成设计 JSON */
 export function designFromProfile(p) {
     const S = CREATOR_SCHEMA, name = (list, id) => list.find(x => x.id === id)?.name;
+    const skillOut = (s, usable = () => true) => ({ ...pickKeys(s, S.units[0].skills[0]), ...typeOut(s), effects: effectsOut(s.effects), ...changesOut(s), ...(s.cost && name(p.gauges || [], s.cost.gauge) && usable(p.gauges.find(g => g.id === s.cost.gauge)) ? { cost: { gauge: name(p.gauges, s.cost.gauge), amount: s.cost.amount } } : {}) });
     const same = (a, b) => JSON.stringify(pickKeys(a, S.terrains[0])) === JSON.stringify(pickKeys(b, S.terrains[0])) && !(a.effects || []).length;
     const changesOut = x => { const l = (x.gauges || []).map(c => ({ gauge: name(p.gauges || [], c.gauge), value: c.value })).filter(c => c.gauge); return l.length ? { gauges: l } : {}; };
     const typeOut = s => s.typeId && name(p.unitTypes || [], s.typeId) ? { type: name(p.unitTypes, s.typeId) } : {};
@@ -504,7 +530,7 @@ export function designFromProfile(p) {
         if (looks.length) r.looks = looks;
         if (u.wb?.label) r.wbEntry = u.wb.label;
         if (u.traits?.length) r.traits = u.traits.map(t => ({ name: t.name, desc: t.desc || '', effects: effectsOut(t.effects) }));
-        if (u.skills?.length) r.skills = u.skills.map(s => ({ ...pickKeys(s, S.units[0].skills[0]), ...typeOut(s), effects: effectsOut(s.effects), ...changesOut(s), ...(s.cost && name(p.gauges || [], s.cost.gauge) && p.gauges.find(g => g.id === s.cost.gauge).units.includes(u.id) ? { cost: { gauge: name(p.gauges, s.cost.gauge), amount: s.cost.amount } } : {}) }));
+        if (u.skills?.length) r.skills = u.skills.map(s => skillOut(s, g => g.units.includes(u.id)));
         if (u.growth && canSetLevel(u)) {
             const g = growthConfig(u.growth);
             r.growth = { enabled: false, level: g.level, rate: g.rate, focus: g.focus, ...(g.focus === 'custom' ? { custom: { ...g.custom } } : {}) };
@@ -526,8 +552,8 @@ export function designFromProfile(p) {
             placements: m.placements.filter(alive).map(q => ({ ...spot(q), ...guardSettings(q) })),
             mission: { ...pickKeys(rest, S.maps[0].mission), ...(fallback ? { fallback: pickKeys(fallback, S.maps[0].mission.fallback) } : {}) },
             ...(m.zone && usesZone(m.mission) ? { zone: zoneRects(m.zone) } : {}),
-            ...(m.script ? { script: scriptOut(m, id => name(p.units, id), id => name(p.terrains, id), lookName) } : {}),
-            ...(m.roles ? { roles: Object.entries(m.roles).filter(([id]) => name(p.units, id)).map(([id, x]) => ({ unit: name(p.units, id), ...(lookName(id, x.look) ? { look: lookName(id, x.look) } : {}), ...(x.boost ? { boost: structuredClone(x.boost) } : {}) })) } : {}),
+            ...(m.script ? { script: scriptOut(m, id => name(p.units, id), id => name(p.terrains, id), lookName, { names: (id, list) => kitNames(list, skillsOnMap(m, p.units.find(u => u.id === id))), out: s => skillOut(s) }) } : {}),
+            ...(m.roles ? { roles: Object.entries(m.roles).filter(([id]) => name(p.units, id)).map(([id, x]) => ({ unit: name(p.units, id), ...(lookName(id, x.look) ? { look: lookName(id, x.look) } : {}), ...(x.boost ? { boost: structuredClone(x.boost) } : {}), ...(x.kit ? { kit: { ...x.kit, ...(x.kit.skills ? { skills: kitNames(x.kit.skills, p.units.find(u => u.id === id).skills || []) } : {}), ...(x.kit.add ? { add: x.kit.add.map(s => skillOut(s)) } : {}) } } : {}) })) } : {}),
             fog: { enabled: !!m.fog?.enabled, ai: m.fog?.ai !== false },
             ...(m.levels ? { levels: { ...m.levels } } : {}),
             ...(m.free ? { free: true } : {}),

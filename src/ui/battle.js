@@ -16,6 +16,7 @@ import { gaugeBuffText, buffSummary, syncGauges, applyGauges, gainSummary, gauge
 import { campPanel } from './camp.js';
 import { stageLabel, lockedBy, nextMap, clearOf, clearedCount, isSkipped, skippedCount, skipTo, stageAfter, unskip, rewardFor, rewardLines, rewardNote, clearReport, commitClear } from '../campaign.js';
 import { skinDialog } from './skin-dialog.js';
+import { attackLocked, isLocked, kitText, lockText } from '../kit.js';
 import { shownPlaces } from '../script.js';
 import { recordCheckpoint, rewindBattle, checkpointTitle, onLine } from '../history.js';
 
@@ -99,6 +100,8 @@ function renderSetup(app, root) {
     const clearText = clear ? `✓ 已通过${clear.minor ? '（次要目标）' : ''}${clear.times > 1 ? ` ${clear.times} 次` : ''}${clear.turn ? `，最快 ${clear.turn} 回合` : ''}` : '';
     const boosts = Object.entries(map.roles || {}).filter(([id, r]) => r.boost && placed.some(p => p.unitId === id) && !(map.fog?.enabled && unitDefs.get(id).side === 'enemy'));
     const boostText = boosts.map(([id, r]) => `${unitDefs.get(id).name}【${r.boost.name || '临时强化'}】${E.traitSummary(r.boost)}`).join('；');
+    const kits = Object.entries(map.roles || {}).filter(([id, r]) => r.kit && placed.some(p => p.unitId === id) && !(map.fog?.enabled && unitDefs.get(id).side === 'enemy'))
+        .map(([id, r]) => [unitDefs.get(id), kitText(r.kit, unitDefs.get(id))]).filter(([, t]) => t).map(([u, t]) => `${u.name}${t}`).join('；');
     const ours = [...new Set(placed.map(p => unitDefs.get(p.unitId)))].filter(u => u.side !== 'enemy' && u.kind !== 'object');
     const skinBtn = ours.length ? button('换立绘', () => skinDialog(app, ours), { icon: 'fa-shirt', title: '给角色换皮肤，或使用自己的图片' }) : null;
     const rewardText = reward.length ? `${clear ? '再次通过' : '通过'}奖励：${reward.join('、')}` : clear && map.reward ? '通过奖励已领取' : '';
@@ -117,6 +120,7 @@ function renderSetup(app, root) {
                 button('开始战斗', () => startBattle(app, map), { icon: 'fa-flag', cls: 'primary', disabled: problems.length > 0 }), skinBtn),
             problems.map(p => h('div.tsrpg-warn', p)),
             skips,
+            kits ? h('div', h('i.fa-solid.fa-ban'), ` 本关技能：${kits}`) : null,
             clearText || rewardText ? h('div.tsrpg-muted', [clearText, rewardText].filter(Boolean).join('　')) : null,
             h('div.tsrpg-board-wrap', renderBoard({ w: map.w, h: map.h, tiles: map.tiles, terrain: terr, units, marks, cell: Math.min(48, app.cellFor(map.w)) })),
             campPanel(app),
@@ -138,6 +142,7 @@ function renderSetup(app, root) {
         skips,
         rewardText ? h('div', h('i.fa-solid.fa-gift'), ` ${rewardText}`) : null,
         boostText ? h('div', h('i.fa-solid.fa-bolt'), ` 本关强化：${boostText}`) : null,
+        kits ? h('div', h('i.fa-solid.fa-ban'), ` 本关技能：${kits}`) : null,
         h('div.tsrpg-mission', h('i.fa-solid.fa-bullseye'), ' ', missionText(preview)),
         preview.fog.enabled ? h('div.tsrpg-muted', h('i.fa-solid.fa-smog'), ` 战争迷雾：只能看到我方视野内的敌人${preview.fog.ai ? '，敌人同样只知道看得见的我方单位' : '，敌人知道我方所有单位的位置'}。`) : null,
         upcomingWaves(preview) ? h('div.tsrpg-muted', h('i.fa-solid.fa-people-group'), ` 增援：${upcomingWaves(preview)}`) : null,
@@ -654,6 +659,7 @@ function infoCard(b, u, rules) {
                 xpBar(growthOf(b, u))),
             statGrid(u, rules, b)),
         taunt.length ? h('small.tsrpg-warn', `被嘲讽：只能攻击${taunt.map(t => t.name).join('、')}`) : null,
+        lockText(u) ? h('small.tsrpg-warn', lockText(u)) : null,
         gaugeChips(u),
         chips('', (u.statuses || []).map(st => h(`span.tsrpg-chip${E.EFFECTS[st.type]?.debuff ? '.debuff' : ''}`, `${E.effectLabel(st)} · ${st.turns}回合`))),
         chips('.tsrpg-info-extra', (u.traits || []).map(t => h(`span.tsrpg-chip.trait${t.temp ? '.temp' : ''}`, boostName(t))),
@@ -700,6 +706,7 @@ function unitCard(b, u, compact = false, rules = null, mini = false, art = true)
         h('div.tsrpg-hp', h('div', { style: { width: `${pct}%` } }), ...tempSegments(u),
             h('span', `HP ${u.hp}/${u.maxHp}${E.tempHp(u) && u.hp > 0 ? ` + 临时 ${E.tempHp(u)}` : ''}`)),
         (u.gauges || []).map(gaugeBar),
+        lockText(u) ? h('small.tsrpg-warn', lockText(u)) : null,
         gaugeChips(u),
         xpBar(growthOf(b, u)),
         statGrid(u, rules, b),
@@ -870,13 +877,13 @@ function actionPanel(app, b, u) {
         return actionCard({
             icon: E.isQuick(sk) ? 'fa-bolt' : skillIcon(sk), title: sk.name, note: block ? '' : skillShort(b, sk), block, special: !!sk.special && !block, onClick: () => pick(sk),
             tags: [cost ? `${cost.gauge.icon || `${cost.gauge.name} `}${cost.amount}` : null, sk.uses ? `×${sk.usesLeft}` : null],
-            hint: `${E.isQuick(sk) ? '速攻：不消耗行动，每回合一次\n' : ''}${skillInfo(b, u, sk)}${sk.desc ? `\n${sk.desc}` : ''}`,
+            hint: isLocked(u, sk) ? lockText(u) : `${E.isQuick(sk) ? '速攻：不消耗行动，每回合一次\n' : ''}${skillInfo(b, u, sk)}${sk.desc ? `\n${sk.desc}` : ''}`,
         });
     };
     const rows = [...special, ...groups.flatMap(([, list]) => list)];
     return h('div.tsrpg-command.tsrpg-act-menu', { role: 'menu', 'aria-label': `${u.name}的行动`, 'data-scroll': 'actions', oncontextmenu: e => { e.preventDefault(); stepBack(app, b); } },
-        actionCard({ icon: 'fa-khanda', title: '攻击', note: '', tags: [`${targets.length} 个目标`], block: targets.length ? '' : '没有目标',
-            onClick: () => { ui.mode = 'attack'; ui.skillId = null; ui.skillBack = null; app.render(); }, hint: `${attackBrief(u)}\n${targets.length ? '也可以直接点击敌人' : '射程内没有敌人'}` }),
+        actionCard({ icon: 'fa-khanda', title: '攻击', note: '', tags: [`${targets.length} 个目标`], block: attackLocked(u) ? '无法使用' : targets.length ? '' : '没有目标',
+            onClick: () => { ui.mode = 'attack'; ui.skillId = null; ui.skillBack = null; app.render(); }, hint: attackLocked(u) ? lockText(u) : `${attackBrief(u)}\n${targets.length ? '也可以直接点击敌人' : '射程内没有敌人'}` }),
         rows.length ? h('div.tsrpg-act-grid', rows.map(row)) : null,
         h('div.tsrpg-menu-foot',
             plainAct('fa-hourglass', '待机', () => act(app, b, () => E.doWait(b, u))),
@@ -1086,6 +1093,7 @@ function placeMenu(app, b, u, stage, board, menu) {
 
 /** 技能现在不能用的原因；可以使用时为空 */
 function skillBlock(b, u, sk) {
+    if (isLocked(u, sk)) return '无法使用';
     if (sk.cdLeft > 0) return E.isQuick(sk) && Number(sk.cooldown) <= 1 ? '本回合已用' : `第 ${E.readyTurn(b, u, sk)} 回合可用`;
     if (sk.uses && !(sk.usesLeft > 0)) return '次数用完';
     if (!E.specialReady(b, u, sk)) { const g = u.gauges?.find(x => x.id === sk.special.gauge); return sk.special.at === 'full' && g ? `${g.name} ${g.value}/${g.max}` : `需要${specialWhen(sk.special.name, sk.special)}`; }

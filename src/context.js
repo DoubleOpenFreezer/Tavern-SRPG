@@ -1,4 +1,5 @@
 // 给 LLM 读取的战场信息：地图网格、单位详情、地形图例、任务、最近战况
+import { isLocked, lockText } from './kit.js';
 import { shownPlaces } from './script.js';
 import { zoneText } from './zone.js';
 import { gaugeBuffText, gaugeWord } from './gauges.js';
@@ -152,6 +153,7 @@ function unitBlock(b, u, labels, opts) {
     }
     if (u.skinName) lines.push(`  现在的模样：${u.skinName}`);
     for (const t of u.traits || []) lines.push(`  ${t.temp ? `临时强化${t.turns ? `（剩 ${t.turns} 回合）` : '（本场战斗）'}` : '常驻特质'}【${t.name}】：${traitSummary(t)}${t.desc ? `；${t.desc}` : ''}`);
+    if (lockText(u)) lines.push(`  限制：现在${lockText(u)}，描写时不要让其使用`);
     const sts = (u.statuses || []).map(s => `${effectLabel(s)}（${EFFECTS[s.type]?.debuff ? '减益' : '增益'}，剩 ${s.turns} 回合）`);
     if (sts.length) lines.push(`  状态：${sts.join('、')}`);
     if (!u.object && b.phase === u.side && !b.result) {
@@ -160,7 +162,7 @@ function unitBlock(b, u, labels, opts) {
     }
     if (opts.skills && u.skills?.length) {
         const sk = shownSkills(b, u).map(s => {
-            const state = s.special ? specialReady(b, u, s) && skillUsable(s, u) ? '特殊行动，可用' : s.cdLeft > 0 ? '特殊行动，冷却中' : `特殊行动，${specialWhen(s.special.name, s.special)}时可用` : skillUsable(s, u) ? '可用' : s.cdLeft > 0 ? `冷却中，第 ${readyTurn(b, u, s)} 回合可用` : s.uses && !(s.usesLeft > 0) ? '次数已用尽' : `${gaugeCost(u, s).gauge.name}不足`;
+            const state = isLocked(u, s) ? '不能使用' : s.special ? specialReady(b, u, s) && skillUsable(s, u) ? '特殊行动，可用' : s.cdLeft > 0 ? '特殊行动，冷却中' : `特殊行动，${specialWhen(s.special.name, s.special)}时可用` : skillUsable(s, u) ? '可用' : s.cdLeft > 0 ? `冷却中，第 ${readyTurn(b, u, s)} 回合可用` : s.uses && !(s.usesLeft > 0) ? '次数已用尽' : `${gaugeCost(u, s).gauge.name}不足`;
             const cost = gaugeCost(u, s);
             return `${s.name}〔${state}〕${skillSummary(s, b.unitTypes)}${cost ? ` 消耗${cost.gauge.name} ${cost.amount}` : ''}`;
         });

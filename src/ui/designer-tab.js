@@ -4,6 +4,7 @@ import { DESIGN_TASKS, MAP_TASKS, DESIGN_LABELS, buildDesignPrompt, parseDesignR
 import { DESIGN_SOURCES, designerGenerate, fetchModels } from '../ai-api.js';
 import { validateMission, MISSION_NAMES, matchupLabel, matchup, battleUnitTypes, SIDE_NAMES, traitSummary } from '../engine.js';
 import { skillSummary } from '../narrator.js';
+import { kitText } from '../kit.js';
 import { DO, whenText } from '../script.js';
 import * as ST from '../st.js';
 import { buildGrowthPrompt, normalizeGrowth, applyGrowth, growthLines, growthIds, growthSummary, STORY_KINDS, SYNC_TRIGGERS } from '../story.js';
@@ -633,7 +634,7 @@ function itemBody(app, key, item, d, types) {
         h('div.tsrpg-row', h('b', item.name), h('small.tsrpg-muted', `${item.w}×${item.h} · ${MISSION_NAMES[item.mission.type]}${item.mission.turns ? ` ${item.mission.turns} 回合` : ''}${item.mission.fallback ? `，失败后转为${MISSION_NAMES[item.mission.fallback.type]}` : ''}${item.fog.enabled ? ' · 战争迷雾' : ''} · 我方 ${count('player')} 友军 ${count('ally')} 敌方 ${count('enemy')}${item.reinforcements.length ? ` · 增援 ${item.reinforcements.length} 波` : ''}`)),
         item.desc ? h('small.tsrpg-muted', item.desc) : null,
         item.script ? h('details', h('summary', `剧情 ${item.script.length} 个`), item.script.map(e => h('small.tsrpg-muted', `${whenText(e.when, id => unitById.get(id)?.name)}：${e.do.map(a => a.type === 'talk' ? `${unitById.get(a.who)?.name || '旁白'}“${a.text}”` : a.type === 'spawn' ? `${unitById.get(a.unit)?.name}×${a.count} 登场` : DO[a.type].name).join('；')}`))) : null,
-        item.roles ? h('small.tsrpg-muted', `本关角色设定：${Object.entries(item.roles).map(([id, r]) => { const u = unitById.get(id); return `${u?.name || id}${r.look ? `换成「${u?.looks?.find(l => l.id === r.look)?.name || '其他立绘'}」` : ''}${r.boost ? `【${r.boost.name}】${traitSummary(r.boost)}` : ''}`; }).join('；')}`) : null,
+        item.roles ? h('small.tsrpg-muted', `本关角色设定：${Object.entries(item.roles).map(([id, r]) => { const u = unitById.get(id); return `${u?.name || id}${r.look ? `换成「${u?.looks?.find(l => l.id === r.look)?.name || '其他立绘'}」` : ''}${r.boost ? `【${r.boost.name}】${traitSummary(r.boost)}` : ''}${r.kit ? `（${kitText(r.kit, u)}）` : ''}`; }).join('；')}`) : null,
         h('div.tsrpg-board-wrap', board),
         playtestBox(app, state(app), item.id, item.name, () => {
             const profile = structuredClone(app.data);

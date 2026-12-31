@@ -2,7 +2,8 @@
 import { h, button, select, field, numInput, textInput, textArea, checkbox } from './dom.js';
 import { WHEN, DO, SIDE_WORDS, cleanWhen, cleanDo, setScript, scriptProblems, storyEffects, whenText } from '../script.js';
 import { EFFECTS, MISSION_NAMES } from '../engine.js';
-import { boostFields, newBoost } from './roles-editor.js';
+import { boostFields, newBoost, lockFields, giftFields } from './roles-editor.js';
+import { KIT_MODES, skillsOnMap } from '../kit.js';
 import { zoneText } from '../zone.js';
 import { uid } from '../defaults.js';
 
@@ -31,7 +32,7 @@ export function scriptEditor(app, m) {
     const pickUnit = (o, k, extra) => {
         const opts = [...extra, ...unitOpts];
         if (!opts.some(([id]) => id === o[k])) opts.unshift([o[k], o[k] ? '（已删除的单位）' : '— 选择单位 —']);
-        return select(opts, o[k], v => { o[k] = v; done(); });
+        return select(opts, o[k], v => { o[k] = v; if (o.type === 'skills' && o.skills) o.skills = []; done(); });
     };
     const point = (e, part) => {
         ed.tool = 'story'; ed.story = { id: e.id, part };
@@ -73,6 +74,12 @@ export function scriptEditor(app, m) {
         }
         if (has('result')) out.push(field('结果', select([['victory', '我方胜利'], ['defeat', '我方失败']], o.result, v => { o.result = v; done(); })),
             field('原因', textInput(o.text, v => { o.text = v; done(); }, '例如：敌将下令撤军')));
+        if (o.type === 'skills') {
+            const unit = units.find(u => u.id === o.who) || null;
+            out.push(field('做什么', select(Object.entries(KIT_MODES), o.mode, v => { e.do[part] = cleanDo({ type: 'skills', who: o.who, mode: v }, m); done(); }), '只在这场战斗里有效'));
+            if (o.mode === 'lock') out.push(field('原因', textInput(o.reason || '', v => { o.reason = v; done(); }, '例如：武器被收走了'), '显示给玩家，也会告诉 LLM'));
+            return [h('div.tsrpg-grid3', out), o.mode === 'add' ? giftFields(app, unit, o.add, done) : [lockFields(o, skillsOnMap(m, unit), done, KIT_MODES[o.mode]), unit ? null : h('small.tsrpg-muted', '选择具体的单位后，可以只选其中几个技能。')]];
+        }
         if (o.type === 'boost') return [h('div.tsrpg-grid3', out), boostFields(o, done, num('turns', '持续回合', 0, 20, '0＝到战斗结束。每到我方阶段开始算一回合'))];
         return [
             out.length ? h('div.tsrpg-grid3', out) : null,
@@ -107,7 +114,7 @@ export function scriptEditor(app, m) {
             const enemy = units.find(u => u.side === 'enemy' && u.kind !== 'object') || units[0];
             const at = e.when.zone?.[0] || { x: m.w - 1, y: Math.floor(m.h / 2) };
             e.do.push(cleanDo({ type: t, unit: enemy?.id, ...at }, m)); done();
-        }, { icon: 'fa-plus' })), select([['', '添加其他效果…'], ...types(DO).filter(([k]) => !['talk', 'spawn', 'note'].includes(k))], '', v => { if (v) { e.do.push(cleanDo({ ...(v === 'boost' ? newBoost() : {}), type: v, who: v === 'end' || v === 'look' ? undefined : v === 'boost' ? 'player' : 'enemy' }, m)); done(); } })));
+        }, { icon: 'fa-plus' })), select([['', '添加其他效果…'], ...types(DO).filter(([k]) => !['talk', 'spawn', 'note'].includes(k))], '', v => { if (v) { e.do.push(cleanDo({ ...(v === 'boost' ? newBoost() : {}), type: v, who: v === 'end' || v === 'look' ? undefined : ['boost', 'skills'].includes(v) ? 'player' : 'enemy' }, m)); done(); } })));
 
     const problems = scriptProblems(m, units, terrains);
     return [

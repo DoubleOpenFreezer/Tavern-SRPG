@@ -6,6 +6,7 @@ import {
     spawnWave, changeMission, terrainAt, traitSummary, unitAt,
 } from './engine.js';
 import { cleanBoost, cleanEffects, grantBoost, wear } from './roles.js';
+import { cleanKitAct, kitIds, learnSkills, lockKit, skillsOnMap, unlockKit } from './kit.js';
 import { cleanZone, inZone, zoneRects, zoneFromRects, zoneText } from './zone.js';
 import { uid } from './defaults.js';
 
@@ -33,6 +34,7 @@ export const DO = {
     status: { name: '附加状态', fields: ['who', 'effect', 'value', 'turns'] },
     look: { name: '切换立绘', fields: ['who', 'look'] },
     boost: { name: '临时强化', fields: ['who', 'name', 'desc', 'hp', 'effects', 'turns'] },
+    skills: { name: '改变技能', fields: ['who', 'mode', 'all', 'skills', 'attack', 'reason', 'add'] },
     terrain: { name: '改变地形', fields: ['terrain', 'zone'] },
     mission: { name: '改变任务', fields: ['mission'] },
     end: { name: '结束战斗', fields: ['result', 'text'] },
@@ -57,6 +59,7 @@ const goal = m => ({ type: m.type, turns: int(m.turns, 0, 0, 99), ...Object.from
 function clean(raw, defs, w, h) {
     if (!raw || !Object.hasOwn(defs, raw.type)) return null;
     const out = { type: raw.type }, text = v => typeof v === 'string' ? v : '';
+    if (raw.type === 'skills') return { ...out, who: text(raw.who), ...cleanKitAct(raw) };
     for (const f of defs[raw.type].fields) {
         const v = raw[f];
         if (['who', 'with', 'unit', 'terrain', 'text', 'name', 'desc'].includes(f)) out[f] = ['talk', 'look'].includes(raw.type) && SIDES.includes(v) ? '' : text(v);
@@ -141,6 +144,12 @@ export function scriptProblems(map, units, terrains) {
             if (QUIET.includes(a.type) && !a.text.trim()) out.push(`${at}：「${name}」还没有内容`);
             if (a.look && has(units, a.who) && !units.find(u => u.id === a.who).looks?.some(l => l.id === a.look)) out.push(`${at}：「${name}」选的立绘不存在，会显示原来的立绘`);
             if (a.type === 'boost' && !a.hp && !a.effects.length) out.push(`${at}：「${name}」还没有设置效果`);
+            if (a.type === 'skills') {
+                const known = skillsOnMap(map, units.find(u => u.id === a.who));
+                if (a.mode === 'add' ? !a.add.length : !a.all && !a.attack && !a.skills?.length) out.push(`${at}：「${name}」还没有选择技能`);
+                if (a.skills?.some(id => !known.some(s => s.id === id)) && (SIDES.includes(a.who) || has(units, a.who))) out.push(`${at}：「${name}」选的技能已不存在，会跳过`);
+                for (const s of a.add || []) if (s.kind === 'support' && s.target !== 'tile' && !s.effects.length && !s.gauges?.length) out.push(`${at}：获得的技能「${s.name}」没有效果`);
+            }
             if (a.type === 'spawn' && !has(units, a.unit)) out.push(`${at}：登场的单位不存在或还没有选择`);
             if (a.type === 'terrain' && !has(terrains, a.terrain)) out.push(`${at}：地形不存在或还没有选择`);
             if (a.type === 'terrain' && !a.zone.length) out.push(`${at}：「${name}」还没有画出范围`);
@@ -151,20 +160,28 @@ export function scriptProblems(map, units, terrains) {
 
 // ---------------------------------------------------------------- 设计格式：单位、地形写名字，坐标从 1 开始，范围写成矩形
 
-export function scriptOut(map, unitName, terrainName, lookName = () => '') {
+/** skill.names(单位 id, 技能 id 列表)、skill.out(技能) 把「改变技能」写成名字与设计格式 */
+export function scriptOut(map, unitName, terrainName, lookName = () => '', skill = {}) {
     const conv = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k,
-        ['who', 'with', 'unit'].includes(k) ? SIDES.includes(v) ? v : unitName(v) || '' : k === 'terrain' ? terrainName(v) || '' : k === 'look' ? lookName(o.who, v) || '' : k === 'zone' ? zoneRects(v) : k === 'x' || k === 'y' ? v + 1 : v]));
+        k === 'skills' ? skill.names?.(o.who, v) || [] : k === 'add' ? v.map(s => skill.out?.(s) || s) : ['who', 'with', 'unit'].includes(k) ? SIDES.includes(v) ? v : unitName(v) || '' : k === 'terrain' ? terrainName(v) || '' : k === 'look' ? lookName(o.who, v) || '' : k === 'zone' ? zoneRects(v) : k === 'x' || k === 'y' ? v + 1 : v]));
     return (map.script || []).map(e => ({ name: e.name, when: conv(e.when), do: e.do.map(conv) }));
 }
 
 /** 名字对不上时写进 warnings，并去掉那一项 */
-export function scriptFrom(list, { w, h, unitRef, terrainRef, warn }) {
-    const out = [];
+export function scriptFrom(list, { w, h, unitRef, terrainRef, skillRef = () => null, roles = null, warn }) {
+    const out = [], given = new Map();
+    // 先取出剧情给的技能，停用、恢复可以按名字引用它们
+    const gifts = (Array.isArray(list) ? list : []).flatMap(e => (Array.isArray(e?.do) ? e.do : []).filter(a => a?.type === 'skills' && a.mode === 'add').map(a => {
+        const who = String(a.who || '').trim(), unit = SIDES.includes(who) ? null : unitRef(who);
+        given.set(a, (Array.isArray(a.add) ? a.add : []).map(s => skillRef(s, unit)).filter(Boolean));
+        return { type: 'skills', who: unit?.id || who, add: given.get(a) };
+    }));
     for (const [i, e] of (Array.isArray(list) ? list : []).entries()) {
         const at = `剧情「${e?.name || `第 ${i + 1} 个`}」`;
         const conv = (o, defs) => {
             if (!o || !Object.hasOwn(defs, o.type)) { warn(`${at}的类型「${o?.type ?? ''}」无效，已跳过`); return null; }
             const r = { ...o };
+            if (o.type === 'skills' && o.mode === 'add') { r.add = given.get(o); if (!r.add.length) { warn(`${at}的「改变技能」没有写有效的 add，已跳过`); return null; } }
             for (const k of defs[o.type].fields) {
                 if (['who', 'with', 'unit'].includes(k)) {
                     const v = String(o[k] || '').trim();
@@ -175,6 +192,11 @@ export function scriptFrom(list, { w, h, unitRef, terrainRef, warn }) {
                     const n = String(o[k] || '').trim();
                     r[k] = n ? unitRef(String(o.who || '').trim())?.looks?.find(l => l.name === n)?.id || '' : '';
                     if (n && !r[k]) { warn(`${at}中「${o.who || '旁白'}」没有立绘「${n}」`); if (o.type === 'look') return null; }
+                } else if (k === 'skills' && o.mode !== 'add') {
+                    const who = String(o.who || '').trim(), unit = SIDES.includes(who) ? null : unitRef(who);
+                    if (!unit && o.skills?.length) warn(`${at}：对整个阵营改变技能时不能指定技能名，请写 all: true`);
+                    r[k] = unit ? kitIds(o[k], skillsOnMap({ roles, script: [{ do: gifts }] }, unit), n => warn(`${at}中「${who}」没有技能「${n}」`)) : [];
+                    if (!o.all && !o.attack && !r[k].length) { warn(`${at}的「改变技能」没有写要改变什么（skills、all 或 attack），已跳过`); return null; }
                 } else if (k === 'terrain') {
                     r[k] = terrainRef(String(o[k] || ''))?.id || '';
                     if (!r[k]) { warn(`${at}中的地形「${o[k] || ''}」不存在，已跳过这一项`); return null; }
@@ -248,6 +270,10 @@ function perform(b, a) {
         case 'boost': return present(b, a.who).map(u => {
             const before = u.hp, t = grantBoost(u, a, a.turns);
             return plot('boost', u, { label: t.name, summary: traitSummary(t), ...(t.desc ? { desc: t.desc } : {}), turns: a.turns, hpBefore: before, hpAfter: u.hp, maxHp: u.maxHp });
+        });
+        case 'skills': return present(b, a.who).filter(u => !u.object).flatMap(u => {
+            const got = a.mode === 'add' ? { skills: learnSkills(u, a.add), attack: false } : (a.mode === 'unlock' ? unlockKit : lockKit)(u, a);
+            return got.skills.length || got.attack ? [plot('skills', u, { mode: a.mode, skills: got.skills, ...(got.attack ? { attack: true } : {}), ...(a.reason ? { reason: a.reason } : {}) })] : [];
         });
         case 'terrain': {
             const to = b.terrains[a.terrain], tiles = [];

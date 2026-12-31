@@ -1,6 +1,7 @@
 // 把战斗事件 / 战场状态翻译成给 LLM 的文本
 import { zoneText } from './zone.js';
 import { gainText } from './growth.js';
+import { kitEventText } from './kit.js';
 import { headerFor } from './defaults.js';
 import { gaugeNotes, specialWord } from './gauges.js';
 import { sceneSections, sceneText, heroView, focusNote, duelNote, isClash } from './scene.js';
@@ -92,6 +93,7 @@ function formatLlm(e) {
         case 'terrain': return `【剧情】${pos(e.at)}${e.tiles?.length > 1 ? `等 ${e.tiles.length} 格` : ''} 的${e.from}变成了${e.to}${why}`;
         case 'look': return `【剧情】${a} ${e.label ? `的模样变成了「${e.label}」` : '恢复了平时的模样'}${why}`;
         case 'boost': return `【剧情】${a} 获得临时强化【${e.label}】${e.summary ? `（${e.summary}${e.turns ? `，持续 ${e.turns} 回合` : ''}）` : ''}${e.desc ? `：${e.desc}` : ''}${why}`;
+        case 'skills': return `【剧情】${a} ${kitEventText(e)}${e.reason ? `（${e.reason}）` : ''}${why}`;
         case 'end': return `【剧情】战斗结束：${e.result === 'victory' ? '我方胜利' : '我方战败'}${why}`;
         default: return `【剧情】${e.raw || ''}`;
     }
