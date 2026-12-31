@@ -624,13 +624,37 @@ function actionsText(b, u) {
     return more || (E.actionsOf(u) > 1 && !u.acted) ? `还可行动 ${more + 1} 次` : '';
 }
 
-/** 棋盘角落的小卡：立绘站在属性栏上沿，只放一眼要看的东西，其余在「状态」里 */
+/** 棋盘角落的角色面板：立绘站在上沿，属性、变量、状态、特质和技能都列出来；技能说明在「状态」里 */
+function infoCard(b, u, rules) {
+    const portrait = portraitImg(u), pct = Math.round((u.hp / u.maxHp) * 100), taunt = E.taunters(b, u), skills = shownSkills(b, u);
+    const level = levelOf(b, u), type = E.unitTypeName(b, u), acts = u.object ? '' : u.acted ? '已行动' : actionsText(b, u);
+    const role = u.object ? '建筑' : [attackBrief(u), u.attackOrder === 'last' ? '后手' : '', u.flying ? '飞行' : '', u.side !== 'player' ? AI_NAMES[u.ai] || '' : ''].filter(Boolean).join(' · ');
+    const chips = (cls, ...list) => list.flat().length ? h(`div.tsrpg-statuses${cls}`, list) : null;
+    return [portrait ? h('div.tsrpg-stand', portrait) : null, h(`div.tsrpg-card.glance.info.side-${u.side}`, h('div.tsrpg-card-body',
+        h('div.tsrpg-info-head', portrait ? null : renderToken(u),
+            h('div', h('div.tsrpg-card-title', h('b', { title: u.name }, u.name), level ? h('span.tsrpg-info-lv', h('small', 'Lv.'), String(level)) : null),
+                h('div.tsrpg-info-tags', h(`span.tsrpg-info-side.side-${u.side}`, E.SIDE_NAMES[u.side]), type ? h('span', type) : null,
+                    u.keyTarget ? h('span.key', '★ 关键目标') : null, acts ? h('span', acts) : null))),
+        h('small.tsrpg-info-role', role),
+        h('div.tsrpg-hp', h('div', { style: { width: `${pct}%` } }), ...tempSegments(u),
+            h('span', h('small', 'HP'), ` ${u.hp} / ${u.maxHp}${E.tempHp(u) && u.hp > 0 ? ` + 临时 ${E.tempHp(u)}` : ''}`)),
+        (u.gauges || []).map(gaugeBar),
+        h('div.tsrpg-info-extra', xpBar(growthOf(b, u))),
+        statGrid(u, rules, b),
+        taunt.length ? h('small.tsrpg-warn', `被嘲讽：只能攻击${taunt.map(t => t.name).join('、')}`) : null,
+        gaugeChips(u),
+        chips('', (u.statuses || []).map(st => h(`span.tsrpg-chip${E.EFFECTS[st.type]?.debuff ? '.debuff' : ''}`, `${E.effectLabel(st)} · ${st.turns}回合`))),
+        chips('.tsrpg-info-extra', (u.traits || []).map(t => h('span.tsrpg-chip.trait', t.name)),
+            skills.map(sk => h(`span.tsrpg-chip.skill${sk.special ? '.special' : ''}${E.skillUsable(sk, u) && E.specialReady(b, u, sk) ? '' : '.off'}`, `${sk.name}${sk.cdLeft > 0 ? ` ⏳${E.readyTurn(b, u, sk)}回合` : ''}`)))))];
+}
+
+/** 小窗和手机上的角色小卡：只放一眼要看的东西，其余在「状态」里 */
 function glanceCard(b, u) {
     const portrait = portraitImg(u), pct = Math.round((u.hp / u.maxHp) * 100), magic = u.atkType === 'magical';
     const sub = [levelOf(b, u) ? `Lv.${levelOf(b, u)}` : '', E.unitTypeName(b, u) || E.SIDE_NAMES[u.side], u.keyTarget ? '★ 关键目标' : '', u.acted && !u.object ? '已行动' : actionsText(b, u)].filter(Boolean).join(' · ');
     const taunt = E.taunters(b, u);
     const nums = u.object ? [['DEF', 'def'], ['MDEF', 'mdef']] : [magic ? ['MATK', 'matk'] : ['ATK', 'atk'], ['DEF', 'def'], ['MDEF', 'mdef']];
-    return [portrait ? h('div.tsrpg-stand', portrait) : null, h(`div.tsrpg-card.glance.side-${u.side}`, portrait ? null : renderToken(u), h('div.tsrpg-card-body',
+    return [h(`div.tsrpg-card.glance.side-${u.side}`, portrait ? null : renderToken(u), h('div.tsrpg-card-body',
         h('div.tsrpg-card-title', h('b', { title: u.name }, u.name)),
         h('small.tsrpg-muted', sub),
         h('div.tsrpg-hp', h('div', { style: { width: `${pct}%` } }), ...tempSegments(u),
@@ -872,7 +896,34 @@ function boardStage(app, b, u, board, panel) {
     return stage;
 }
 
-const ART_LEFT = 10; // 与 .tsrpg-stand 的 left 一致
+const ART_LEFT = 12, ART_RATIO = 0.69;
+const percent = v => Math.min(200, Math.max(50, Number(v) || 100)) / 100;
+
+/** 角色面板的字号：随棋盘大小变化，再乘以设置里的「角色面板大小」；宽度和间距都跟着字号走 */
+const panelFont = (app, view) => Math.min(17, Math.max(12, (view.r - view.l) / 60)) * percent(app.settings.ui.cardSize);
+
+/**
+ * 立绘的大小：默认约为棋盘高度的 58%，再乘以设置里的「立绘大小」。
+ * 面板上方放不下时，下半身藏到面板后面。返回露出的高度、总高度和宽度；露得太少时为 null
+ */
+function standSize(app, view, cardHeight) {
+    const full = view.b - view.t - 8, room = full - cardHeight;
+    const height = Math.min(Math.min(full * 0.58, 520) * percent(app.settings.ui.standSize), full, (view.r - view.l - 8) / ART_RATIO);
+    const above = Math.min(height, room);
+    return above < 80 ? null : { height, above, width: height * ART_RATIO };
+}
+
+/** 固定面板的立绘：同样的大小规则，站在面板上沿、靠右的一侧不超出棋盘 */
+function placePinned(app, map) {
+    const art = map.querySelector('.tsrpg-pinned-art'), box = map.querySelector('.tsrpg-pinned-box');
+    if (!box?.isConnected) return;
+    const r = map.getBoundingClientRect(), view = { l: r.left, r: r.right, t: r.top + 8, b: r.bottom - 8 };
+    map.style.setProperty('--tsrpg-pin-font', `${panelFont(app, view)}px`);
+    const card = box.getBoundingClientRect(), size = art && standSize(app, view, card.height);
+    if (!art) return;
+    art.hidden = !size;
+    if (size) Object.assign(art.style, { width: `${size.width}px`, height: `${size.height}px`, bottom: `${card.height - (size.height - size.above)}px`, left: `${size.width + ART_LEFT > card.width ? card.width - size.width : ART_LEFT}px` });
+}
 
 /**
  * 详情卡放在棋盘边缘的空位：避开选中与查看的单位、行动菜单、鼠标所在格，尽量不挡可操作的格子。
@@ -896,22 +947,28 @@ function placeCard(app, b, stage, board, card, keep, at = null) {
     if (menu) avoid.push([menu.getBoundingClientRect(), 60]);
     stage.closest('.tsrpg-map')?.querySelectorAll('.tsrpg-map-float, .tsrpg-map-bar > *, .tsrpg-pinned > *').forEach(el => { if (el.children.length) avoid.push([el.getBoundingClientRect(), 60]); });
     const art = card.querySelector('.tsrpg-stand');
+    if (!card.classList.contains('small')) card.style.fontSize = `${panelFont(app, view)}px`;
     const best = () => {
         const { width: w, height: hgt } = card.getBoundingClientRect(), g = 4;
         // 立绘立在卡片上沿，上方要留出位置；它只压住普通格子时影响较小
-        const s = art?.getBoundingClientRect(), sw = s?.width || 0, sh = s?.height || 0, top = view.t + g + sh;
-        if (sh && top + hgt + g > view.b) return { x: view.r - w - g, y: view.b - hgt - g, cost: Infinity };
+        const s = art && !card.classList.contains('no-art') && !card.classList.contains('slim') ? standSize(app, view, hgt) : null;
+        if (art && !s && !card.classList.contains('no-art') && !card.classList.contains('slim')) return { x: view.r - w - g, y: view.b - hgt - g, cost: Infinity };
+        const sw = s?.width || 0, sh = s?.above || 0, top = view.t + g + sh;
+        // 立绘比面板宽时，往棋盘里侧伸出去
+        const artLeft = x => sw + ART_LEFT <= w ? ART_LEFT : x + w / 2 > (view.l + view.r) / 2 ? w - sw : 0;
         const xs = [view.r - w - g, view.l + g, (view.l + view.r - w) / 2], ys = [view.b - hgt - g, top, (top + view.b - hgt) / 2];
-        const under = (p, r) => sh && p.x + ART_LEFT < r.right && p.x + ART_LEFT + sw > r.left && p.y - sh < r.bottom && p.y > r.top;
+        const under = (p, r) => sh && p.x + artLeft(p.x) < r.right && p.x + artLeft(p.x) + sw > r.left && p.y - sh < r.bottom && p.y > r.top;
         return ys.flatMap(y => xs.map(x => ({ x, y }))).slice(0, 8)
-            .map(p => ({ ...p, cost: avoid.reduce((n, [r, k]) => n + (p.x < r.right && p.x + w > r.left && p.y < r.bottom && p.y + hgt > r.top ? k : under(p, r) ? k >= 3 ? k : k / 4 : 0), 0) }))
+            .map(p => ({ ...p, art: s && { ...s, left: artLeft(p.x), hgt }, cost: avoid.reduce((n, [r, k]) => n + (p.x < r.right && p.x + w > r.left && p.y < r.bottom && p.y + hgt > r.top ? k : under(p, r) ? k >= 3 ? k : k / 4 : 0), 0) }))
             .reduce((m, p) => p.cost < m.cost ? p : m);
     };
     card.style.maxHeight = `${Math.max(60, view.b - view.t - 8)}px`;
-    card.classList.remove('slim', 'no-art');
+    card.classList.remove('slim', 'no-art', 'brief');
     let spot = best();
     if (art && spot.cost > 12) { card.classList.add('no-art'); spot = best(); }
-    if (spot.cost > 8) { card.classList.add('slim'); spot = best(); }
+    if (spot.cost > 12) { card.classList.add('brief'); spot = best(); }
+    if (spot.cost > 12) { card.classList.add('slim'); spot = best(); }
+    if (spot.art) Object.assign(art.style, { width: `${spot.art.width}px`, height: `${spot.art.height}px`, left: `${spot.art.left}px`, bottom: `${spot.art.hgt - (spot.art.height - spot.art.above)}px` });
     Object.assign(card.style, { left: `${spot.x - origin.left}px`, top: `${spot.y - origin.top}px`, right: 'auto' });
 }
 
@@ -1180,7 +1237,7 @@ function renderActive(app, root, b) {
         clear(refs.slot);
         if (hidden) return;
         // 浮动的小卡会给鼠标让位，所以上面不放按钮；详情从「状态」打开
-        add(refs.slot, roomy ? glanceCard(b, v) : [unitCard(b, v, true, app.data.rules, true),
+        add(refs.slot, roomy ? small ? glanceCard(b, v) : infoCard(b, v, app.data.rules) : [unitCard(b, v, true, app.data.rules, true),
             button('', () => unitDialog(app, b, v), { icon: 'fa-circle-info', cls: 'tsrpg-card-more', title: '查看完整资料' })]);
         if (roomy) placeCard(app, b, stage, refs.board, refs.slot, [v, u], at);
     };
@@ -1245,12 +1302,14 @@ function renderActive(app, root, b) {
     const edge = u && u.y >= b.h / 2 ? upper : lower;
     add(edge, ui.busy || ui.cheat ? null : panel);
     add(lower, refs.preview, roomy ? null : [refs.slot, h('div.tsrpg-terrain-line', refs.hoverInfo)]);
-    add(root, h('div.tsrpg-map',
+    const map = h('div.tsrpg-map',
         h('div.tsrpg-board-wrap', stage, cutIn(b, ui)),
         upper, lower,
         pinned ? statusPanel(app, b, pinned) : null,
         h('div.tsrpg-map-float.left', { 'data-scroll': 'map-left' }, growthPanel(app, b), cheating && ui.cheatLeft ? cheatFloat() : null),
-        h('div.tsrpg-map-float.right', { 'data-scroll': 'map-right' }, cheating && !ui.cheatLeft ? cheatFloat() : null, drawer)));
+        h('div.tsrpg-map-float.right', { 'data-scroll': 'map-right' }, cheating && !ui.cheatLeft ? cheatFloat() : null, drawer));
+    add(root, map);
+    if (pinned) globalThis.requestAnimationFrame?.(() => placePinned(app, map));
 }
 
 /** 从右上角按钮展开的内容；没有展开时返回 null */
