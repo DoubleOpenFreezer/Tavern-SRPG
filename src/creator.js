@@ -6,6 +6,7 @@ import { skillFrom, SCHEMA, designRules, existingContent, normalizeDesign, growt
 import { MAX_ACTIONS, usesZone, guardSettings, actionsOf, GAUGE_EFFECTS, enterCost } from './engine.js';
 import { isGrowing, BOOST_STATS, growthConfig, XP_TRIGGERS, GROWTH_FOCUS, GROWTH_STATS, canSetLevel } from './growth.js';
 import { ITEM_EFFECTS, ITEM_WHEN, ITEM_TARGETS, ITEM_AFFECTS, DROP_FROM, normalizeItem } from './items.js';
+import { LOOK_BY, cleanLookWhen } from './roles.js';
 import { BUFF_MODES, GAUGE_START, GAUGE_TRIGGERS, GAUGE_LEVELS, normalizeGauge, canUseGauge, SPECIAL_WHO, SPECIAL_AT } from './gauges.js';
 import { kitNames, mapSkills, skillsOnMap } from './kit.js';
 import { zoneRects } from './zone.js';
@@ -40,7 +41,7 @@ export const CREATOR_SCHEMA = (() => {
     Object.assign(s.units[0], {
         portrait: '', avatar: '',
         face: { ...DEFAULT_FACE }, pose: { ...DEFAULT_FACE }, artSize: 100,
-        looks: [{ name: '立绘名', portrait: '', avatar: '', face: { ...DEFAULT_FACE }, pose: { ...DEFAULT_FACE }, artSize: 100, hidden: false }],
+        looks: [{ name: '立绘名', portrait: '', avatar: '', face: { ...DEFAULT_FACE }, pose: { ...DEFAULT_FACE }, artSize: 100, hidden: false, when: { by: 'hp', op: 'lte|gte', value: 50 }, of: '立绘名' }],
         mapReckless: true,
         growth: {
             enabled: true, level: 1, maxLevel: 20, baseXp: 100, stepXp: 20, xpRate: 100, rate: 100,
@@ -438,10 +439,27 @@ export function buildFromDesign(raw, { id, entries = null } = {}) {
     const profile = stableIds(base);
     profile.gauges = buildGauges(raw, errors, profile);
     profile.items = buildItems(raw, errors, profile);
+    buildAutoLooks(raw, errors, profile);
     buildCampaign(raw, errors, profile);
     profile.id = id || hashId('profile', profile.name);
     hints.push(...adviceFor(profile));
     return { profile, errors: [...new Set(errors)], hints };
+}
+
+/** 战损等差分的条件：变量与配合的立绘按名称引用 */
+function buildAutoLooks(raw, errors, profile) {
+    for (const r of arr(raw.units)) for (const l of arr(r?.looks)) {
+        const u = profile.units.find(x => x.name === str(r.name)), look = u?.looks?.find(x => x.name === str(l?.name)), at = `units[${str(r?.name)}].looks[${str(l?.name)}]`;
+        if (!look) continue;
+        if (!l.when) { if (l.of) errors.push(`${at}.of 只能和 when 一起写`); continue; }
+        const by = str(l.when.by) || 'hp', g = Object.hasOwn(LOOK_BY, by) ? null : profile.gauges.find(x => x.name === by);
+        if (!g && !Object.hasOwn(LOOK_BY, by)) { errors.push(`${at}.when.by 应为 ${Object.keys(LOOK_BY).join('、')}，或顶层 gauges 里的变量名`); continue; }
+        if (g && !g.units.includes(u.id)) errors.push(`${at}.when.by：「${u.name}」不在变量「${g.name}」的 units 里`);
+        look.when = cleanLookWhen({ ...l.when, by: g?.id || by });
+        if (l.when.value != null && look.when.value !== l.when.value || g && look.when.value > g.max) errors.push(`${at}.when.value 应为 0–${g ? g.max : by === 'hp' ? 100 : 999999} 的整数`);
+        const of = str(l.of) && u.looks.find(x => x.name === str(l.of) && x !== look);
+        if (of) look.of = of.id; else if (l.of) errors.push(`${at}.of：「${u.name}」没有立绘「${str(l.of)}」`);
+    }
 }
 
 /** 不算错误、但很可能不是本意的地方 */
@@ -522,7 +540,12 @@ export function designFromProfile(p) {
         if (u.kind === 'object') for (const k of ['atk', 'matk', 'agi', 'mov', 'tough', 'flying', 'antiAir', 'ai']) delete r[k];
         if (u.typeId && name(p.unitTypes || [], u.typeId)) r.type = name(p.unitTypes, u.typeId);
         picturesOut(u, r);
-        const looks = (u.looks || []).map(l => picturesOut(l, pickKeys(l, S.units[0].looks[0]))).filter(l => l.portrait || l.avatar);
+        const whenOut = ({ when: w, of }) => {
+            if (!w) return {};
+            const by = Object.hasOwn(LOOK_BY, w.by) ? w.by : name((p.gauges || []).filter(g => g.units.includes(u.id)), w.by);
+            return by && (!of || name(u.looks, of)) ? { when: { ...w, by }, ...(of ? { of: name(u.looks, of) } : {}) } : { hidden: true }; // 变量或配合的立绘已删除：只留图片
+        };
+        const looks = (u.looks || []).map(l => picturesOut(l, { ...pickKeys(l, S.units[0].looks[0], { of: l.of }), ...whenOut(l) })).filter(l => l.portrait || l.avatar);
         if (looks.length) r.looks = looks;
         if (u.wb?.label) r.wbEntry = u.wb.label;
         if (u.traits?.length) r.traits = u.traits.map(t => ({ name: t.name, desc: t.desc || '', effects: effectsOut(t.effects) }));
@@ -621,6 +644,7 @@ export function formatGuide() {
         '- 单位的 `face` 头像取景：`x` / `y` 是横向 / 纵向位置（0–100，y 越小越靠上），`zoom` 是放大倍数（1–5）。`pose` 是立绘的取景，写法相同。两者省略时会按图片内容自动取景，通常不用写。',
         '- 单位的 `artSize` 体型（%，50–300，默认 100）：立绘站在战场和对话旁时放大多少。背景透明的立绘会完整显示、不裁剪，巨龙等大型单位配横图并写 150–200；瘦小的角色可以写 70。`looks` 里也可以单独写。',
         '- 单位的 `looks` 其他立绘：`"looks": [{ "name": "黑化", "portrait": "images/艾琳-黑化.png", "hidden": true }]`。图片写法同 `portrait`，也可以写 `avatar`、`face`、`pose`。玩家可以把它当皮肤换上；`hidden: true` 则玩家选不到，只由关卡的 `roles` 和剧情的 look、talk 使用（避免剧透）。没有图片就不要写。',
+        '  - 战损等差分写 `when`，数值达到条件时自动换上，恢复后换回：`{ "name": "战损：铠甲碎裂", "portrait": "images/艾琳-战损.png", "when": { "by": "hp", "op": "lte", "value": 50 } }`。`by`：`hp`（最大 HP 的 %）、`hpValue`（HP 数值）或该角色拥有的变量名；`op`：`lte` 不高于、`gte` 不低于。可以写多张，同时满足时用条件最严的。`of` 写另一套立绘的名称时，只在显示那一套时替换；省略＝平时的立绘。',
         '- 单位的 `mapReckless: false`：AI 使用 MAP 攻击时会避免误伤同伴。',
         `- \`rules\` 战斗规则，只写要改的：\`${JSON.stringify(defaultRules())}\`。可选值：${Object.entries(RULE_ENUMS).map(([k, v]) => `${k} = ${v}`).join('；')}。`,
         '- `aliases` 可以写 `{{user}}` 和 `{{char}}`，会替换成真实名字。',

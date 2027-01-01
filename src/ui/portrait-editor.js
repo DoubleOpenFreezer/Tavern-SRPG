@@ -1,6 +1,6 @@
 // 单位的立绘与头像：图片来源、上传、自动取景与手动微调
-import { h, toast, button, select, field, textInput, checkbox, renderToken, portraitImg, portraitFit, setFrame, currentFrame } from './dom.js';
-import { cleanLooks, makeLook } from '../roles.js';
+import { h, toast, button, select, field, textInput, numInput, checkbox, renderToken, portraitImg, portraitFit, setFrame, currentFrame } from './dom.js';
+import { cleanLooks, makeLook, cleanLookWhen, whenText, LOOK_BY, LOOK_OPS } from '../roles.js';
 import { pickImage, storeImage } from './images.js';
 import { cleanArtSize } from '../portraits.js';
 import { SPRITE_GROUPS, spriteId } from '../sprites.js';
@@ -76,6 +76,23 @@ export function imageEditor(app, u, key, { base = null, done = () => { app.save(
             h('small.tsrpg-muted', k.help))));
 }
 
+/** 自动换上的条件：直接修改 look 的 when / of。def：单位；bases：可以配合的立绘 */
+export function whenFields(app, def, look, bases, done) {
+    const w = look.when, set = over => { look.when = cleanLookWhen({ ...w, ...over }); done(); };
+    const toggle = checkbox('数值达到条件时自动换上（战损、暴走等）', !!w, on => { if (on) { look.when = cleanLookWhen({}); delete look.hidden; } else { delete look.when; delete look.of; } done(); }, '恢复后自动换回');
+    if (!w) return toggle;
+    const gauges = app.data.gauges, mine = gauges.filter(g => g.units.includes(def.id)), others = bases.filter(l => l !== look && !l.when);
+    const lost = !LOOK_BY[w.by] && !mine.some(g => g.id === w.by), g = gauges.find(x => x.id === w.by);
+    return h('div', toggle,
+        h('div.tsrpg-grid4',
+            field('看哪个数值', select([...Object.entries(LOOK_BY), ...mine.map(x => [x.id, x.name]), ...(lost ? [[w.by, g ? `${g.name}（该角色没有）` : '（已删除的变量）']] : [])], w.by,
+                by => set({ by, value: by === 'hp' ? 50 : Math.round((by === 'hpValue' ? def.hp : gauges.find(x => x.id === by)?.max || 100) / 2) }))),
+            field('条件', select(Object.entries(LOOK_OPS), w.op, op => set({ op }))),
+            field('数值', numInput(w.value, value => set({ value }), { min: 0, max: w.by === 'hp' ? 100 : g?.max }), w.by === 'hp' ? '占最大 HP 的 %' : g ? `上限 ${g.max}` : ''),
+            field('配合哪套立绘', select([['', '平时的立绘'], ...others.map(l => [l.id, l.name]), ...(look.of && !others.some(l => l.id === look.of) ? [[look.of, '（已删除的立绘）']] : [])], look.of || '', of => { if (of) look.of = of; else delete look.of; done(); }), '只在显示这一套时替换')),
+        h('small.tsrpg-muted', '可以添加多张，例如 HP 60% 和 30% 各一张；同时满足时用条件最严的一张。'));
+}
+
 export function portraitSection(app, u) {
     return [
         h('div.tsrpg-section-title', h('i.fa-solid.fa-image-portrait'), ' 立绘与头像'),
@@ -89,16 +106,17 @@ function looksEditor(app, u) {
     const ed = app.ed, looks = u.looks || [], cur = looks.find(l => l.id === ed.lookId);
     const save = list => { const next = cleanLooks(list); if (next.length) u.looks = next; else delete u.looks; app.save(); app.render(); };
     return h('div.tsrpg-looks',
-        h('div.tsrpg-label', '其他立绘（皮肤、换装、表情、变身）'),
-        h('small.tsrpg-muted', '玩家可以在战场上点「换立绘」当皮肤使用；也可以在「地图」页让某一关使用它，或在剧情里中途切换、给单句台词换表情。'),
+        h('div.tsrpg-label', '其他立绘（皮肤、换装、表情、变身、战损）'),
+        h('small.tsrpg-muted', '玩家可以在战场上点「换立绘」当皮肤使用；也可以在「地图」页让某一关使用它，或在剧情里中途切换、给单句台词换表情。战损差分请勾选「数值达到条件时自动换上」。'),
         h('div.tsrpg-look-list',
-            looks.map(l => lookTile(l, l.name, l === cur, () => { ed.lookId = l === cur ? null : l.id; app.render(); }, l.hidden ? '仅剧情' : '')),
+            looks.map(l => lookTile(l, l.name, l === cur, () => { ed.lookId = l === cur ? null : l.id; app.render(); }, l.when ? whenText(l.when, app.data.gauges) : l.hidden ? '仅剧情' : '')),
             h('button.tsrpg-look-tile', { type: 'button', onclick: () => { const l = makeLook({ name: `立绘 ${looks.length + 1}` }); ed.lookId = l.id; save([...looks, l]); } },
                 h('div.tsrpg-portrait.empty', h('i.fa-solid.fa-plus')), h('span', '添加立绘'))),
         cur ? h('div.tsrpg-look-form',
             h('div.tsrpg-row', textInput(cur.name, v => { cur.name = v.trim() || cur.name; app.save(); app.render(); }, '名称，例如：黑化'),
-                checkbox('玩家不能选', cur.hidden, on => { if (on) cur.hidden = true; else delete cur.hidden; app.save(); app.render(); }, '只由关卡和剧情使用，避免剧透'),
+                cur.when ? null : checkbox('玩家不能选', cur.hidden, on => { if (on) cur.hidden = true; else delete cur.hidden; app.save(); app.render(); }, '只由关卡和剧情使用，避免剧透'),
                 button('删除', () => { if (confirm(`删除立绘「${cur.name}」？用到它的关卡和剧情会改为显示平时的立绘。`)) save(looks.filter(l => l !== cur)); }, { icon: 'fa-trash', cls: 'danger' })),
-            h('small.tsrpg-muted', '名称会在切换时显示，也会告诉 LLM。'),
+            whenFields(app, u, cur, looks, () => save(looks)),
+            h('small.tsrpg-muted', cur.when ? '名称会告诉 LLM，写成「战损：铠甲碎裂」这样更容易写进描写。' : '名称会在切换时显示，也会告诉 LLM。'),
             h('div.tsrpg-portrait-kinds', imageEditor(app, cur, 'portrait', { base: u }), imageEditor(app, cur, 'avatar', { base: u }))) : null);
 }

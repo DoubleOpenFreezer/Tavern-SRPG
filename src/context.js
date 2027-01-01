@@ -2,6 +2,7 @@
 import { isLocked, lockText } from './kit.js';
 import { shownPlaces } from './script.js';
 import { zoneText } from './zone.js';
+import { autoLook } from './roles.js';
 import { gaugeBuffText, gaugeWord } from './gauges.js';
 import { missionOf, ZONE_MISSIONS, LOOK_NAMES,
     actionsOf, SIDE_NAMES, EFFECTS, tempHp, terrainEffectSummary, traitSummary, alive, terrainAt, stat, effectLabel, attackTargets, isSpent, skillUsable, specialReady, gaugeCost, readyTurn, dist, toughLeft, toughMax, toughApplies, extraActions,
@@ -151,7 +152,8 @@ function unitBlock(b, u, labels, opts) {
         const sight = b.fog?.enabled && visionRange(b, u) ? `｜视野 ${visionRange(b, u)}` : '';
         lines.push(`  ${st}｜${extra}${sight}`);
     }
-    if (u.skinName) lines.push(`  现在的模样：${u.skinName}`);
+    const looks = [u.skinName, autoLook(u, b.autoLooks?.[u.defId], u.skin)?.name].filter(Boolean);
+    if (looks.length) lines.push(`  现在的模样：${looks.join('，')}`);
     for (const t of u.traits || []) lines.push(`  ${t.temp ? `临时强化${t.turns ? `（剩 ${t.turns} 回合）` : '（本场战斗）'}` : '常驻特质'}【${t.name}】：${traitSummary(t)}${t.desc ? `；${t.desc}` : ''}`);
     if (lockText(u)) lines.push(`  限制：现在${lockText(u)}，描写时不要让其使用`);
     const sts = (u.statuses || []).map(s => `${effectLabel(s)}（${EFFECTS[s.type]?.debuff ? '减益' : '增益'}，剩 ${s.turns} 回合）`);

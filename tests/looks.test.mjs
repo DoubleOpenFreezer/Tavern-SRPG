@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { makeUnit, makeMap, makeProfile } from './helpers/small.mjs';
 import * as E from '../src/engine.js';
-import { pictureSource, setWardrobe, setRole, grantBoost, normalizeRoles, choices } from '../src/roles.js';
+import { pictureSource, setWardrobe, setRole, grantBoost, normalizeRoles, choices, autoLook, cleanLooks } from '../src/roles.js';
 import { setScript, scriptProblems } from '../src/script.js';
 import { formatEvent } from '../src/narrator.js';
 import { buildBattleContext } from '../src/context.js';
@@ -116,4 +116,56 @@ test('写卡格式：立绘、角色设定和剧情往返一致，写错时报�
     raw.maps[0].roles[0].look = '没有'; raw.maps[0].script[0].do[1].look = '没有'; raw.units[0].looks.push({ name: '空' });
     const bad = buildFromDesign(raw).errors.join('\n');
     assert.match(bad, /roles 中「艾琳」没有立绘「没有」/); assert.match(bad, /「艾琳」没有立绘「没有」/); assert.match(bad, /looks\[空\] 没有图片/);
+});
+
+const HURT = { id: 'look_hurt', name: '战损', portrait: '/hurt.png', when: { by: 'hp', op: 'lte', value: 50 } };
+const WORSE = { id: 'look_worse', name: '重伤', portrait: '/worse.png', when: { by: 'hp', op: 'lte', value: 20 } };
+
+test('战损差分：HP 或变量达到条件时换上，恢复后换回；同时满足用最严的', () => {
+    const looks = cleanLooks([HURT, WORSE, { id: 'rage', name: '暴走', portrait: '/rage.png', when: { by: 'g', op: 'gte', value: 90 } }]);
+    const at = (hp, value) => autoLook({ hp, maxHp: 200, gauges: value == null ? undefined : [{ id: 'g', max: 100, value }] }, looks)?.name;
+    assert.deepEqual([at(200), at(101), at(100), at(40), at(0), at(100)], [undefined, undefined, '战损', '重伤', '重伤', '战损']);
+    assert.deepEqual([at(200, 89), at(200, 90), at(100, 100)], [undefined, '暴走', '暴走']);
+    assert.equal(autoLook({ hp: 5, maxHp: 0 }, looks), null, '编辑器里的棋子不换');
+    assert.equal(autoLook({ hp: 40, maxHp: 200 }, [{ name: 'x', when: { by: 'hpValue', op: 'lte', value: 40 } }]).name, 'x');
+    assert.equal('when' in cleanLooks([SWIM])[0], false, '没有条件时不留字段');
+});
+
+test('战损差分只替换它配合的那套立绘；玩家自己加的也生效', () => {
+    const { p, hero, defs } = fixture(), url = (hp, skin) => pictureSource(p, { defId: 'hero', hp, maxHp: 100, skin }, defs).portrait;
+    hero.looks.push(HURT, { ...HURT, id: 'swim_hurt', portrait: '/swim-hurt.png', of: 'look_swim' });
+    assert.deepEqual([url(51), url(50), url(50, 'look_dark'), url(50, 'look_swim')], ['/base.png', '/hurt.png', '/dark.png', '/swim-hurt.png']);
+    setWardrobe(p, 'hero', { pick: 'look_swim', own: [{ ...WORSE, portrait: '/mine.png', of: 'look_swim' }] });
+    assert.deepEqual([url(100), url(50), url(10)], ['/swim.png', '/swim-hurt.png', '/mine.png']);
+    assert.deepEqual(choices(p, hero).map(l => l.name), ['泳装'], '差分不能当皮肤选');
+    hero.looks.find(l => l.id === 'look_hurt').portrait = '';
+    setWardrobe(p, 'hero', {});
+    assert.equal(url(50), '/base.png', '没有图片时不换');
+});
+
+test('战损差分的名称告诉 LLM', () => {
+    const { hero, battle } = fixture();
+    hero.looks.push(HURT);
+    const b = battle(), [u] = b.units;
+    assert.doesNotMatch(buildBattleContext(b, {}), /现在的模样/);
+    u.hp = 30;
+    assert.match(buildBattleContext(b, {}), /现在的模样：战损/);
+});
+
+test('写卡格式：战损差分往返一致，写错时报错', () => {
+    const raw = { format: DESIGN_FORMAT, name: 'x', units: [{ name: '艾琳', side: 'player', squad: true, portrait: 'https://a/b.png', looks: [
+        { name: '泳装', portrait: 'https://a/s.png' },
+        { name: '战损', portrait: 'https://a/h.png', when: { by: 'hp', op: 'lte', value: 40 } },
+        { name: '泳装力竭', portrait: 'https://a/m.png', when: { by: 'MP', op: 'lte', value: 10 }, of: '泳装' }] }],
+    gauges: [{ name: 'MP', units: ['艾琳'] }], maps: [] };
+    const { profile, errors } = buildFromDesign(raw), looks = profile.units[0].looks;
+    assert.deepEqual(errors, []);
+    assert.deepEqual([looks[2].when.by, looks[2].of], [profile.gauges[0].id, looks[0].id]);
+    assert.deepEqual(designFromProfile(profile).units[0].looks, raw.units[0].looks);
+    profile.gauges = [];
+    assert.deepEqual(designFromProfile(profile).units[0].looks[2], { name: '泳装力竭', portrait: 'https://a/m.png', hidden: true });
+    Object.assign(raw.units[0].looks[1], { when: { by: 'SP', value: 10 } });
+    Object.assign(raw.units[0].looks[2], { when: { by: 'hp', value: 300 }, of: '没有' });
+    const bad = buildFromDesign(raw).errors.join('\n');
+    assert.match(bad, /looks\[战损\]\.when\.by 应为/); assert.match(bad, /looks\[泳装力竭\]\.when\.value 应为 0–100/); assert.match(bad, /没有立绘「没有」/);
 });

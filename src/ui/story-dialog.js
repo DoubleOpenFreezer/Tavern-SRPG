@@ -26,7 +26,9 @@ export function storyDialog(app, battle, story) {
         }, box);
         const draw = () => {
             const { who, text } = parts[i];
-            const art = who && portraitImg(who, 'stand');
+            // 带上现在的 HP 和变量，战损差分在对话里也一样显示
+            const now = who && battle.units?.find(u => u.defId === who.defId && u.name === who.name);
+            const art = who && portraitImg(now ? { ...who, hp: now.hp, maxHp: now.maxHp, gauges: now.gauges } : who, 'stand');
             box.replaceChildren(...[
                 art ? h('div.tsrpg-story-art', art) : null,
                 h(`div.tsrpg-story-text${who ? `.side-${who.side}` : '.narrate'}`, { 'aria-live': 'polite' },

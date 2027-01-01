@@ -2647,6 +2647,8 @@ export function createBattle(map, unitDefs, terrainDefs, unitTypes = [], difficu
     const unitDefs2 = {}, cast = scriptRefs(map.script).units.filter(id => defs.has(id));
     // 立绘始终从资料卡读取，不随战场存档复制
     [...reinforcements.map(w => w.unitId), ...cast].forEach(id => { const { portrait, avatar, face, pose, artSize, looks, ...def } = defs.get(id); unitDefs2[id] = structuredClone({ ...def, ...(looks ? { looks: looks.map(l => ({ id: l.id, name: l.name })) } : {}) }); });
+    // 作者设定的战损等差分：只记名称和条件，供描写使用
+    const autoLooks = Object.fromEntries(unitDefs.map(d => [d.id, (d.looks || []).filter(l => l.when).map(l => ({ name: l.name, when: { ...l.when }, ...(l.of ? { of: l.of } : {}) }))]).filter(([, l]) => l.length));
     const b = {
         active: true,
         statScale: STAT_SCALE,
@@ -2664,6 +2666,7 @@ export function createBattle(map, unitDefs, terrainDefs, unitTypes = [], difficu
         unitDefs: unitDefs2,
         ...(map.levels ? { levels: { ...map.levels } } : {}),
         ...(Object.keys(roles).length ? { roles } : {}),
+        ...(Object.keys(autoLooks).length ? { autoLooks } : {}),
         ...(difficulty ? { difficulty: { ...difficulty } } : {}),
         ...(usesZone(map.mission) && cleanZone(map.zone, map.w, map.h) ? { zone: cleanZone(map.zone, map.w, map.h) } : {}),
         ...(map.script?.length ? { script: structuredClone(map.script) } : {}),
